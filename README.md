@@ -92,29 +92,6 @@ Library hosts embedding pi in-process use **`pi-plus-sdk`** ([`packages/plus-api
 npm install --ignore-scripts pi-plus-sdk
 ```
 
-## Development
-
-```bash
-npm install --ignore-scripts   # never runs lifecycle scripts
-npm run build:offline          # build all packages, reusing existing model data
-npm run check                  # biome + pinned deps + shrinkwrap + tsgo typecheck
-
-cd packages/plus-cli
-./pipi --no-env                # run pipi from TypeScript sources with the override layer active
-```
-
-Tests: `npx vitest run` inside `packages/plus`, `packages/plus-cli`, or `packages/plus-api`; `./test.sh` at the repo root runs the full non-e2e suite in an isolated HOME.
-
-### Repo layout
-
-| Path | Description |
-|------|-------------|
-| [`packages/plus`](packages/plus) | Shared override core: context detection, compaction, reasoning, the ten non-TUI extensions |
-| [`packages/plus-cli`](packages/plus-cli) | The `pi-plus` npm artifact: `pipi` CLI — hub profiles, completion, banner, vim, tab title |
-| [`packages/plus-api`](packages/plus-api) | The `pi-plus-sdk` npm artifact: embeddable library entry over the shared core |
-| [`packages/hub`](packages/hub) | Named pi profiles with per-profile materialized agent dirs |
-| `packages/ai`, `packages/agent`, `packages/coding-agent`, `packages/tui`, … | Upstream pi packages — kept pristine; overrides are wired in only through loader/bundle redirects |
-
 ## License
 
 MIT
