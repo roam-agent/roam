@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run pi from sources with the pi-plus override layer active (packages/plus-cli
+# Run pi from sources with the roam override layer active (packages/plus-cli
 # wrapping the shared core in packages/plus).
 # Same args as ./pi-test.sh, including --no-env.
 # Uses Node's native type stripping (no tsx); the plus resolve hook maps workspace

@@ -1,4 +1,4 @@
-# .pi-plus
+# .roam
 
 Fork-local pi resources (extensions, prompt templates, skills).
 
@@ -9,7 +9,7 @@ on every upstream sync. Put fork-specific overrides and additions here instead.
 Layout mirrors `.pi/`:
 
 ```
-.pi-plus/
+.roam/
   extensions/   # .ts pi extensions
   prompts/      # prompt templates (/name)
   skills/       # skills
@@ -17,10 +17,10 @@ Layout mirrors `.pi/`:
 
 ## Loading
 
-`.pi-plus/` is not auto-discovered. Load its resources explicitly, e.g.:
+`.roam/` is not auto-discovered. Load its resources explicitly, e.g.:
 
-- CLI: `pipi -e .pi-plus/extensions/<name>.ts`
-- Settings: add paths to the `extensions` / `skills` / `prompts` arrays in pipi's
+- CLI: `roam -e .roam/extensions/<name>.ts`
+- Settings: add paths to the `extensions` / `skills` / `prompts` arrays in roam's
   global `settings.json` (`~/.pi/.../settings.json`), so every session in this
   repo picks them up without touching `.pi/`.
 

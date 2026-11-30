@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pre-commit scope gate for the pi-plus fork: every staged path must live
+// Pre-commit scope gate for the roam fork: every staged path must live
 // under one of the fork's own packages. Core packages (and everything else
 // upstream owns) stay pristine so upstream syncs never conflict.
 // Merge commits don't run pre-commit, so "chore: sync with upstream/main"
@@ -16,6 +16,8 @@ const ALLOWED_PREFIXES = [
 	"packages/plus-tui/",
 	// Fork-owned p2 global plugins; apps/p2 itself is upstream-owned.
 	"apps/plus-p2/",
+	// Fork project dir (skills/prompts/extensions), renamed from .pi-plus.
+	".roam/",
 	"assets/",
 	"devops/",
 	"scripts/",
