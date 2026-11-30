@@ -41,13 +41,16 @@
  *   the session-executable slash-command set for embedding hosts, exposed on
  *   this subclass so the SDK bundle's redirects hand hosts the same class
  *   upstream factories use (see the getSlashCommands doc below)
- * - AgentSession.steer -> Claude Code steering parity (see
- *   plus/src/coding-agent/core/steer-interrupt.ts): a slash command naming a
- *   registered extension command is deferred to the settle boundary instead
- *   of throwing while a run is active, and plain text aborts the run when
- *   every in-flight tool is cancel-safe (markToolCancelSafe) so the message
- *   is delivered as the first message of a fresh run. Unflagged in-flight
- *   tools keep upstream behavior: injection at the next inter-turn boundary.
+ * - AgentSession.steer -> roam steering, non-blocking (see
+ *   plus/src/coding-agent/core/in-flight-tools.ts and background-tasks.ts):
+ *   a slash command naming a registered extension command is deferred to the
+ *   settle boundary instead of throwing while a run is active, and plain text
+ *   detaches in-flight detachable tools (the roam bash wrapper, task_wait) —
+ *   each resolves early with a placeholder result while its process keeps
+ *   running as a background task, so the turn ends now and the message is
+ *   delivered at the immediate inter-turn boundary. A steer never aborts
+ *   anything. Non-detachable tools in flight keep upstream behavior:
+ *   injection at the next inter-turn boundary.
  */
 export * from "../../../../coding-agent/src/core/agent-session.ts";
 
@@ -59,7 +62,7 @@ import {
 	AgentSession as UpstreamAgentSession,
 } from "../../../../coding-agent/src/core/agent-session.ts";
 import { type CompactionResult, prepareCompaction } from "../../../../coding-agent/src/core/compaction/compaction.ts";
-import type { ContextUsage, InputSource } from "../../../../coding-agent/src/core/extensions/types.ts";
+import type { ContextUsage, InputSource, ToolDefinition } from "../../../../coding-agent/src/core/extensions/types.ts";
 import type { SlashCommandInfo } from "../../../../coding-agent/src/core/slash-commands.ts";
 import type { SourceInfo } from "../../../../coding-agent/src/core/source-info.ts";
 import { getShellConfig } from "../../../../coding-agent/src/utils/shell.ts";
@@ -68,7 +71,10 @@ import { createAsyncSerializer } from "../../compaction/serialize.ts";
 import { traceCompactionCall } from "../../compaction/trace.ts";
 import { applyIdleMicroCompact } from "../../context/microcompact.ts";
 import { getContextUsagePlus } from "../../context/usage.ts";
-import { InFlightToolTracker } from "./steer-interrupt.ts";
+import { BackgroundTaskRegistry } from "./background-tasks.ts";
+import { InFlightToolTracker } from "./in-flight-tools.ts";
+import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
+import { createTaskWaitToolDefinition } from "./tools/task-wait.ts";
 
 /**
  * Windows shell fallback: the built-in "bash" tool requires Git Bash (or bash
@@ -110,6 +116,36 @@ interface SlashCommandSources {
 	};
 }
 
+/**
+ * Detach-capable tool injection (roam): shadows the built-in "bash" with the
+ * detachable wrapper and registers "task_wait", both bound to the session's
+ * BackgroundTaskRegistry. Custom tools shadow base tools by name in the
+ * upstream tool registry, so no baseToolsOverride is needed (which would
+ * degrade the definitions to minimal AgentTools). Skipped when "bash" is
+ * excluded — the Windows PowerShell fallback — where nothing is detachable
+ * yet (carry-over).
+ */
+export function applyDetachableTools(
+	config: AgentSessionConfig,
+	taskRegistry: BackgroundTaskRegistry,
+): AgentSessionConfig {
+	if (config.excludedToolNames?.includes("bash")) return config;
+	const bash = createDetachableBashToolDefinition(config.cwd, taskRegistry, {
+		commandPrefix: config.settingsManager.getShellCommandPrefix(),
+		shellPath: config.settingsManager.getShellPath(),
+	});
+	const taskWait = createTaskWaitToolDefinition(taskRegistry);
+	const active = config.initialActiveToolNames ?? ["read", "bash", "edit", "write"];
+	// Cast: ToolDefinition's renderCall/renderResult are contravariant in the
+	// typed args, so a concretely-typed definition is not assignable to the
+	// untyped ToolDefinition the registry stores; runtime dispatch is typed.
+	return {
+		...config,
+		customTools: [bash as ToolDefinition, taskWait as ToolDefinition, ...(config.customTools ?? [])],
+		initialActiveToolNames: [...new Set([...active, "task_wait"])],
+	};
+}
+
 export class AgentSession extends UpstreamAgentSession {
 	// Serializes manual compact() calls (resume-triggered, /compact, RPC, SDK)
 	// so only one runs at a time; the queue waits for the previous compaction's
@@ -128,31 +164,55 @@ export class AgentSession extends UpstreamAgentSession {
 	// arriving there still treats the task as active (pre-flight + resume).
 	private compactionResumePending = false;
 
-	// In-flight tool calls for the steer interrupt decision, fed by session
-	// events (see steer-interrupt.ts).
-	private steerInFlightTools = new InFlightToolTracker();
+	// In-flight tool calls for the detach-on-steer decision, fed by session
+	// events (see in-flight-tools.ts).
+	private inFlightTools = new InFlightToolTracker();
+
+	// Detached background tasks owned by this session (see background-tasks.ts).
+	private taskRegistry: BackgroundTaskRegistry;
 
 	// Slash commands received via steer() during a run; executed at the settle
 	// boundary instead of throwing mid-run.
 	private deferredSteerCommands: string[] = [];
 
 	constructor(config: AgentSessionConfig) {
-		super(applyWindowsShellFallback(config));
+		const taskRegistry = new BackgroundTaskRegistry();
+		super(applyDetachableTools(applyWindowsShellFallback(config), taskRegistry));
+		this.taskRegistry = taskRegistry;
 		this.runIdleMicroCompact();
 
-		// Steer interrupt-on-submit: track in-flight tools and drain slash
-		// commands deferred by the steer() override when a run settles.
+		// Completion delivery for detached tasks: a follow-up into a live run,
+		// a fresh run when idle (the sendCustomMessage delivery matrix).
+		taskRegistry.setNotifier((content) => {
+			const delivery = this.isStreaming ? { deliverAs: "followUp" as const } : { triggerTurn: true };
+			void this.sendCustomMessage({ customType: "roam.task-finished", content, display: true }, delivery).catch(
+				(err: unknown) => {
+					console.error(
+						`roam: background task completion delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+					);
+				},
+			);
+		});
+
+		// Detach-on-steer: track in-flight tools and drain slash commands
+		// deferred by the steer() override when a run settles.
 		this.subscribe((event) => {
 			if (event.type === "tool_execution_start") {
-				this.steerInFlightTools.toolStarted(event.toolCallId, event.toolName);
+				this.inFlightTools.toolStarted(event.toolCallId);
 			} else if (event.type === "tool_execution_end") {
-				this.steerInFlightTools.toolEnded(event.toolCallId);
+				this.inFlightTools.toolEnded(event.toolCallId);
 			} else if (event.type === "agent_end") {
-				this.steerInFlightTools.clear();
+				this.inFlightTools.clear();
 			} else if (event.type === "agent_settled") {
 				void this.runDeferredSteerCommands();
 			}
 		});
+	}
+
+	/** Kill remaining detached tasks so a closed session leaks no processes. */
+	override dispose(): void {
+		this.taskRegistry.killAll();
+		super.dispose();
 	}
 
 	override async prompt(text: string, options?: PromptOptions): Promise<void> {
@@ -164,9 +224,8 @@ export class AgentSession extends UpstreamAgentSession {
 		// evaluation matches CC; the projection-based selection is idempotent.
 		this.runIdleMicroCompact();
 
-		// Steer-mode prompts interrupt the run when every in-flight tool is
-		// cancel-safe; route them through steer() so both entry points share the
-		// interrupt-on-submit decision (see steer-interrupt.ts).
+		// Steer-mode prompts while streaming route through steer() so both entry
+		// points share the detach-on-steer decision (see in-flight-tools.ts).
 		if (options?.streamingBehavior === "steer" && this.isStreaming && !text.startsWith("/")) {
 			await this.steer(text, options.images, { source: options.source });
 			return;
@@ -175,14 +234,16 @@ export class AgentSession extends UpstreamAgentSession {
 	}
 
 	/**
-	 * steer() plus behavior (Claude Code steering parity):
+	 * steer() plus behavior (roam steering, non-blocking):
 	 * - Slash input naming a registered extension command is deferred to the
 	 *   settle boundary and executed there, instead of throwing mid-run.
-	 * - Plain text aborts the run when every in-flight tool is cancel-safe
-	 *   (markToolCancelSafe; vacuously true while only the model is streaming),
-	 *   so the message is delivered as the first message of a fresh run.
-	 *   Unflagged in-flight tools keep upstream behavior: the run continues and
-	 *   the message is injected at the next inter-turn boundary.
+	 * - Plain text detaches in-flight detachable tools (see
+	 *   detachInFlightToolsForSteer): those calls resolve early with
+	 *   placeholder results, the turn ends, and the message is delivered at
+	 *   the immediate inter-turn boundary while the commands keep running as
+	 *   background tasks. A steer never aborts anything. Non-detachable tools
+	 *   in flight keep upstream behavior: injection at the next inter-turn
+	 *   boundary.
 	 */
 	override async steer(
 		text: string,
@@ -197,19 +258,28 @@ export class AgentSession extends UpstreamAgentSession {
 			return super.steer(text, images, options);
 		}
 		const disposition = await super.steer(text, images, options);
-		this.maybeInterruptRunForSteer();
+		this.detachInFlightToolsForSteer();
 		return disposition;
 	}
 
 	/**
-	 * Interrupt-on-submit: abort the run when every in-flight tool is
-	 * cancel-safe (vacuously true while only the model is streaming), so the
-	 * just-queued steered message is delivered as the first message of a fresh
-	 * run instead of at the next inter-turn boundary.
+	 * Detach-on-steer: when every in-flight tool is detachable (registered
+	 * with the BackgroundTaskRegistry — the roam bash wrapper and task_wait),
+	 * resolve those calls early with placeholder results so the turn ends now
+	 * and the just-queued steered message is delivered at the immediate
+	 * inter-turn boundary. The commands keep running as background tasks.
+	 * When the model is streaming (no tools in flight) or any non-detachable
+	 * tool is in flight, do nothing — upstream inter-turn boundary delivery
+	 * applies.
 	 */
-	private maybeInterruptRunForSteer(): void {
-		if (!this.isStreaming || !this.steerInFlightTools.allCancelSafe()) return;
-		this.agent.abort();
+	private detachInFlightToolsForSteer(): void {
+		if (!this.isStreaming) return;
+		const inFlight = this.inFlightTools.inFlightToolCallIds();
+		if (inFlight.size === 0) return;
+		for (const toolCallId of inFlight) {
+			if (!this.taskRegistry.isDetachable(toolCallId)) return;
+		}
+		this.taskRegistry.detachAll();
 	}
 
 	/** Returns the registered extension command matching the slash input, if any. */
