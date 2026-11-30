@@ -1,6 +1,6 @@
 /**
  * Profile management for SDK hosts: a curated re-export of
- * @earendil-works/pi-hub (named pi profiles in ~/.pi/profiles.json plus the
+ * @roam-agent/roam-hub (named pi profiles in ~/.pi/profiles.json plus the
  * per-profile materialized agent dirs — see that package for the file
  * contract). The `roam` CLI dispatches the same hub module at runtime;
  * bundling it here means an embedding host (e.g. a desktop app) delegates
@@ -12,7 +12,7 @@
  * (commands.ts/launch.ts) is not part of this surface.
  */
 
-export type { AgentSettingsData, CustomModel, ModelEntry, Profile, ProfilesData } from "@earendil-works/pi-hub";
+export type { AgentSettingsData, CustomModel, ModelEntry, Profile, ProfilesData } from "@roam-agent/roam-hub";
 export {
 	AGENT_DIR,
 	addProfile,
@@ -34,9 +34,9 @@ export {
 	syncProfilePackagesToSource,
 	THINKING_LEVELS,
 	updateProfile,
-} from "@earendil-works/pi-hub";
+} from "@roam-agent/roam-hub";
 
-import { materializeProfile as hubMaterializeProfile, type Profile } from "@earendil-works/pi-hub";
+import { materializeProfile as hubMaterializeProfile, type Profile } from "@roam-agent/roam-hub";
 import { withAutoCustomModels } from "../../plus/src/hub/custom-models.ts";
 
 // Unknown plain model ids are classified into custom model definitions at

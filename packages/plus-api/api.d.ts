@@ -634,7 +634,7 @@ export declare function createPlusAgentSessionRuntime(
 ): Promise<PlusAgentSessionRuntime>;
 
 /**
- * Profile management: the curated @earendil-works/pi-hub surface bundled into
+ * Profile management: the curated @roam-agent/roam-hub surface bundled into
  * api.js (profiles.json CRUD + per-profile materialized agent dirs). Types are
  * declared inline because pi-hub is not a dependency of this package — keep
  * them in sync with packages/hub/src/types.ts.

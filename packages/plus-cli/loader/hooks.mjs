@@ -52,7 +52,7 @@ const exactPaths = new Map([
 	["@earendil-works/pi-server", "packages/server/src/index.ts"],
 	["@earendil-works/pi-server/unix", "packages/server/src/transports/unix/index.ts"],
 	["@earendil-works/pi-tui", "packages/tui/src/index.ts"],
-	["@earendil-works/pi-hub", "packages/hub/src/index.ts"],
+	["@roam-agent/roam-hub", "packages/hub/src/index.ts"],
 	["typebox", "node_modules/typebox"],
 ]);
 

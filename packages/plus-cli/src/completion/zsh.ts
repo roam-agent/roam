@@ -1,4 +1,4 @@
-import { PI_PROVIDERS, THINKING_LEVELS } from "@earendil-works/pi-hub";
+import { PI_PROVIDERS, THINKING_LEVELS } from "@roam-agent/roam-hub";
 
 export const ZSH_COMPLETION = `#compdef roam
 

@@ -1,4 +1,4 @@
-# @earendil-works/pi-hub
+# @roam-agent/roam-hub
 
 Named profiles for the pi coding agent: provider, up to 3 models, thinking level, API token, and base URL, switched at launch.
 

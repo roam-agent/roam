@@ -143,7 +143,7 @@ writeFileSync(
 	join(stagingDir, "package.json"),
 	`${JSON.stringify(
 		{
-			name: "roam-sdk",
+			name: "@roam-agent/roam-sdk",
 			version: plusApiPkg.version,
 			description: "pi coding agent with the roam override layer as an embeddable library (roam-sdk)",
 			type: "module",

@@ -1,4 +1,4 @@
-import { PI_PROVIDERS, THINKING_LEVELS } from "@earendil-works/pi-hub";
+import { PI_PROVIDERS, THINKING_LEVELS } from "@roam-agent/roam-hub";
 
 export const BASH_COMPLETION = `_roam_profile_names() {
   local profiles_file="\${PI_HUB_PROFILES_FILE:-$HOME/.pi/profiles.json}"

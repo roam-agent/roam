@@ -1,6 +1,7 @@
 name: Publish roam packages
 
-# Publishes roam (packages/plus-cli) and roam-sdk (packages/plus-api) to
+# Publishes @roam-agent/roam (packages/plus-cli) and @roam-agent/roam-sdk
+# (packages/plus-api) to
 # npmjs on every push to main, mirroring .claude/scripts/roam-publish.sh and
 # roam-sdk-publish.sh: auto patch-bump from the package.json version, build
 # offline, sanity-check the tarball, publish under the resolved dist-tag
@@ -14,7 +15,8 @@ name: Publish roam packages
 # for https://ntfy.sh/<topic>. Unset means notifications are skipped.
 #
 # Uses npm Trusted Publishing (OIDC): no npm token is stored in GitHub. The
-# roam and roam-sdk packages on npmjs trust this repo's publish-plus.yml
+# @roam-agent/roam and @roam-agent/roam-sdk packages on npmjs trust this
+# repo's publish-plus.yml
 # workflow running in the "npm-publish" environment.
 
 on:
@@ -115,7 +117,7 @@ jobs:
       # registry's latest, otherwise a per-line tag "v<major>-<minor>"
       # ("v0-1"; dots would make it a valid semver range, which npm forbids as
       # a tag), under which the version must be installed explicitly
-      # (npm install roam@v0-1) until a higher line takes over latest.
+      # (npm install @roam-agent/roam@v0-1) until a higher line takes over latest.
       - name: Resolve and bump versions
         id: versions
         run: |
@@ -149,8 +151,8 @@ jobs:
             echo "${out_prefix}_next=$next_version" >> "$GITHUB_OUTPUT"
             echo "${out_prefix}_tag=$tag" >> "$GITHUB_OUTPUT"
           }
-          bump packages/plus-cli/package.json roam cli
-          bump packages/plus-api/package.json roam-sdk sdk
+          bump packages/plus-cli/package.json '@roam-agent/roam' cli
+          bump packages/plus-api/package.json '@roam-agent/roam-sdk' sdk
           npm install --package-lock-only --ignore-scripts >/dev/null
 
       # Shared by both publish scripts (identical commands); run once instead
@@ -188,7 +190,7 @@ jobs:
 
           (cd packages/plus-cli/dist/npm && npm publish --access public --ignore-scripts --tag "${{ steps.versions.outputs.cli_tag }}")
 
-          "$RUNNER_TEMP/wait-npm.sh" roam "${{ steps.versions.outputs.cli_next }}"
+          "$RUNNER_TEMP/wait-npm.sh" '@roam-agent/roam' "${{ steps.versions.outputs.cli_next }}"
 
       - name: Publish roam-sdk
         run: |
@@ -247,7 +249,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/wait-npm.sh" roam-sdk "${{ steps.versions.outputs.sdk_next }}"
+          "$RUNNER_TEMP/wait-npm.sh" '@roam-agent/roam-sdk' "${{ steps.versions.outputs.sdk_next }}"
 
       # Publish/propagation failures are otherwise silent (a failure before the
       # bump commit leaves the registry ahead of the repo, and nobody is told).

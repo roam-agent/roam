@@ -14,14 +14,14 @@
  */
 export * from "../../../coding-agent/src/main.ts";
 
-import type { LaunchPlan } from "@earendil-works/pi-hub";
+import type { LaunchPlan } from "@roam-agent/roam-hub";
 import {
 	dispatchHubCommand,
 	findProfile,
 	HUB_SUBCOMMANDS,
 	materializeProfile,
 	resolveLaunch,
-} from "@earendil-works/pi-hub";
+} from "@roam-agent/roam-hub";
 import { ENV_AGENT_DIR, getAgentDir } from "../../../coding-agent/src/config.ts";
 import type { MainOptions } from "../../../coding-agent/src/main.ts";
 import { main as upstreamMain } from "../../../coding-agent/src/main.ts";

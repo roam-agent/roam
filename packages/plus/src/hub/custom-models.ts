@@ -7,7 +7,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
-import { AGENT_DIR, type CustomModel, type ModelEntry, type Profile, profileDirFor } from "@earendil-works/pi-hub";
+import { AGENT_DIR, type CustomModel, type ModelEntry, type Profile, profileDirFor } from "@roam-agent/roam-hub";
 
 // --- Automatic custom-model classification --------------------------------
 //

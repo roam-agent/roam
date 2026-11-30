@@ -1,5 +1,5 @@
 {
-	"name": "@roam/plus-tui",
+	"name": "@roam-agent/plus-tui",
 	"version": "0.1.0",
 	"private": true,
 	"description": "roam TUI extension package: mid-text slash-command autocompletion for the pi editor, for CLI and app (p2) consumers",

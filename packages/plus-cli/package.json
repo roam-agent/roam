@@ -1,12 +1,12 @@
 {
-	"name": "@pi/plus-cli",
-	"version": "0.2.50",
+	"name": "@roam-agent/plus-cli",
+	"version": "0.2.51",
 	"private": true,
 	"type": "module",
-	"description": "roam CLI surface: hub profile dispatch, shell completion, usage print, and TUI-only extensions (banner, vim, tab title, plain tool blocks, /cd) on top of the shared core in @pi/plus. Builds the published roam npm artifact (roam bin).",
+	"description": "roam CLI surface: hub profile dispatch, shell completion, usage print, and TUI-only extensions (banner, vim, tab title, plain tool blocks, /cd) on top of the shared core in @roam-agent/plus. Builds the published roam npm artifact (roam bin).",
 	"dependencies": {
 		"@earendil-works/pi-ai": "1.5.2",
-		"@earendil-works/pi-hub": "0.85.1"
+		"@roam-agent/roam-hub": "0.85.1"
 	},
 	"scripts": {
 		"build": "node build.mjs",

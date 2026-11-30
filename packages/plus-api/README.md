@@ -30,7 +30,7 @@ await session.prompt("Review this repository");
   context-guard, recap, diagram, `/cd`, `/init`, web-search) are registered exactly as the CLI wrapper registers them. The diagram capability is also exposed directly: `renderDiagramHtml(spec)` turns a node-edge `DiagramSpec` into a self-contained HTML/SVG document without a tool round-trip (`layoutDiagram`, the `Diagram*` types, and `DiagramError` are re-exported too). No CLI
   logic ships in this artifact: no hub command dispatch (`roam profile ...`), no
   completion, no roam help text, no banner/vim/tab-title/plain-tools.
-- Profile management ships as a library: the curated `@earendil-works/pi-hub`
+- Profile management ships as a library: the curated `@roam-agent/roam-hub`
   surface is re-exported (`src/profiles.ts`) — `loadProfiles/findProfile/
   addProfile/addProfileModel/updateProfile/removeProfile/removeProfileModel/
   renameProfile/setDefaultProfile/clearDefaultProfile/getDefaultProfileName/

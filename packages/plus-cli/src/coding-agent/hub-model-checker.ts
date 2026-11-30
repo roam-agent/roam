@@ -4,7 +4,7 @@
 // models.json (pi would otherwise fail to resolve them at run time).
 
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
-import type { UnknownModelChecker } from "@earendil-works/pi-hub";
+import type { UnknownModelChecker } from "@roam-agent/roam-hub";
 
 /**
  * A model id is known when it equals a catalog model id, or when it is a
