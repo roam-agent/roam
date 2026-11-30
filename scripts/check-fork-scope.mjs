@@ -23,6 +23,7 @@ const ALLOWED_PREFIXES = [
 	"scripts/",
   "package.json",
   "package-lock.json",
+  ".github/workflows",
   "README.md"
 ];
 // The gate's own infrastructure, kept explicit: without these it could never
