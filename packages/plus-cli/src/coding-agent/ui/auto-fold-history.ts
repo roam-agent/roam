@@ -1,5 +1,5 @@
 /**
- * Auto-fold history thinking and tool calls (pi-plus CLI, interactive TUI).
+ * Auto-fold history thinking and tool calls (roam CLI, interactive TUI).
  *
  * Folding is rolling: it fires whenever the transcript moves past a step.
  * - Mid-run: when the agent starts a new assistant message (`message_start`

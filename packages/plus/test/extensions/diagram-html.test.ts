@@ -1,5 +1,5 @@
 /**
- * Tests for plus/src/extensions/diagram/html.ts — the pi-plus-sdk host-facing
+ * Tests for plus/src/extensions/diagram/html.ts — the roam-sdk host-facing
  * `renderDiagramHtml` capability.
  */
 

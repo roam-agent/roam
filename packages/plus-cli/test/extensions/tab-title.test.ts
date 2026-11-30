@@ -1,5 +1,5 @@
 /**
- * Tests for plus/src/extensions/tab-title/index.ts — "pi+" tab branding,
+ * Tests for plus/src/extensions/tab-title/index.ts — "roam" tab branding,
  * spinner while the agent works, and stop/restore signals.
  */
 import assert from "node:assert/strict";
@@ -51,18 +51,18 @@ afterEach(() => {
 });
 
 describe("base title", () => {
-	it("sets the pi+ title from cwd basename on session_start", () => {
+	it("sets the roam title from cwd basename on session_start", () => {
 		const { ctx, fake } = fakeCtx();
 		const { fire } = captureTabTitle();
 		fire("session_start", ctx);
-		assert.deepEqual(fake.titles, ["pi+ - proj"]);
+		assert.deepEqual(fake.titles, ["roam - proj"]);
 	});
 
 	it("includes the session name when set", () => {
 		const { ctx, fake } = fakeCtx({ sessionName: "mysession" });
 		const { fire } = captureTabTitle();
 		fire("session_start", ctx);
-		assert.deepEqual(fake.titles, ["pi+ - mysession - proj"]);
+		assert.deepEqual(fake.titles, ["roam - mysession - proj"]);
 	});
 
 	it("updates the title on session_info_changed while idle", () => {
@@ -71,7 +71,7 @@ describe("base title", () => {
 		fire("session_start", ctx);
 		fake.sessionName = "renamed";
 		fire("session_info_changed", ctx);
-		assert.deepEqual(fake.titles, ["pi+ - old - proj", "pi+ - renamed - proj"]);
+		assert.deepEqual(fake.titles, ["roam - old - proj", "roam - renamed - proj"]);
 	});
 });
 
@@ -82,7 +82,7 @@ describe("spinner", () => {
 		fire("session_start", ctx);
 		fire("agent_start", ctx);
 		vi.advanceTimersByTime(120);
-		assert.equal(fake.titles.at(-1), `${FIRST_FRAME} pi+ - mysession - proj`);
+		assert.equal(fake.titles.at(-1), `${FIRST_FRAME} roam - mysession - proj`);
 	});
 
 	it("advances frames on each tick", () => {
@@ -123,7 +123,7 @@ describe("spinner", () => {
 		fire("agent_start", ctx);
 		vi.advanceTimersByTime(240);
 		fire("agent_settled", ctx);
-		assert.equal(fake.titles.at(-1), "pi+ - mysession - proj");
+		assert.equal(fake.titles.at(-1), "roam - mysession - proj");
 		const count = fake.titles.length;
 		vi.advanceTimersByTime(600);
 		assert.equal(fake.titles.length, count);
@@ -135,7 +135,7 @@ describe("spinner", () => {
 		fire("agent_start", ctx);
 		vi.advanceTimersByTime(120);
 		fire("turn_end", ctx, { message: { role: "assistant", stopReason: "stop" } });
-		assert.equal(fake.titles.at(-1), "pi+ - proj");
+		assert.equal(fake.titles.at(-1), "roam - proj");
 		const count = fake.titles.length;
 		vi.advanceTimersByTime(600);
 		assert.equal(fake.titles.length, count);
@@ -148,13 +148,13 @@ describe("spinner", () => {
 		vi.advanceTimersByTime(120);
 		fire("turn_end", ctx, { message: { role: "assistant", stopReason: "toolUse" } });
 		vi.advanceTimersByTime(600);
-		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] pi\+ - proj$/);
+		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] roam - proj$/);
 		// The run's finally still settles the spinner afterwards.
 		fire("agent_settled", ctx);
 		const count = fake.titles.length;
 		vi.advanceTimersByTime(600);
 		assert.equal(fake.titles.length, count);
-		assert.equal(fake.titles.at(-1), "pi+ - proj");
+		assert.equal(fake.titles.at(-1), "roam - proj");
 	});
 
 	it("session_shutdown clears the ticker", () => {
@@ -175,9 +175,9 @@ describe("compaction", () => {
 		const { fire } = captureTabTitle();
 		fire("session_before_compact", ctx);
 		vi.advanceTimersByTime(360);
-		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] pi\+ - proj$/);
+		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] roam - proj$/);
 		fire("session_compact", ctx);
-		assert.equal(fake.titles.at(-1), "pi+ - proj");
+		assert.equal(fake.titles.at(-1), "roam - proj");
 		const count = fake.titles.length;
 		vi.advanceTimersByTime(600);
 		assert.equal(fake.titles.length, count);
@@ -189,7 +189,7 @@ describe("compaction", () => {
 		fire("session_before_compact", ctx);
 		vi.advanceTimersByTime(120);
 		fire("session_compact_failed", ctx);
-		assert.equal(fake.titles.at(-1), "pi+ - proj");
+		assert.equal(fake.titles.at(-1), "roam - proj");
 		const count = fake.titles.length;
 		vi.advanceTimersByTime(600);
 		assert.equal(fake.titles.length, count);
@@ -209,9 +209,9 @@ describe("compaction", () => {
 		// Run still active (a toolUse turn is in flight): ticker survives.
 		fire("agent_start", ctx);
 		vi.advanceTimersByTime(120);
-		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] pi\+ - proj$/);
+		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] roam - proj$/);
 		fire("agent_settled", ctx);
-		assert.equal(fake.titles.at(-1), "pi+ - proj");
+		assert.equal(fake.titles.at(-1), "roam - proj");
 	});
 
 	it("manual compaction while idle does not disturb a later agent run", () => {
@@ -220,12 +220,12 @@ describe("compaction", () => {
 		fire("session_before_compact", ctx);
 		vi.advanceTimersByTime(120);
 		fire("session_compact", ctx);
-		assert.equal(fake.titles.at(-1), "pi+ - proj");
+		assert.equal(fake.titles.at(-1), "roam - proj");
 		fire("agent_start", ctx);
 		vi.advanceTimersByTime(120);
-		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] pi\+ - proj$/);
+		assert.match(fake.titles.at(-1) ?? "", /^[⠀-⣿] roam - proj$/);
 		fire("agent_settled", ctx);
-		assert.equal(fake.titles.at(-1), "pi+ - proj");
+		assert.equal(fake.titles.at(-1), "roam - proj");
 	});
 });
 

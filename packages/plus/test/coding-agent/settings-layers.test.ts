@@ -2,7 +2,7 @@
  * Tests for the shared layered settings.json storage
  * (plus/src/coding-agent/core/settings-layers.ts): the layer stack
  * ~/.pi < base agent < agent dir < project (the base layer only exists under a
- * hub profile, marked by PI_PLUS_BASE_AGENT_DIR), readLayeredSetting takes the
+ * hub profile, marked by ROAM_BASE_AGENT_DIR), readLayeredSetting takes the
  * highest-precedence layer whose value validates, and writeLayeredSetting
  * persists general keys to the base layer under a profile (with the profile
  * shadow dropped) or to the agent dir otherwise.
@@ -26,7 +26,7 @@ const { getSettingsLayerPaths, readLayeredSetting, writeLayeredSetting } = await
 );
 
 const ENV_AGENT_DIR = "PI_CODING_AGENT_DIR";
-const ENV_BASE_AGENT_DIR = "PI_PLUS_BASE_AGENT_DIR";
+const ENV_BASE_AGENT_DIR = "ROAM_BASE_AGENT_DIR";
 
 interface Fixture {
 	cwd: string;
@@ -35,7 +35,7 @@ interface Fixture {
 }
 
 function fixture(): Fixture {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-settings-layers-"));
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-settings-layers-"));
 	const cwd = path.join(root, "project");
 	const agentDir = path.join(root, "agent");
 	fakeHome = path.join(root, "home");

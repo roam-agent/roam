@@ -119,7 +119,7 @@ export function resolveAppliedEffort(model: Model<any>, sessionLevel: ThinkingLe
  * fail compaction. A Symbol survives the object spreads pi performs on request
  * options, so the flag reaches wrapStreamFn through completeSummarization.
  */
-const NO_REASONING = Symbol.for("pi-plus.noReasoning");
+const NO_REASONING = Symbol.for("roam.noReasoning");
 
 /** Attach the no-reasoning flag to a request options object (mutates and returns it). */
 export function markNoReasoning<T>(options: T): T {

@@ -3,7 +3,7 @@
  * WebFetchTool utils, simplified).
  *
  * openclaude runs a Haiku pass over the fetched markdown and guards SSRF via
- * a DNS-lookup hook; pi-plus hands the processed text straight to the main
+ * a DNS-lookup hook; roam hands the processed text straight to the main
  * model and blocks only literal private/loopback addresses (Node's fetch
  * does not expose DNS lookup interception). When Firecrawl is configured the
  * scrape goes through it and yields markdown directly.

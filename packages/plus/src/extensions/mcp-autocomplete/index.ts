@@ -1,5 +1,5 @@
 /**
- * pi-plus-mcp-autocomplete: list MCP tools in the "/" completion menu.
+ * roam-mcp-autocomplete: list MCP tools in the "/" completion menu.
  *
  * Typing "/" in the TUI editor opens the slash-command completion. This
  * extension wraps the autocomplete provider so MCP tools (mcp__<server>__<tool>)

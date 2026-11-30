@@ -22,8 +22,8 @@ export interface DispatchDefaults {
 	thinkingLevel?: ThinkingLevel;
 	/**
 	 * The parent session's agent dir, used to forward the hub profile to the
-	 * child (`--as`). SDK hosts (pi-plus-sdk) bind it at extension registration;
-	 * the pipi CLI wrapper leaves it unset and the PI_CODING_AGENT_DIR env
+	 * child (`--as`). SDK hosts (roam-sdk) bind it at extension registration;
+	 * the roam CLI wrapper leaves it unset and the PI_CODING_AGENT_DIR env
 	 * (which getAgentDir() reads) applies instead.
 	 */
 	agentDir?: string;
@@ -48,8 +48,8 @@ interface InvocationCandidate {
 
 /**
  * How to invoke the pi CLI for a sub-agent, in preference order. The
- * process.argv[1] branch covers both source-mode ./pipi (loader/run-plus.mjs)
- * and the bundled pipi artifact; the PATH fallbacks try pipi first, then pi.
+ * process.argv[1] branch covers both source-mode ./roam (loader/run-plus.mjs)
+ * and the bundled roam artifact; the PATH fallbacks try roam first, then pi.
  *
  * Under an Electron host (desktop apps embedding the SDK) both self-spawn
  * candidates are skipped: process.execPath is the app binary and argv[1] the
@@ -73,7 +73,7 @@ export function getPiInvocationCandidates(args: string[]): InvocationCandidate[]
 		candidates.push({ command: process.execPath, args });
 	}
 
-	candidates.push({ command: "pipi", args });
+	candidates.push({ command: "roam", args });
 	candidates.push({ command: "pi", args });
 	return candidates;
 }
@@ -86,7 +86,7 @@ export function getPiInvocationCandidates(args: string[]): InvocationCandidate[]
  * `--model` against the default profile's baseUrl/auth — e.g. leaking
  * qwen3.8-flash traffic to another provider's endpoint. The profile is
  * derived from the session agent dir: explicit `dispatchDefaults.agentDir`
- * (SDK hosts), else the env the pipi wrapper set at launch.
+ * (SDK hosts), else the env the roam wrapper set at launch.
  */
 export function buildSubagentArgs(dispatchDefaults: DispatchDefaults, agent: AgentConfig): string[] {
 	const args: string[] = [];
@@ -165,7 +165,7 @@ export async function runSingleAgent(
 				if (candidateIndex >= invocationCandidates.length) {
 					currentResult.stderr +=
 						`Failed to spawn pi CLI (tried: ${invocationCandidates.map((c) => c.command).join(", ")}). ` +
-						"Install pi-plus (pipi) or pi so it is on PATH.\n";
+						"Install roam (roam) or pi so it is on PATH.\n";
 					resolve(1);
 					return;
 				}

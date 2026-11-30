@@ -1,5 +1,5 @@
 /**
- * Tests for pi-plus-fancy-diff's renderer wiring: the tool-render resolver
+ * Tests for roam-fancy-diff's renderer wiring: the tool-render resolver
  * (passthrough / takeover), the write pre-image tool_call handler, the edit
  * preview + result flow with its replay guard, and the write overwrite swap.
  */
@@ -84,7 +84,7 @@ function baseRenderers(): Required<ToolRenderers> & { calls: { call: number; res
 }
 
 async function tempDir(): Promise<string> {
-	return mkdtemp(join(tmpdir(), "pi-plus-fancy-diff-"));
+	return mkdtemp(join(tmpdir(), "roam-fancy-diff-"));
 }
 
 beforeEach(() => {

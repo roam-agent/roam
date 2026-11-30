@@ -17,19 +17,19 @@ import { getGlobalDispatcher } from "undici";
 import { afterEach, describe, expect, it } from "vitest";
 import { isRetryableAssistantError } from "../../../ai/src/utils/retry.ts";
 import {
-	PI_PLUS_HEADERS_TIMEOUT_GRACE_MS,
-	PI_PLUS_MIN_PROVIDER_REQUEST_TIMEOUT_MS,
-	PI_PLUS_NO_TIMEOUT_MS,
 	plusDispatcherTimeoutMs,
+	ROAM_HEADERS_TIMEOUT_GRACE_MS,
+	ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS,
+	ROAM_NO_TIMEOUT_MS,
 } from "../../src/coding-agent/core/http-dispatcher.ts";
 import { SettingsManager } from "../../src/coding-agent/core/settings-manager.ts";
 
-const MIN_REQUEST_CEILING_MS = PI_PLUS_MIN_PROVIDER_REQUEST_TIMEOUT_MS;
+const MIN_REQUEST_CEILING_MS = ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS;
 
 const createdDirs: string[] = [];
 
 function managerWith(settings: Record<string, unknown>): SettingsManager {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-request-timeout-"));
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-request-timeout-"));
 	createdDirs.push(root);
 	const cwd = path.join(root, "project");
 	const agentDir = path.join(root, "agent");
@@ -76,7 +76,7 @@ describe("provider request ceiling is separate from the socket idle timeout", ()
 	it("drops the ceiling entirely when the idle timeout is disabled", () => {
 		const mgr = managerWith({ httpIdleTimeoutMs: "disabled" });
 		expect(mgr.getHttpIdleTimeoutMs()).toBe(0);
-		expect(mgr.getProviderRetrySettings().timeoutMs).toBe(PI_PLUS_NO_TIMEOUT_MS);
+		expect(mgr.getProviderRetrySettings().timeoutMs).toBe(ROAM_NO_TIMEOUT_MS);
 	});
 });
 
@@ -103,7 +103,7 @@ describe("the socket gives the response headers more than the idle timeout", () 
 	// guard, but upstream arms it from httpIdleTimeoutMs: a request that had not
 	// started answering died at ~300s with zero tokens generated.
 	it("raises the default 300s idle timeout to the request ceiling plus a grace", () => {
-		expect(plusDispatcherTimeoutMs(300_000)).toBe(MIN_REQUEST_CEILING_MS + PI_PLUS_HEADERS_TIMEOUT_GRACE_MS);
+		expect(plusDispatcherTimeoutMs(300_000)).toBe(MIN_REQUEST_CEILING_MS + ROAM_HEADERS_TIMEOUT_GRACE_MS);
 	});
 
 	it("stays above the provider request ceiling, so the SDK deadline fires first", () => {

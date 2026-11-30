@@ -2,7 +2,7 @@
 // The wrapper must import the original module via a relative path; since the importer then lives
 // under packages/plus/, the resolve hook passes it through and no redirect loop occurs.
 //
-// This is the SHARED core table (both the pi-plus CLI and the pi-plus-sdk bundles). CLI-only
+// This is the SHARED core table (both the roam CLI and the roam-sdk bundles). CLI-only
 // redirects (coding-agent main.ts, cli/args.ts, settings-selector) live in
 // packages/plus-cli/loader/redirects.mjs; the SDK's main.ts stub redirect lives in
 // packages/plus-api/build/redirects.mjs.
@@ -12,7 +12,7 @@ export const REDIRECTS = new Map([
 	["packages/coding-agent/src/core/model-resolver.ts", "packages/plus/src/coding-agent/core/model-resolver.ts"],
 	// Hub-profile settings layering: global scope = base agent settings.json
 	// deep-merged under the profile's settings.json (profile wins), with writes
-	// routed back per key. Only active when PI_PLUS_BASE_AGENT_DIR is set.
+	// routed back per key. Only active when ROAM_BASE_AGENT_DIR is set.
 	["packages/coding-agent/src/core/settings-manager.ts", "packages/plus/src/coding-agent/core/settings-manager.ts"],
 	// Provider request timeouts: the socket must not cap a request at the
 	// between-bytes idle timeout (undici's headersTimeout is a first-byte budget),
@@ -20,8 +20,8 @@ export const REDIRECTS = new Map([
 	// honor the profile's httpIdleTimeoutMs too. Redirected because the CLI, the
 	// RPC host and the SDK bundle all import the upstream path.
 	["packages/coding-agent/src/core/http-dispatcher.ts", "packages/plus/src/coding-agent/core/http-dispatcher.ts"],
-	// pi-plus session-marker overlay: the transcript header gains an optional
-	// `interactive` flag so headless runs (pipi -p / rpc, SDK embeds without UI
+	// roam session-marker overlay: the transcript header gains an optional
+	// `interactive` flag so headless runs (roam -p / rpc, SDK embeds without UI
 	// handlers) stay out of user-facing session lists.
 	["packages/coding-agent/src/core/session-manager.ts", "packages/plus/src/coding-agent/core/session-manager.ts"],
 	["packages/coding-agent/src/core/defaults.ts", "packages/plus/src/coding-agent/core/defaults.ts"],
@@ -29,7 +29,7 @@ export const REDIRECTS = new Map([
 	// line plus a hidden-line count instead of upstream's 5-line output preview;
 	// failed commands keep the tail preview so the exit status stays visible.
 	["packages/coding-agent/src/core/tools/renderers/bash.ts", "packages/plus/src/coding-agent/core/tools/renderers/bash.ts"],
-	// pi-plus owns provider login (`pipi profile add <name> -p <provider>`, see
+	// roam owns provider login (`roam profile add <name> -p <provider>`, see
 	// packages/plus/src/auth/login.ts), so the TUI /login flow is disabled: the
 	// slash-commands wrapper drops the entry from the built-in list, the
 	// interactive-mode wrapper stubs its runtime handler, and the auth-guidance
@@ -47,7 +47,7 @@ export const REDIRECTS = new Map([
 	],
 	["packages/coding-agent/src/config.ts", "packages/plus/src/coding-agent/core/config.ts"],
 	["packages/agent/src/agent.ts", "packages/plus/src/agent/agent.ts"],
-	// Client identity: User-Agent reports "pi-plus" instead of "pi" in provider usage logs.
+	// Client identity: User-Agent reports "roam" instead of "pi" in provider usage logs.
 	// Upstream moved the header from ai/src/utils/pi-user-agent.ts into the ClientIdentity
 	// helpers in ai/src/utils/identity.ts (`formatUserAgent` / `getIdentityHeaders`).
 	["packages/ai/src/utils/identity.ts", "packages/plus/src/ai/utils/identity.ts"],

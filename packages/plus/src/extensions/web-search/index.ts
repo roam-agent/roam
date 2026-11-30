@@ -1,5 +1,5 @@
 /**
- * pi-plus-web-search: WebSearch + WebFetch tools, ported from openclaude's
+ * roam-web-search: WebSearch + WebFetch tools, ported from openclaude's
  * WebSearchTool / WebFetchTool (adapter backends only — no native
  * Anthropic/Codex server-side search).
  *

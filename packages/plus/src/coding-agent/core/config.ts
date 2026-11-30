@@ -1,18 +1,18 @@
 /**
  * Wrapper for packages/coding-agent/src/config.ts.
  *
- * Pass-through except APP_NAME/APP_TITLE: the plus CLI identifies as "pipi"
- * (pi-plus) in CLI text, while the terminal tab title brands as "pi+".
+ * Pass-through except APP_NAME/APP_TITLE: the plus CLI identifies as "roam"
+ * (roam) in CLI text, while the terminal tab title brands as "roam".
  * Scope is the display name only — everything upstream derives
  * internally from its own module-local constants keeps pi naming (config dir
  * ".pi", PI_-prefixed env vars, debug log path), so plus shares pi's config
  * and session layout.
  *
- * Also shadows the package-asset directory getters: the compiled pi-plus bundles
+ * Also shadows the package-asset directory getters: the compiled roam bundles
  * (packages/plus-cli/dist/npm/, packages/plus-api/dist/npm/) ship their assets
  * directly in the package root (modes/, core/) rather than in a src/ or dist/
  * tree, so upstream's src-or-dist detection cannot find them. Source-mode runs
- * (./pipi) keep the upstream implementations.
+ * (./roam) keep the upstream implementations.
  */
 export * from "../../../../coding-agent/src/config.ts";
 
@@ -25,8 +25,8 @@ import {
 	getThemesDir as upstreamGetThemesDir,
 } from "../../../../coding-agent/src/config.ts";
 
-export const APP_NAME: string = "pipi";
-export const APP_TITLE: string = "pi+";
+export const APP_NAME: string = "roam";
+export const APP_TITLE: string = "roam";
 
 /** True when running from the staged bundle, whose package root has neither src/ nor dist/. */
 function isStagedBundle(): boolean {

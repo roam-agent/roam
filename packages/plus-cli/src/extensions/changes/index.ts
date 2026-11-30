@@ -1,5 +1,5 @@
 /**
- * pi-plus-changes: the `/changes` command — a session content diff that
+ * roam-changes: the `/changes` command — a session content diff that
  * includes unversioned files.
  *
  * `git diff` cannot show brand-new files or changes made outside a repository,
@@ -28,7 +28,7 @@ import { formatChangeHeader, formatDiffStats, renderFancyDiff } from "../fancy-d
 import { getLedgerEntries, handleToolCallForLedger } from "./ledger.ts";
 import { buildChangesReport, type ChangesReport } from "./report.ts";
 
-const CHANGES_ENTRY_TYPE = "pi-plus-changes";
+const CHANGES_ENTRY_TYPE = "roam-changes";
 
 function formatReportHeader(report: ChangesReport, theme: Theme): string {
 	const fileWord = report.totals.files === 1 ? "file" : "files";

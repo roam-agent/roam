@@ -1,5 +1,5 @@
 /**
- * User-authored auto-mode policy rules (pi-plus).
+ * User-authored auto-mode policy rules (roam).
  *
  * Ported from Claude Code's `settings.autoMode` classifier prompt sections:
  * three bullet lists — `allow` (exceptions the user pre-approves), `soft_deny`

@@ -1,6 +1,6 @@
 /**
  * Tests for the hub-profile settings layering wrapper
- * (plus/src/coding-agent/core/settings-manager.ts): with PI_PLUS_BASE_AGENT_DIR
+ * (plus/src/coding-agent/core/settings-manager.ts): with ROAM_BASE_AGENT_DIR
  * set, the global scope reads as base agent settings deep-merged under the
  * profile settings (profile wins), writes route per key (profile keys to the
  * profile file, general keys to the base file with profile shadows cleared),
@@ -26,7 +26,7 @@ interface Fixture {
 }
 
 function fixture(): Fixture {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-layering-"));
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-layering-"));
 	const cwd = path.join(root, "project");
 	const baseDir = path.join(root, "agent");
 	const profileDir = path.join(root, "pi-hub", "profiles", "work");
@@ -209,7 +209,7 @@ describe("profile-layered settings writes", () => {
 
 describe("layering activates for hub profile dirs without the marker", () => {
 	it("layers a profile dir under the default ~/.pi hub layout", async () => {
-		const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-auto-"));
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), "roam-auto-"));
 		const cwd = path.join(home, "project");
 		const baseDir = path.join(home, ".pi", "agent");
 		const profileDir = path.join(home, ".pi", "pi-hub", "profiles", "work");
@@ -232,7 +232,7 @@ describe("layering activates for hub profile dirs without the marker", () => {
 	});
 
 	it("honors PI_HUB_DIR for the profiles root", async () => {
-		const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-hubdirs-"));
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), "roam-hubdirs-"));
 		const cwd = path.join(home, "project");
 		const hubRoot = path.join(home, "custom-hub");
 		const profileDir = path.join(hubRoot, "profiles", "work");

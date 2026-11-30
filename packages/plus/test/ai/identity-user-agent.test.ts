@@ -1,7 +1,7 @@
 /**
- * Regression tests for the pi-plus client-identity wrapper
+ * Regression tests for the roam client-identity wrapper
  * (`src/ai/utils/identity.ts`, wired through `loader/redirects.mjs`): the
- * `User-Agent` sent to providers must report `pi-plus` while keeping pi's
+ * `User-Agent` sent to providers must report `roam` while keeping pi's
  * version/runtime/arch suffix, and a caller-supplied custom user agent must
  * survive untouched.
  */
@@ -10,16 +10,16 @@ import { formatUserAgent, getIdentityHeaders, PI_ATTRIBUTION } from "../../src/a
 
 const openRouter = { provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1" };
 
-describe("pi-plus User-Agent", () => {
+describe("roam User-Agent", () => {
 	it("replaces the product token in the detailed form", () => {
 		const userAgent = formatUserAgent({ userAgent: "detailed", version: "9.9.9" });
-		expect(userAgent).toMatch(/^pi-plus\/9\.9\.9 \(/);
+		expect(userAgent).toMatch(/^roam\/9\.9\.9 \(/);
 		expect(userAgent).toContain(`${process.platform};`);
 		expect(userAgent).toContain(process.arch);
 	});
 
 	it("replaces the product token in the short form", () => {
-		expect(formatUserAgent({ userAgent: "short" })).toBe("pi-plus");
+		expect(formatUserAgent({ userAgent: "short" })).toBe("roam");
 	});
 
 	it("leaves a custom user agent untouched", () => {
@@ -32,7 +32,7 @@ describe("pi-plus User-Agent", () => {
 			version: "9.9.9",
 			attribution: PI_ATTRIBUTION,
 		});
-		expect(headers["User-Agent"]).toMatch(/^pi-plus\/9\.9\.9 \(/);
+		expect(headers["User-Agent"]).toMatch(/^roam\/9\.9\.9 \(/);
 		// attribution headers are unchanged
 		expect(headers["X-OpenRouter-Title"]).toBe("pi");
 	});

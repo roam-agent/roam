@@ -22,7 +22,7 @@ function flush(): Promise<void> {
 }
 
 beforeEach(() => {
-	dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-tasks-test-"));
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "roam-tasks-test-"));
 	store = TaskStore.forDir(dir);
 });
 
@@ -238,7 +238,7 @@ describe("subscribeToTasks", () => {
 		// Redirect the agent dir so forList writes into a tmpdir. List ids are
 		// unique per test because TaskStore.forList caches one instance per
 		// list id per process, keyed before this env is restored.
-		agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-tasks-agentdir-"));
+		agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "roam-tasks-agentdir-"));
 		previousAgentDir = process.env[ENV_AGENT_DIR];
 		process.env[ENV_AGENT_DIR] = agentDir;
 	});

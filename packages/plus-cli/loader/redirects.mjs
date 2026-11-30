@@ -1,6 +1,6 @@
-// Redirect map for the pi-plus CLI (source-mode loader + CLI bundle): the shared core
+// Redirect map for the roam CLI (source-mode loader + CLI bundle): the shared core
 // table (packages/plus/loader/redirects.mjs) plus the CLI-only wrappers that live in
-// this package. The pi-plus-sdk bundle (packages/plus-api) uses the core table only,
+// this package. The roam-sdk bundle (packages/plus-api) uses the core table only,
 // with its own main.ts redirect to a stub — it must not pick up any CLI logic.
 import { REDIRECTS as CORE_REDIRECTS } from "../../plus/loader/redirects.mjs";
 
@@ -19,10 +19,10 @@ export const REDIRECTS = new Map([
 	// relative imports back into packages/tui/src/ resolve upstream.
 	["packages/tui/src/components/editor.ts", "packages/plus-tui/src/components/editor.ts"],
 	["packages/tui/src/autocomplete.ts", "packages/plus-tui/src/autocomplete.ts"],
-	// Resume list: `pipi --resume` / `pipi -r` (main.ts -> selectSession) and the TUI
+	// Resume list: `roam --resume` / `roam -r` (main.ts -> selectSession) and the TUI
 	// `/resume` both construct this component, so the wrapper filters headless
 	// sessions where they are displayed. Only the CLI bundles this file, so the
-	// pi-plus-sdk bundle never loads a TUI component.
+	// roam-sdk bundle never loads a TUI component.
 	[
 		"packages/coding-agent/src/modes/interactive/components/session-selector.ts",
 		"packages/plus-cli/src/coding-agent/ui/session-selector.ts",

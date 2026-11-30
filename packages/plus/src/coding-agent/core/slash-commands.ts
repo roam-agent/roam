@@ -2,8 +2,8 @@
  * Wrapper for packages/coding-agent/src/core/slash-commands.ts.
  *
  * Pass-through except BUILTIN_SLASH_COMMANDS: the /login entry is dropped, so
- * the TUI neither documents nor autocompletes it — pi-plus moves provider
- * login to `pipi profile add <name> -p <provider>`, which stores credentials
+ * the TUI neither documents nor autocompletes it — roam moves provider
+ * login to `roam profile add <name> -p <provider>`, which stores credentials
  * in the profile's isolated agent dir (the TUI dialog would write to whatever
  * agent dir the session happens to run under). The interactive-mode wrapper
  * stubs the runtime handler for typed "/login" as well.

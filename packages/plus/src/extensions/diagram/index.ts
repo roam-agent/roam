@@ -1,7 +1,7 @@
 /**
- * pi-plus-diagram: the `draw_diagram` tool. Renders node-edge diagrams as
+ * roam-diagram: the `draw_diagram` tool. Renders node-edge diagrams as
  * box-drawing ASCII (shown inline in the TUI and in tool output) and, when a
- * `file` is given or via the pi-plus-sdk `renderDiagramHtml` export, as
+ * `file` is given or via the roam-sdk `renderDiagramHtml` export, as
  * standalone HTML/SVG. Layout is computed once on a character grid so the
  * ASCII and HTML outputs share identical geometry.
  */

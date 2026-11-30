@@ -1,5 +1,5 @@
 /**
- * Tests for the pi-plus AgentSession addition getSlashCommands
+ * Tests for the roam AgentSession addition getSlashCommands
  * (plus/src/coding-agent/core/agent-session.ts): the session-executable
  * slash-command set — extension commands, prompt templates, and `skill:<name>`
  * entries — exposed to embedding hosts. Upstream stays pristine (the extension

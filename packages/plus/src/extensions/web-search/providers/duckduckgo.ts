@@ -1,7 +1,7 @@
 /**
  * DuckDuckGo adapter — dependency-free HTML scraper.
  *
- * openclaude uses the `duck-duck-scrape` npm package; pi-plus adds no npm
+ * openclaude uses the `duck-duck-scrape` npm package; roam adds no npm
  * deps, so this scrapes DDG's dedicated HTML endpoint
  * (https://html.duckduckgo.com/html/) with built-in fetch and regex parsing.
  * The endpoint is meant for no-JS clients, so the markup is stable enough for

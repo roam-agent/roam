@@ -14,7 +14,7 @@
  * sessions: durationMs 302430 and 304897 with zero usage tokens, i.e. the
  * response never began).
  *
- * pi-plus arms the dispatcher with a budget that covers the slowest legitimate
+ * roam arms the dispatcher with a budget that covers the slowest legitimate
  * case instead: at least the provider request ceiling plus a grace, so the SDK's
  * own deadline (a classified, retryable error, and the tighter bound) is the
  * thing that fires first. The body idle guard is raised to the same value rather
@@ -35,19 +35,19 @@ import {
 
 /**
  * Floor for a provider request's total deadline (`retry.provider.timeoutMs`, see
- * the settings-manager wrapper) and, with `PI_PLUS_HEADERS_TIMEOUT_GRACE_MS`,
+ * the settings-manager wrapper) and, with `ROAM_HEADERS_TIMEOUT_GRACE_MS`,
  * for the response-headers budget. Upstream derives the OpenAI/Anthropic client
  * deadline from `httpIdleTimeoutMs` (300s by default), which turns a socket guard
  * into a hard cap on the whole request; this is the 10 minutes upstream documents
  * as those SDKs' own default.
  */
-export const PI_PLUS_MIN_PROVIDER_REQUEST_TIMEOUT_MS = 600_000;
+export const ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS = 600_000;
 
 /** Let the SDK deadline fire before the socket headers timeout. */
-export const PI_PLUS_HEADERS_TIMEOUT_GRACE_MS = 15_000;
+export const ROAM_HEADERS_TIMEOUT_GRACE_MS = 15_000;
 
 /** Upstream's "no timeout" value, reached through `httpIdleTimeoutMs: "disabled"`. */
-export const PI_PLUS_NO_TIMEOUT_MS = 2_147_483_647;
+export const ROAM_NO_TIMEOUT_MS = 2_147_483_647;
 
 /**
  * The timeout value to arm the dispatcher with, for a configured idle timeout.
@@ -59,7 +59,7 @@ export function plusDispatcherTimeoutMs(timeoutMs?: number | string): number {
 	const idle = parseHttpIdleTimeoutMs(timeoutMs ?? DEFAULT_HTTP_IDLE_TIMEOUT_MS);
 	if (idle === undefined) return DEFAULT_HTTP_IDLE_TIMEOUT_MS;
 	if (idle === 0) return 0;
-	return Math.max(idle, PI_PLUS_MIN_PROVIDER_REQUEST_TIMEOUT_MS + PI_PLUS_HEADERS_TIMEOUT_GRACE_MS);
+	return Math.max(idle, ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS + ROAM_HEADERS_TIMEOUT_GRACE_MS);
 }
 
 export function configureHttpDispatcher(timeoutMs: number = DEFAULT_HTTP_IDLE_TIMEOUT_MS): void {

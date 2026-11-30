@@ -1,4 +1,4 @@
-/** Hidden built-in extensions registered only by the pipi CLI wrapper (main.ts). */
+/** Hidden built-in extensions registered only by the roam CLI wrapper (main.ts). */
 
 export { registerChanges } from "./changes/index.ts";
 export { registerFancyDiff } from "./fancy-diff/index.ts";

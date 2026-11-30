@@ -1,5 +1,5 @@
 /**
- * One-off recap title generation for the pi-plus-session-recap extension.
+ * One-off recap title generation for the roam-session-recap extension.
  *
  * Mirrors plus/src/compaction/compact.ts's summarization call shape: a
  * single-user-message normalized context handed to upstream

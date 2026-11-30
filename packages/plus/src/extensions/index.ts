@@ -1,4 +1,4 @@
-/** Hidden built-in extensions shared by the pipi CLI wrapper and the pi-plus-sdk entry. */
+/** Hidden built-in extensions shared by the roam CLI wrapper and the roam-sdk entry. */
 
 export { registerAskUser } from "./ask-user/index.ts";
 export { registerCd } from "./cd/index.ts";

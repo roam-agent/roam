@@ -1,6 +1,6 @@
 /**
  * Minimal dependency-free HTML text extraction for the web search / fetch
- * tools (pi-plus adds no npm deps; openclaude uses turndown for this).
+ * tools (roam adds no npm deps; openclaude uses turndown for this).
  *
  * The goal is a readable plain-text rendering of a page well enough for the
  * model to extract facts from — not a faithful markdown conversion.

@@ -4,7 +4,7 @@
  * A local/hosted Ollama server configured via OLLAMA_BASE_URL proxies search
  * through its experimental local endpoint; OLLAMA_API_KEY enables the hosted
  * ollama.com endpoint as a second target. openclaude's extra detection of
- * Claude-Code-specific OpenAI routing env vars is dropped — pi-plus keys only
+ * Claude-Code-specific OpenAI routing env vars is dropped — roam keys only
  * off the OLLAMA_* vars.
  */
 

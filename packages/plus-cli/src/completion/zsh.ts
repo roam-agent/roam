@@ -1,8 +1,8 @@
 import { PI_PROVIDERS, THINKING_LEVELS } from "@earendil-works/pi-hub";
 
-export const ZSH_COMPLETION = `#compdef pipi
+export const ZSH_COMPLETION = `#compdef roam
 
-_pipi() {
+_roam() {
   local context state state_descr line
   typeset -A opt_args
 
@@ -72,12 +72,12 @@ _pipi() {
     '(-a --approve)'{-a,--approve}'[Trust project-local files for this run]'
     '(-na --no-approve)'{-na,--no-approve}'[Ignore project-local files for this run]'
     '--offline[Disable startup network operations]'
-    '--as[Run this invocation under a profile]:profile:_pipi_profiles'
+    '--as[Run this invocation under a profile]:profile:_roam_profiles'
     '(-h --help)'{-h,--help}'[Show help]'
     '(-v --version)'{-v,--version}'[Show version number]'
   )
 
-  _pipi_profiles() {
+  _roam_profiles() {
     local profiles_file="\${PI_HUB_PROFILES_FILE:-$HOME/.pi/profiles.json}"
     if [[ -f "$profiles_file" ]]; then
       local -a names
@@ -86,7 +86,7 @@ _pipi() {
     fi
   }
 
-  _pipi_models_for_profile() {
+  _roam_models_for_profile() {
     local profile_name="$1"
     local profiles_file="\${PI_HUB_PROFILES_FILE:-$HOME/.pi/profiles.json}"
     if [[ -f "$profiles_file" && -n "$profile_name" ]]; then
@@ -103,7 +103,7 @@ _pipi() {
 
   case $state in
     command)
-      _describe -t commands 'pipi command' commands
+      _describe -t commands 'roam command' commands
       ;;
     args)
       case $words[1] in
@@ -111,12 +111,12 @@ _pipi() {
           if (( CURRENT == 2 )); then
             _describe -t profile-subcmds 'profile subcommand' profile_subcmds
           elif [[ $words[2] == "view" || $words[2] == "remove" ]]; then
-            _pipi_profiles
+            _roam_profiles
           elif [[ $words[2] == "default" ]]; then
-            _pipi_profiles
+            _roam_profiles
           elif [[ $words[2] == "rename" ]]; then
             if (( CURRENT == 3 )); then
-              _pipi_profiles
+              _roam_profiles
             fi
           elif [[ $words[2] == "add" ]]; then
             if (( CURRENT == 3 )); then
@@ -136,12 +136,12 @@ _pipi() {
             fi
           elif [[ $words[2] == "update" ]]; then
             if (( CURRENT == 3 )); then
-              _pipi_profiles
+              _roam_profiles
             else
               words=("stub" $words[3,-1])
               (( CURRENT-- ))
               _arguments -C -S \\
-                '1:profile:_pipi_profiles' \\
+                '1:profile:_roam_profiles' \\
                 '(-m --model)*'{-m,--model}'[Model ID]:model:->profileModel' \\
                 '(-d --delete-model)*'{-d,--delete-model}'[Remove model ID]:model:->profileModel' \\
                 '(-t --token)'{-t,--token}'[API key / token]:token:' \\
@@ -151,14 +151,14 @@ _pipi() {
                 '--sign-in[Sign in to the provider (overwrites the profile token)]'
               case $state in
                 profileModel)
-                  _pipi_models_for_profile $line[1]
+                  _roam_models_for_profile $line[1]
                   ;;
               esac
             fi
           fi
           ;;
         use)
-          _pipi_profiles
+          _roam_profiles
           ;;
         completion)
           _arguments -C -S \\
@@ -195,5 +195,5 @@ _pipi() {
   esac
 }
 
-compdef _pipi pipi
+compdef _roam roam
 `;

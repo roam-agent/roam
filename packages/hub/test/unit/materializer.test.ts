@@ -355,7 +355,7 @@ describe("materializeProfile", () => {
 	it("adopts pi-written packages edits into the source on re-materialization", () => {
 		fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ theme: "dark", packages: ["npm:old"] }));
 		const dir = mat.materializeProfile("work", baseProfile);
-		// Simulate `pipi install` under the profile: the package lands in the
+		// Simulate `roam install` under the profile: the package lands in the
 		// shared npm dir, and pi persists the new source into the profile copy
 		// (e.g. the process died before the exit sync could write it back)
 		const profileSettings = path.join(dir, "settings.json");

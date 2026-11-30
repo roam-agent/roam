@@ -1,6 +1,6 @@
 /**
  * Tests for the ExitPlanMode review flow: hosts with a dedicated plan-review
- * dialog (pi-plus-desktop) get Claude Code style approve-and-run choices —
+ * dialog (roam-desktop) get Claude Code style approve-and-run choices —
  * approve & auto-accept edits, approve & bypass permissions — each leaving
  * plan mode in that permission mode, plus stay. Hosts without the
  * handler keep the plain-text select fallback (same canonical choices).

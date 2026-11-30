@@ -22,12 +22,12 @@ afterEach(() => {
 });
 
 describe("getPiInvocationCandidates", () => {
-	it("offers only the pipi/pi PATH fallbacks under an Electron host", () => {
+	it("offers only the roam/pi PATH fallbacks under an Electron host", () => {
 		versions.electron = "99.0.0";
 		const candidates = getPiInvocationCandidates(["--mode", "json", "Task: x"]);
 		assert.deepEqual(
 			candidates.map((c) => c.command),
-			["pipi", "pi"],
+			["roam", "pi"],
 		);
 		assert.ok(candidates.every((c) => !c.args.includes(process.argv[1] ?? "\0")));
 	});
@@ -42,11 +42,11 @@ describe("getPiInvocationCandidates", () => {
 			assert.equal(candidates[0].args[0], process.argv[1]);
 			assert.deepEqual(candidates[0].args.slice(1), ["--mode", "json"]);
 		} else {
-			assert.equal(candidates[0].command, "pipi");
+			assert.equal(candidates[0].command, "roam");
 		}
 		assert.deepEqual(
 			candidates.slice(-2).map((c) => c.command),
-			["pipi", "pi"],
+			["roam", "pi"],
 		);
 	});
 });
@@ -92,7 +92,7 @@ describe("buildSubagentArgs", () => {
 		]);
 	});
 
-	it("falls back to PI_CODING_AGENT_DIR when no agentDir is bound (pipi CLI hosts)", () => {
+	it("falls back to PI_CODING_AGENT_DIR when no agentDir is bound (roam CLI hosts)", () => {
 		process.env.PI_HUB_DIR = "/tmp/pi-subagent-test-hub";
 		process.env[ENV_AGENT_DIR] = "/tmp/pi-subagent-test-hub/profiles/cit-llm";
 		const args = buildSubagentArgs({}, workerAgent);

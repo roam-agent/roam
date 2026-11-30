@@ -13,7 +13,7 @@
  *   path deny-list in ./auto-mode.ts is applied before the classifier and is
  *   never classifier-approvable.
  * - plan: full plan mode (Claude Code style) — read-only with a writable
- *   session plan file; delegates to the pi-plus-plan gate (safe bash
+ *   session plan file; delegates to the roam-plan gate (safe bash
  *   allowlist, edit/write restricted to the plan file, custom tools blocked
  *   with a reason). Engaged from either side (/permissions, Shift+Tab, the
  *   plan extension's entry points, or a host writing the shared mode holder),
@@ -21,7 +21,7 @@
  *   (syncPlanGateState) so every entry point behaves identically.
  *
  * The mode lives in a host-owned `PermissionModeState` holder so embedding
- * hosts (pi-plus-desktop) can read and switch it natively (dropdown /
+ * hosts (roam-desktop) can read and switch it natively (dropdown /
  * shortcut) while the extension keeps the live truth for the gate. The
  * `/permissions` command works in both directions: no args opens a picker,
  * `/permissions <mode>` sets it; `onModeChange` lets the host mirror the
@@ -39,9 +39,9 @@
  * the thinking-cycle default binding, which users can rebind via
  * keybindings.json).
  *
- * The mode is also persisted into the session file as `pi-plus-permissions`
+ * The mode is also persisted into the session file as `roam-permissions`
  * custom entries (one per change, latest wins), so resuming a legacy session
- * — `pipi -r` at launch (session_start "startup" with pre-existing entries)
+ * — `roam -r` at launch (session_start "startup" with pre-existing entries)
  * or an in-TUI session switch ("resume") — restores the mode it was left in
  * instead of silently resetting to bypass. SDK/desktop hosts keep per-tab
  * mode state in their own UI and don't register this extension.
@@ -145,7 +145,7 @@ export function permissionStatusText(mode: PermissionMode, theme: Theme): string
 export const sharedPermissionState: PermissionModeState = { mode: "bypass" };
 
 /**
- * Holder the plan extension couples to. Embedding hosts (pi-plus-desktop)
+ * Holder the plan extension couples to. Embedding hosts (roam-desktop)
  * inject a per-tab state via createPermissionsExtension; plan-mode engage/exit
  * must read/write THAT holder, because the permissions gate re-syncs the
  * shared plan gate state from its own holder's mode on every tool call — if
@@ -197,14 +197,14 @@ export function setActivePermissionMode(mode: PermissionMode): void {
 }
 
 /** Custom entry recording one permission-mode change; the latest entry wins on resume. */
-export const PERMISSION_MODE_ENTRY_TYPE = "pi-plus-permissions";
+export const PERMISSION_MODE_ENTRY_TYPE = "roam-permissions";
 
 interface PermissionModeEntryData {
 	mode?: unknown;
 }
 
 /**
- * Latest mode recorded in the session's `pi-plus-permissions` custom entries,
+ * Latest mode recorded in the session's `roam-permissions` custom entries,
  * or undefined when the session has none (never switched, or pre-dates the
  * feature — those keep the bypass default).
  */
@@ -468,7 +468,7 @@ export async function gatePermissionToolCall(
 	if (mode === "bypass") return undefined;
 
 	if (mode === "plan") {
-		// Plan mode reuses the pi-plus-plan read-only gate wholesale (its reason
+		// Plan mode reuses the roam-plan read-only gate wholesale (its reason
 		// texts point at the plan file and ExitPlanMode, which the plan extension
 		// registers in every SDK/CLI host). The shared gate state was just synced,
 		// so the plan-file carve-out always applies — even when the mode was
@@ -506,7 +506,7 @@ export async function gatePermissionToolCall(
 	};
 }
 
-/** Build the pi-plus-permissions inline extension for a host. */
+/** Build the roam-permissions inline extension for a host. */
 export function createPermissionsExtension(options: PermissionsExtensionOptions = {}): InlineExtension {
 	const state: PermissionModeState = options.state ?? sharedPermissionState;
 	setActivePermissionState(state, options.onModeChange);
@@ -515,7 +515,7 @@ export function createPermissionsExtension(options: PermissionsExtensionOptions 
 	// /reload included). Outside the TUI onTerminalInput is a no-op.
 	let shiftTabUnsubscribe: (() => void) | undefined;
 	return {
-		name: "pi-plus-permissions",
+		name: "roam-permissions",
 		hidden: true,
 		factory: (pi: ExtensionAPI) => {
 			// Persist every mode change into the session file so a resumed legacy
@@ -557,7 +557,7 @@ export function createPermissionsExtension(options: PermissionsExtensionOptions 
 				});
 
 				// Restore the mode a resumed legacy session was left in.
-				// "startup" covers `pipi -r` at launch (a fresh session has no
+				// "startup" covers `roam -r` at launch (a fresh session has no
 				// entries, so the scan is a no-op there); "resume" covers an
 				// in-TUI session switch. new/fork start at the default and
 				// reload keeps the holder (it survives across /reload). An

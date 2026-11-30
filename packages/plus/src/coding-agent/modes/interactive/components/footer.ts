@@ -1,7 +1,7 @@
 /**
  * Wrapper for packages/coding-agent/src/modes/interactive/components/footer.ts.
  *
- * Pass-through except: the current permission mode (pi-plus-permissions) is
+ * Pass-through except: the current permission mode (roam-permissions) is
  * rendered right-aligned on the cwd line, next to the pwd/branch text, with
  * Claude Code-style icons (✈️ bypass / ✏️ accept-edits / 🤖 auto / ⏸ plan). The mode
  * lives in the shared holder from the permissions extension

@@ -1,8 +1,8 @@
-name: Publish pi-plus packages
+name: Publish roam packages
 
-# Publishes pi-plus (packages/plus-cli) and pi-plus-sdk (packages/plus-api) to
-# npmjs on every push to main, mirroring .claude/scripts/pipi-publish.sh and
-# pipi-sdk-publish.sh: auto patch-bump from the package.json version, build
+# Publishes roam (packages/plus-cli) and roam-sdk (packages/plus-api) to
+# npmjs on every push to main, mirroring .claude/scripts/roam-publish.sh and
+# roam-sdk-publish.sh: auto patch-bump from the package.json version, build
 # offline, sanity-check the tarball, publish under the resolved dist-tag
 # ("latest", or a per-line "v<major>-<minor>" tag such as "v0-1" when the
 # version is at/below the registry's latest), then commit the bump immediately
@@ -14,7 +14,7 @@ name: Publish pi-plus packages
 # for https://ntfy.sh/<topic>. Unset means notifications are skipped.
 #
 # Uses npm Trusted Publishing (OIDC): no npm token is stored in GitHub. The
-# pi-plus and pi-plus-sdk packages on npmjs trust this repo's publish-plus.yml
+# roam and roam-sdk packages on npmjs trust this repo's publish-plus.yml
 # workflow running in the "npm-publish" environment.
 
 on:
@@ -35,7 +35,7 @@ jobs:
   publish:
     # The version-bump commit this workflow pushes starts with this prefix;
     # without the guard, every publish would trigger another push and loop forever.
-    if: "${{ !startsWith(github.event.head_commit.message, 'feat(plus): release pi-plus') }}"
+    if: "${{ !startsWith(github.event.head_commit.message, 'feat(plus): release roam') }}"
     environment: npm-publish # must match the environment named in the npmjs trusted publisher config
     runs-on: ubuntu-latest
     steps:
@@ -54,7 +54,7 @@ jobs:
           #!/usr/bin/env bash
           # Usage: notify.sh <title> <message>
           set -uo pipefail
-          title="${1:-pi-plus}"
+          title="${1:-roam}"
           message="${2:-}"
           topic="${NTFY_TOPIC:-}"
           if [[ -z "$topic" ]]; then
@@ -115,7 +115,7 @@ jobs:
       # registry's latest, otherwise a per-line tag "v<major>-<minor>"
       # ("v0-1"; dots would make it a valid semver range, which npm forbids as
       # a tag), under which the version must be installed explicitly
-      # (npm install pi-plus@v0-1) until a higher line takes over latest.
+      # (npm install roam@v0-1) until a higher line takes over latest.
       - name: Resolve and bump versions
         id: versions
         run: |
@@ -149,8 +149,8 @@ jobs:
             echo "${out_prefix}_next=$next_version" >> "$GITHUB_OUTPUT"
             echo "${out_prefix}_tag=$tag" >> "$GITHUB_OUTPUT"
           }
-          bump packages/plus-cli/package.json pi-plus cli
-          bump packages/plus-api/package.json pi-plus-sdk sdk
+          bump packages/plus-cli/package.json roam cli
+          bump packages/plus-api/package.json roam-sdk sdk
           npm install --package-lock-only --ignore-scripts >/dev/null
 
       # Shared by both publish scripts (identical commands); run once instead
@@ -161,7 +161,7 @@ jobs:
           npm run hydrate:model-data
           npm run build:offline
 
-      - name: Publish pi-plus (CLI)
+      - name: Publish roam (CLI)
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: |
@@ -172,7 +172,7 @@ jobs:
           pack_json="$(cd packages/plus-cli/dist/npm && npm pack --dry-run --json --ignore-scripts)"
           node -e '
           const files = JSON.parse(process.argv[1])[0].files.map((f) => f.path);
-          const required = ["pipi.js", "package.json", "modes/interactive/theme/dark.json", "core/export-html/template.html"];
+          const required = ["roam.js", "package.json", "modes/interactive/theme/dark.json", "core/export-html/template.html"];
           const missing = required.filter((f) => !files.includes(f));
           if (missing.length > 0) {
             console.error(`error: missing from the pack tarball: ${missing.join(", ")}`);
@@ -188,9 +188,9 @@ jobs:
 
           (cd packages/plus-cli/dist/npm && npm publish --access public --ignore-scripts --tag "${{ steps.versions.outputs.cli_tag }}")
 
-          "$RUNNER_TEMP/wait-npm.sh" pi-plus "${{ steps.versions.outputs.cli_next }}"
+          "$RUNNER_TEMP/wait-npm.sh" roam "${{ steps.versions.outputs.cli_next }}"
 
-      - name: Publish pi-plus-sdk
+      - name: Publish roam-sdk
         run: |
           set -euo pipefail
           node packages/plus-api/build.mjs
@@ -239,15 +239,15 @@ jobs:
           git add packages/plus-cli/package.json packages/plus-api/package.json package-lock.json
           # PI_ALLOW_LOCKFILE_CHANGE is required by the repo's pre-commit hook
           # for lockfile commits (no-op in CI, where hooks are not installed).
-          PI_ALLOW_LOCKFILE_CHANGE=1 git commit -m "feat(plus): release pi-plus v${{ steps.versions.outputs.cli_next }}, pi-plus-sdk v${{ steps.versions.outputs.sdk_next }}"
+          PI_ALLOW_LOCKFILE_CHANGE=1 git commit -m "feat(plus): release roam v${{ steps.versions.outputs.cli_next }}, roam-sdk v${{ steps.versions.outputs.sdk_next }}"
           git push origin "HEAD:${{ github.ref_name }}"
 
-      - name: Wait for pi-plus-sdk on npmjs
+      - name: Wait for roam-sdk on npmjs
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/wait-npm.sh" pi-plus-sdk "${{ steps.versions.outputs.sdk_next }}"
+          "$RUNNER_TEMP/wait-npm.sh" roam-sdk "${{ steps.versions.outputs.sdk_next }}"
 
       # Publish/propagation failures are otherwise silent (a failure before the
       # bump commit leaves the registry ahead of the repo, and nobody is told).
@@ -258,6 +258,6 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -x "$RUNNER_TEMP/notify.sh" ]]; then
-            "$RUNNER_TEMP/notify.sh" "pi-plus publish failed" \
+            "$RUNNER_TEMP/notify.sh" "roam publish failed" \
               "${{ github.repository }}@${{ github.ref_name }} run ${{ github.run_id }} failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           fi

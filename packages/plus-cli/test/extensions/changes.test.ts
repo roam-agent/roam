@@ -1,5 +1,5 @@
 /**
- * Tests for pi-plus-changes: the first-touch ledger snapshots taken in the
+ * Tests for roam-changes: the first-touch ledger snapshots taken in the
  * tool_call handler, the report builder's classification / totals / caps, and
  * the /changes command with its entry rendering (header, per-file fancy diff,
  * diff fills scoped to changed lines).
@@ -307,7 +307,7 @@ describe("registerChanges — command and entry rendering", () => {
 		const first = commandCtx();
 		await command.handler("", first.ctx);
 		assert.equal(captureState.appended.length, 1);
-		assert.equal(captureState.appended[0].type, "pi-plus-changes");
+		assert.equal(captureState.appended[0].type, "roam-changes");
 		const report = captureState.appended[0].data as ChangesReport;
 		assert.equal(report.files.length, 2);
 
@@ -327,7 +327,7 @@ describe("registerChanges — command and entry rendering", () => {
 
 	it("renders the entry with the report header and per-file fancy diffs", async () => {
 		const captureState = capture();
-		const renderer = captureState.entryRenderers.get("pi-plus-changes");
+		const renderer = captureState.entryRenderers.get("roam-changes");
 		assert.ok(renderer);
 
 		const entry = {
@@ -385,7 +385,7 @@ describe("registerChanges — command and entry rendering", () => {
 
 	it("omits the stats segment for note-only files in the header", async () => {
 		const captureState = capture();
-		const renderer = captureState.entryRenderers.get("pi-plus-changes");
+		const renderer = captureState.entryRenderers.get("roam-changes");
 		assert.ok(renderer);
 		const report: ChangesReport = {
 			cwd: dir,

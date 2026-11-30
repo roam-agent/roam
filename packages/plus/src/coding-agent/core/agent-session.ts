@@ -25,7 +25,7 @@
  *   continuation message re-engages the model afterwards (see
  *   compaction/resume.ts). PI_COMPACT_DEBUG=1 traces every compact() entry,
  *   join, and pre-flight block with a call stack to
- *   ~/.pi/agent/pi-plus-compact-debug.log (see compaction/trace.ts).
+ *   ~/.pi/agent/roam-compact-debug.log (see compaction/trace.ts).
  * - AgentSession.getContextUsage -> estimates context right after compaction instead
  *   of reporting "unknown" (see plus/src/context/usage.ts)
  * - AgentSession constructor and AgentSession.prompt -> apply time-based
@@ -37,7 +37,7 @@
  *   on PATH) and no user-configured shellPath, the built-in "bash" tool can
  *   never succeed, so it is excluded and "powershell" takes its slot in the
  *   active toolset (see applyWindowsShellFallback below)
- * - AgentSession.getSlashCommands -> pi-plus addition (no upstream equivalent):
+ * - AgentSession.getSlashCommands -> roam addition (no upstream equivalent):
  *   the session-executable slash-command set for embedding hosts, exposed on
  *   this subclass so the SDK bundle's redirects hand hosts the same class
  *   upstream factories use (see the getSlashCommands doc below)
@@ -237,7 +237,7 @@ export class AgentSession extends UpstreamAgentSession {
 			applyIdleMicroCompact(this.sessionManager);
 		} catch (error) {
 			// Micro-compact must never break session construction or a prompt.
-			console.error("pi-plus: idle micro-compact failed:", error);
+			console.error("roam: idle micro-compact failed:", error);
 		}
 	}
 
@@ -245,7 +245,7 @@ export class AgentSession extends UpstreamAgentSession {
 	 * Slash commands invokable through prompt(): extension-registered
 	 * commands, file prompt templates, and skills (as `skill:<name>`). This is
 	 * the TUI autocomplete set minus the interactive-mode-only builtins. Reads
-	 * the live runner, so extension reloads are reflected. pi-plus addition for
+	 * the live runner, so extension reloads are reflected. roam addition for
 	 * embedding hosts (e.g. a desktop composer's `/...` menu) — upstream's
 	 * extension core recomputes the same set through a private closure, so the
 	 * TUI/extension behavior is unchanged.
@@ -284,7 +284,7 @@ export class AgentSession extends UpstreamAgentSession {
 			resumePending: this.compactionResumePending,
 		});
 		// Join a compaction that is already in flight instead of queueing a
-		// second one behind it. Production bug (pi-plus-desktop session
+		// second one behind it. Production bug (roam-desktop session
 		// 01a138f0): the context-guard fired its threshold compaction mid-run
 		// (a 70s summary); a manual /compact issued during that window executed
 		// immediately (the TUI checks queued-during-compaction input only after

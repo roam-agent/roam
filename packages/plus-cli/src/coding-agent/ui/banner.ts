@@ -1,18 +1,18 @@
 /**
- * pipi welcome banner — pi-plus branding on the CC-style banner shapes from
+ * roam welcome banner — roam branding on the CC-style banner shapes from
  * better-claude-code-ui (reference: ../my-pi-extensions/better-claude-code-ui/extension/banner.ts),
  * with a Pi+ block-character mark instead of the geometric pi logo: the
  * letters P and I drawn in blocks, a small + at the mark's upper right.
  *
  * Three width tiers plus a narrow-terminal fallback:
- * - Wide (full banner, >=76 cols): two-column box, `pi+ agent vX` wordmark in
+ * - Wide (full banner, >=76 cols): two-column box, `roam agent vX` wordmark in
  *   the top border, `Welcome back!` + Pi+ mark + model/cwd on the left,
  *   Extensions/Skills feeds on the right of a vertical divider.
  * - Boxed (full banner, 40..75 cols): a single rounded box hugging its
  *   content — Pi+ mark left, identity stack right — with the Extensions/Skills
  *   feeds as a borderless trailer under the box.
  * - Condensed (narrow terminals where the box can't fit): borderless stack,
- *   Pi+ mark left of a 3-line info column (`pi+ agent vX` / model / cwd),
+ *   Pi+ mark left of a 3-line info column (`roam agent vX` / model / cwd),
  *   plus the resumed line when resuming.
  * - Compact (<40 cols): centered single-column box; below 15 cols the titled
  *   border can't fit, so degrade to a borderless centered stack.
@@ -46,7 +46,7 @@ const RIGHT_MIN_WIDTH = 20;
 // Pi+ brand mark — the letters P and I drawn in block characters, with a
 // small + (3x3) at the mark's upper right, 6-row grid. Every row is
 // pre-padded to the mark width so per-row centering can't skew the glyph.
-const PI_PLUS_LOGO: readonly string[] = [
+const ROAM_LOGO: readonly string[] = [
 	"██████  █████   █ ",
 	"██   █    █    ███",
 	"██   █    █     █ ",
@@ -55,13 +55,13 @@ const PI_PLUS_LOGO: readonly string[] = [
 	"██      █████     ",
 ];
 
-const APP_LABEL = "pi+ agent";
+const APP_LABEL = "roam agent";
 
 /**
- * pi-plus's own release train: the nearest package.json up from this module
+ * roam's own release train: the nearest package.json up from this module
  * is packages/plus-cli/package.json (in the staged bundle it's the bundle root's).
- * pipi --version and the version check follow pi's train, but the banner
- * brands pi+, so it shows the plus version. Any fs/format failure falls back
+ * roam --version and the version check follow pi's train, but the banner
+ * brands roam, so it shows the plus version. Any fs/format failure falls back
  * to pi's VERSION.
  */
 function resolvePlusVersion(): string {
@@ -326,7 +326,7 @@ export class BannerComponent {
 
 	/**
 	 * Default startup logo: a borderless stack, Pi+ mark left of a 3-line info
-	 * column (`pi+ agent vX` / model / cwd), plus the resumed line when
+	 * column (`roam agent vX` / model / cwd), plus the resumed line when
 	 * resuming. Mirrors the reference CondensedLogo tier.
 	 */
 	private renderCondensed(width: number, theme: Theme): string[] {
@@ -334,7 +334,7 @@ export class BannerComponent {
 		const accent = (s: string): string => theme.fg("accent", s);
 		const bold = (s: string): string => theme.bold(s);
 
-		const logoWidth = Math.max(...PI_PLUS_LOGO.map((row) => visibleWidth(row)));
+		const logoWidth = Math.max(...ROAM_LOGO.map((row) => visibleWidth(row)));
 		// Too narrow to sit the info column beside the mark → borderless centered
 		// stack (same degradation as the compact box, no overflow).
 		if (width < logoWidth + 4 + 8) return this.renderCompactPlain(width, theme);
@@ -350,10 +350,10 @@ export class BannerComponent {
 			...(resumed ? [dim(truncateToWidth(resumed, textWidth, "…"))] : []),
 		];
 
-		const height = Math.max(PI_PLUS_LOGO.length, info.length);
+		const height = Math.max(ROAM_LOGO.length, info.length);
 		const rows: string[] = [];
 		for (let i = 0; i < height; i++) {
-			const art = PI_PLUS_LOGO[i] ?? " ".repeat(logoWidth);
+			const art = ROAM_LOGO[i] ?? " ".repeat(logoWidth);
 			const line = i < info.length ? info[i] : "";
 			rows.push(truncateToWidth(` ${accent(art)}  ${line}`, Math.max(1, width), ""));
 		}
@@ -362,7 +362,7 @@ export class BannerComponent {
 
 	/**
 	 * Wide tier (>=76 cols, reference renderFull): two-column box spanning the
-	 * terminal, `pi+ agent vX` wordmark in the top border, the Pi+ mark with the
+	 * terminal, `roam agent vX` wordmark in the top border, the Pi+ mark with the
 	 * identity stack on the left, Extensions/Skills feeds on the right of a
 	 * vertical divider.
 	 */
@@ -375,7 +375,7 @@ export class BannerComponent {
 		const model = this.info.model() ?? "";
 		const cwd = truncatePath(this.info.cwd, MAX_LEFT_WIDTH - 4);
 		const resumed = this.resumedLine();
-		const logoWidth = Math.max(...PI_PLUS_LOGO.map((row) => visibleWidth(row)));
+		const logoWidth = Math.max(...ROAM_LOGO.map((row) => visibleWidth(row)));
 
 		// Left panel width (reference: max(content, 20) + 4, capped at 50),
 		// floored so the Pi+ mark always fits.
@@ -409,7 +409,7 @@ export class BannerComponent {
 			"",
 			center(bold(welcome), leftWidth),
 			"",
-			...PI_PLUS_LOGO.map((row) => center(accent(row), leftWidth)),
+			...ROAM_LOGO.map((row) => center(accent(row), leftWidth)),
 			"",
 			...identity.map((l) => " ".repeat(identityLead) + truncateToWidth(l, leftWidth - 2, "")),
 		];
@@ -435,7 +435,7 @@ export class BannerComponent {
 		const height = Math.max(leftRows.length, rightRows.length);
 		const rows: string[] = [];
 
-		// Top border with embedded wordmark: ╭─── pi+ agent vX ──fill──╮
+		// Top border with embedded wordmark: ╭─── roam agent vX ──fill──╮
 		const titlePlain = `${APP_LABEL} v${PLUS_VERSION}`;
 		const titleColored = `${accent(APP_LABEL)} ${dim(`v${PLUS_VERSION}`)}`;
 		const fillLen = boxWidth - 1 - 3 - 1 - visibleWidth(titlePlain) - 1 - 1;
@@ -476,16 +476,16 @@ export class BannerComponent {
 			dim(cwd),
 			...(resumed ? [dim(resumed)] : []),
 		];
-		const logoWidth = Math.max(...PI_PLUS_LOGO.map((row) => visibleWidth(row)));
+		const logoWidth = Math.max(...ROAM_LOGO.map((row) => visibleWidth(row)));
 		// Chrome beyond logo + text: 2 borders + 2 padding + 2 gap.
 		const overhead = logoWidth + 6;
 		const textWidth = Math.min(Math.max(...lines.map((line) => visibleWidth(line))), Math.max(1, width - overhead));
 		const boxWidth = overhead + textWidth;
 
 		const rows: string[] = [this.border(theme, `╭${"─".repeat(boxWidth - 2)}╮`)];
-		const height = Math.max(PI_PLUS_LOGO.length, lines.length);
+		const height = Math.max(ROAM_LOGO.length, lines.length);
 		for (let i = 0; i < height; i++) {
-			const art = PI_PLUS_LOGO[i] ?? " ".repeat(logoWidth);
+			const art = ROAM_LOGO[i] ?? " ".repeat(logoWidth);
 			const text = i < lines.length ? truncateToWidth(lines[i], textWidth, "") : "";
 			const pad = " ".repeat(Math.max(0, textWidth - visibleWidth(text)));
 			rows.push(`${this.border(theme, "│")} ${accent(art)}  ${text}${pad} ${this.border(theme, "│")}`);
@@ -525,14 +525,14 @@ export class BannerComponent {
 		const resumed = this.resumedLine();
 
 		const contentWidth = Math.max(
-			...PI_PLUS_LOGO.map((row) => visibleWidth(row)),
+			...ROAM_LOGO.map((row) => visibleWidth(row)),
 			visibleWidth(welcome),
 			visibleWidth(model),
 			visibleWidth(resumed ?? ""),
 			20,
 		);
 		const boxWidth = Math.min(contentWidth + 4, Math.max(0, width - 2));
-		// The titled top border `╭── pi+ agent ──╮` is a fixed 15-col scaffold
+		// The titled top border `╭── roam agent ──╮` is a fixed 15-col scaffold
 		// (3 + 1 + 9 + 1 + fill + 1); below that its fill length goes negative
 		// (`"─".repeat(负数)` → RangeError) and the border overflows the box.
 		// Degrade to a borderless centered stack instead of crashing.
@@ -547,7 +547,7 @@ export class BannerComponent {
 			`${this.border(theme, "╭──")} ${accent(titlePlain)} ${this.border(theme, `${"─".repeat(Math.max(0, fillLen))}╮`)}`,
 		);
 		rows.push(`${this.border(theme, "│")} ${center(bold(welcome), inner)} ${this.border(theme, "│")}`);
-		for (const artRow of PI_PLUS_LOGO) {
+		for (const artRow of ROAM_LOGO) {
 			rows.push(`${this.border(theme, "│")} ${center(accent(artRow), inner)} ${this.border(theme, "│")}`);
 		}
 		if (model) rows.push(`${this.border(theme, "│")} ${center(dim(model), inner)} ${this.border(theme, "│")}`);

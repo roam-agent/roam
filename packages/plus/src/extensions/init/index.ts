@@ -1,5 +1,5 @@
 /**
- * pi-plus-init: /init command — create or improve AGENTS.md (openclaude /init
+ * roam-init: /init command — create or improve AGENTS.md (openclaude /init
  * adapted for pi).
  *
  *   /init     analyze the codebase and create AGENTS.md at the root of the cwd;
@@ -65,7 +65,7 @@ function readAgentsMd(cwd: string): { path: string; content: string } | null {
 		if (!existsSync(agentsMdPath) || !statSync(agentsMdPath).isFile()) return null;
 		return { path: agentsMdPath, content: stripBom(readFileSync(agentsMdPath, "utf-8")) };
 	} catch (error) {
-		console.error(`pi-plus-init: could not read ${agentsMdPath}: ${error}`);
+		console.error(`roam-init: could not read ${agentsMdPath}: ${error}`);
 		return null;
 	}
 }

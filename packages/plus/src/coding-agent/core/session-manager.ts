@@ -1,5 +1,5 @@
 /**
- * pi-plus overlay of the upstream session manager. Upstream packages are never
+ * roam overlay of the upstream session manager. Upstream packages are never
  * edited: transcript-format behavior (here, an `interactive` host-mode marker in
  * the session header) is layered onto the shared `SessionManager` class and wired
  * in through `loader/redirects.mjs`. Patching rather than subclassing because the
@@ -13,7 +13,7 @@
  *
  * The marker: `SessionHeader.interactive === false` marks a transcript written by
  * a headless host — CLI print/rpc mode, or an SDK embed with no UI dialog
- * handlers — so user-facing history lists (`pi-plus-desktop` sidebar, search) can
+ * handlers — so user-facing history lists (`roam-desktop` sidebar, search) can
  * hide it. An absent flag means "pre-marker transcript, or a host that never
  * declares its mode (plain `pi`)" and stays visible. Hosts declare their mode
  * process-wide with `setDefaultSessionInteractive()` *before* creating any
@@ -50,7 +50,7 @@ import { resolvePath } from "../../../../coding-agent/src/utils/paths.ts";
 import { stripLeadingSkillBlocks } from "./skill-block.ts";
 
 /**
- * The upstream class with the pi-plus statics visible to consumers of this
+ * The upstream class with the roam statics visible to consumers of this
  * overlay. Same module instance and same object the redirects hand to upstream
  * code — only the static type is widened. The explicit export shadows the
  * star-exported name; the instance-side type still resolves through it.

@@ -1,21 +1,21 @@
 /**
- * pi-plus settings store: the `piPlus` block of pi's own settings.json.
+ * roam settings store: the `roam` block of pi's own settings.json.
  *
  * Knobs that upstream pi's SettingsManager has no schema for live in one
- * top-level `piPlus` object inside the agent settings.json — starting with
+ * top-level `roam` object inside the agent settings.json — starting with
  * the auto-compaction threshold/floor/cap chosen in the /settings UI (see
  * coding-agent/ui/settings-selector.ts), plus free-form host-owned keys
- * (readPiPlusSettings/updatePiPlusSettings) for embedding hosts such as the
- * pi-plus desktop (defaultPermissionMode, desktopTheme, sidebarWidth).
+ * (readRoamSettings/updateRoamSettings) for embedding hosts such as the
+ * roam desktop (defaultPermissionMode, desktopTheme, sidebarWidth).
  *
  * The file is resolved at the **base agent layer** (getBaseAgentDir under a
- * hub profile, the plain agent dir otherwise) so the pipi CLI and embedded
+ * hub profile, the plain agent dir otherwise) so the roam CLI and embedded
  * hosts share exactly one store regardless of the active profile — stale
- * `piPlus` copies inside materialized profile dirs are ignored by design.
+ * `roam` copies inside materialized profile dirs are ignored by design.
  *
  * Safe to co-own settings.json with upstream: SettingsManager loads the raw
  * JSON and persistScopedSettings only rewrites *modified* fields into the
- * current file, so the `piPlus` block survives upstream writes untouched —
+ * current file, so the `roam` block survives upstream writes untouched —
  * and our writes preserve everything else. We take the same proper-lockfile
  * lock upstream uses on the file, re-read the document inside the lock, and
  * replace only the keys named in the patch (undefined deletes the key),
@@ -23,7 +23,7 @@
  * document. Precedence in detection.ts is unchanged: the PI_* env overrides
  * still win over the persisted values.
  *
- * The legacy standalone `~/.pi/agent/pi-plus-settings.json` file is gone; the
+ * The legacy standalone `~/.pi/agent/roam-settings.json` file is gone; the
  * values start fresh at the defaults below.
  */
 
@@ -33,7 +33,7 @@ import lockfile from "proper-lockfile";
 import { getAgentDir } from "../../../coding-agent/src/config.ts";
 import { getBaseAgentDir, readSettingsFileObject } from "../coding-agent/core/profile-settings.ts";
 
-/** Typed pi-plus keys of the piPlus block (host-owned keys are free-form). */
+/** Typed roam keys of the roam block (host-owned keys are free-form). */
 export interface PlusSettings {
 	/** Percent (1-100) of the effective context window at which auto-compaction triggers. */
 	autoCompactThresholdPercent?: number;
@@ -53,10 +53,10 @@ export interface PlusSettings {
 	contextWindowCapTokens?: number;
 }
 
-const PI_PLUS_BLOCK = "piPlus";
+const ROAM_BLOCK = "roam";
 
-/** The settings.json hosting the piPlus block: base agent layer under a hub profile. */
-function getPiPlusSettingsPath(): string {
+/** The settings.json hosting the roam block: base agent layer under a hub profile. */
+function getRoamSettingsPath(): string {
 	const agentDir = getAgentDir();
 	return join(getBaseAgentDir(agentDir) ?? agentDir, "settings.json");
 }
@@ -65,22 +65,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function extractPiPlusBlock(document: Record<string, unknown>): Record<string, unknown> {
-	return isPlainObject(document[PI_PLUS_BLOCK]) ? (document[PI_PLUS_BLOCK] as Record<string, unknown>) : {};
+function extractRoamBlock(document: Record<string, unknown>): Record<string, unknown> {
+	return isPlainObject(document[ROAM_BLOCK]) ? (document[ROAM_BLOCK] as Record<string, unknown>) : {};
 }
 
-/** Raw piPlus block including host-owned keys; {} when absent or malformed. */
-export function readPiPlusSettings(): Record<string, unknown> {
-	return structuredClone(extractPiPlusBlock(readSettingsFileObject(getPiPlusSettingsPath())));
+/** Raw roam block including host-owned keys; {} when absent or malformed. */
+export function readRoamSettings(): Record<string, unknown> {
+	return structuredClone(extractRoamBlock(readSettingsFileObject(getRoamSettingsPath())));
 }
 
 /**
- * Merge keys into the piPlus block; a key set to undefined is deleted. All
- * other settings.json content (upstream keys, unknown keys, untouched piPlus
+ * Merge keys into the roam block; a key set to undefined is deleted. All
+ * other settings.json content (upstream keys, unknown keys, untouched roam
  * keys) is preserved verbatim.
  */
-export function updatePiPlusSettings(patch: Record<string, unknown | undefined>): void {
-	const path = getPiPlusSettingsPath();
+export function updateRoamSettings(patch: Record<string, unknown | undefined>): void {
+	const path = getRoamSettingsPath();
 	const dir = dirname(path);
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 	// proper-lockfile locks via a sibling <file>.lock dir, so the file itself
@@ -90,13 +90,13 @@ export function updatePiPlusSettings(patch: Record<string, unknown | undefined>)
 	try {
 		// Re-read under the lock: another process may have written between checks.
 		const document = readSettingsFileObject(path);
-		const block = extractPiPlusBlock(document);
+		const block = extractRoamBlock(document);
 		for (const [key, value] of Object.entries(patch)) {
 			if (value === undefined) delete block[key];
 			else block[key] = value;
 		}
-		if (Object.keys(block).length > 0) document[PI_PLUS_BLOCK] = block;
-		else delete document[PI_PLUS_BLOCK];
+		if (Object.keys(block).length > 0) document[ROAM_BLOCK] = block;
+		else delete document[ROAM_BLOCK];
 		writeSettingsDocument(path, document);
 	} finally {
 		release();
@@ -158,7 +158,7 @@ export const DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT = 80;
 /** Effective threshold percent: persisted choice, else the default. */
 export function getAutoCompactThresholdPercent(): number {
 	return (
-		sanitizePlusSettings(readPiPlusSettings()).autoCompactThresholdPercent ?? DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT
+		sanitizePlusSettings(readRoamSettings()).autoCompactThresholdPercent ?? DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT
 	);
 }
 
@@ -167,7 +167,7 @@ export function setAutoCompactThresholdPercent(percent: number | undefined): voi
 	if (percent !== undefined && (!Number.isFinite(percent) || percent <= 0 || percent > 100)) {
 		throw new Error(`Invalid auto-compact threshold percent: ${percent}`);
 	}
-	updatePiPlusSettings({ autoCompactThresholdPercent: percent });
+	updateRoamSettings({ autoCompactThresholdPercent: percent });
 }
 
 /** UI label for a percent value. */
@@ -197,7 +197,7 @@ export const MIN_CONTEXT_FLOOR_TOKENS = DEFAULT_CONTEXT_FLOOR_TOKENS;
 
 /** Effective context floor tokens: persisted choice, else the 13k default. */
 export function getContextFloorTokens(): number {
-	return sanitizePlusSettings(readPiPlusSettings()).contextFloorTokens ?? DEFAULT_CONTEXT_FLOOR_TOKENS;
+	return sanitizePlusSettings(readRoamSettings()).contextFloorTokens ?? DEFAULT_CONTEXT_FLOOR_TOKENS;
 }
 
 /** Persist a choice; undefined resets to the default (deletes the key). */
@@ -205,7 +205,7 @@ export function setContextFloorTokens(tokens: number | undefined): void {
 	if (tokens !== undefined && (!Number.isSafeInteger(tokens) || tokens < MIN_CONTEXT_FLOOR_TOKENS)) {
 		throw new Error(`Invalid context floor tokens: ${tokens}`);
 	}
-	updatePiPlusSettings({ contextFloorTokens: tokens });
+	updateRoamSettings({ contextFloorTokens: tokens });
 }
 
 /** UI label for a token count ("32768"). */
@@ -238,7 +238,7 @@ export const MIN_CONTEXT_WINDOW_CAP_TOKENS = 32_768;
  * is set (the default) — detection.ts then uses the model's advertised window.
  */
 export function getContextWindowCapTokens(): number | undefined {
-	return sanitizePlusSettings(readPiPlusSettings()).contextWindowCapTokens;
+	return sanitizePlusSettings(readRoamSettings()).contextWindowCapTokens;
 }
 
 /** Persist a choice; undefined resets to no cap (deletes the key). */
@@ -246,7 +246,7 @@ export function setContextWindowCapTokens(tokens: number | undefined): void {
 	if (tokens !== undefined && (!Number.isSafeInteger(tokens) || tokens < MIN_CONTEXT_WINDOW_CAP_TOKENS)) {
 		throw new Error(`Invalid context window cap tokens: ${tokens}`);
 	}
-	updatePiPlusSettings({ contextWindowCapTokens: tokens });
+	updateRoamSettings({ contextWindowCapTokens: tokens });
 }
 
 /** UI label for a cap value ("262144"), or "No cap" when unset. */

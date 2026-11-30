@@ -1,7 +1,7 @@
 /**
  * MCP server management for SDK hosts: the programmatic equivalent of `pi mcp list/add/remove/login/logout`.
  *
- * pi-plus disables the TUI's `/mcp` commands, so hosts (desktop frontends, IDE adapters) manage MCP
+ * roam disables the TUI's `/mcp` commands, so hosts (desktop frontends, IDE adapters) manage MCP
  * servers through this module instead. Config CRUD reads and writes the same two files pi loads
  * (`<agentDir>/mcp.json` and, for trusted projects, `<cwd>/.pi/mcp.json`); status checks and OAuth
  * sign-in reuse pi's own MCP runtime (`extensions/mcp/runtime.ts`), so connection semantics,
@@ -311,7 +311,7 @@ export async function checkMcpServers(options: PlusMcpOptions = {}): Promise<Plu
 /** Options for {@link loginMcpServer}. */
 export interface PlusMcpLoginOptions extends PlusMcpOptions {
 	/**
-	 * Open the authorization URL in the user's browser (required: pi-plus hosts own window/shell
+	 * Open the authorization URL in the user's browser (required: roam hosts own window/shell
 	 * access; the CLI's fallback does not apply in-process).
 	 */
 	openUrl: (url: string) => void;

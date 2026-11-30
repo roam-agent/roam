@@ -264,6 +264,6 @@ describe("fetchUrlContent (Firecrawl path)", () => {
 		assert.equal((seenInit?.headers as Record<string, string>).Authorization, "Bearer fc-key");
 		const body = JSON.parse(String(seenInit?.body)) as Record<string, unknown>;
 		assert.deepEqual(body.formats, ["markdown"]);
-		assert.equal(body.origin, "pi-plus");
+		assert.equal(body.origin, "roam");
 	});
 });

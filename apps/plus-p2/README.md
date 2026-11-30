@@ -1,6 +1,6 @@
 # plus-p2
 
-Fork-only plugins for p2 (pi-plus-desktop). `apps/p2` is upstream-owned and must not be edited, so extensions that
+Fork-only plugins for p2 (roam-desktop). `apps/p2` is upstream-owned and must not be edited, so extensions that
 change p2's behavior live here and load through p2's own global-plugin mechanism: p2 scans `<data>/plugins` at
 startup and loads every plugin there as the owner (see `apps/p2/docs/plugin-loading.md` — "global" plugins).
 

@@ -1,4 +1,4 @@
-// Registers the pi-plus p2 redirect hooks (./hooks.mjs). Use:
+// Registers the roam p2 redirect hooks (./hooks.mjs). Use:
 //   node --import ./packages/plus-tui/loader/register.mjs --import ./apps/p2/src/source.ts <p2 entry>
 // The redirect table lives in ./p2-redirects.mjs.
 import { register } from "node:module";

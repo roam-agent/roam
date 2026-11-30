@@ -1,4 +1,4 @@
-// Runs the pi-plus p2 dev host with the plus-tui redirects applied. p2's dev script spawns its server
+// Runs the roam p2 dev host with the plus-tui redirects applied. p2's dev script spawns its server
 // (and the TUI worker) via `node --import src/source.ts`, and spawned processes inherit the environment,
 // so NODE_OPTIONS preloads the redirect hooks into every p2 process alongside p2's own source loader.
 import { spawn } from "node:child_process";

@@ -89,7 +89,7 @@ function resolveReviewPick(pick: PlanReviewDialogChoice | undefined): PlanReview
 
 /**
  * Present the plan for approval. Hosts with a dedicated plan-review dialog
- * (pi-plus-desktop) render the markdown themselves; the interactive TUI gets
+ * (roam-desktop) render the markdown themselves; the interactive TUI gets
  * the rendered-markdown review component; other RPC / headless hosts fall
  * back to the plain-text select. All three present the same canonical
  * choices (PLAN_REVIEW_CHOICES) and map picks through resolveReviewPick; a

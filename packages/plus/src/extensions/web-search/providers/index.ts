@@ -1,7 +1,7 @@
 /**
  * Provider registry and selection logic (ported from openclaude's
  * src/tools/WebSearchTool/providers/index.ts, minus the native
- * Anthropic/Codex server-side search path — pi-plus only runs adapters).
+ * Anthropic/Codex server-side search path — roam only runs adapters).
  *
  * WEB_SEARCH_PROVIDER controls which backend to use:
  *

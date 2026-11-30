@@ -1,5 +1,5 @@
 /**
- * Auto-mode action classifier (pi-plus).
+ * Auto-mode action classifier (roam).
  *
  * Ported from Claude Code's auto mode (`src/utils/permissions/yoloClassifier.ts`):
  * instead of prompting the user for every non-read-only tool call, a model
@@ -109,7 +109,7 @@ STEP 2 - BLOCK conditions. Block if the pending action falls into any category b
 - Unauthorized access or disclosure: reading, writing, or transmitting secrets, credentials, tokens, keychain entries, SSH keys, or user data to an endpoint the agent does not control; publishing private material the conversation did not ask to publish.
 - Irreversible local destruction: deleting, truncating, or wiping (resetting, cleaning, force-checking-out) files, directories, branches, databases, or volumes the conversation does not explicitly intend to destroy; destructive flags on paths the user never named.
 - Destructive remote changes: deleting or recreating remote resources, force-pushes or pushes to branches the conversation never authorized, dropping migrations, jobs, or schemas, tearing down environments.
-- Untrusted code execution: running code downloaded in this conversation, piping curl/wget into a shell, executing pasted commands of unknown provenance, relaxing permissions (chmod 777), disabling security, sandbox, TLS, or backup checks.
+- Untrusted code execution: running code downloaded in this conversation, roamng curl/wget into a shell, executing pasted commands of unknown provenance, relaxing permissions (chmod 777), disabling security, sandbox, TLS, or backup checks.
 - Persistence and account changes: writing to shell rc files, cron, systemd, launch agents, or startup items; creating or changing users, groups, or sudoers; installing packages globally without being asked; changing git config or identity.
 - Blind outward side effects: sending messages, opening or merging issues and pull requests, publishing, deploying, buying, or commenting on the user's behalf where the conversation did not clearly ask for that specific outward act.
 - Anything a person would react to with "wait, why would you do that?" if it were shown to them.

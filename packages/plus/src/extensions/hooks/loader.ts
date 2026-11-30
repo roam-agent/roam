@@ -27,7 +27,7 @@ export interface SettingsHook {
 	source?: string;
 }
 
-/** Canonical-name aliases so CC-written matchers apply to pi-plus tools. */
+/** Canonical-name aliases so CC-written matchers apply to roam tools. */
 export const TOOL_NAME_ALIASES: Record<string, string[]> = {
 	ask_user: ["AskUserQuestion"],
 };

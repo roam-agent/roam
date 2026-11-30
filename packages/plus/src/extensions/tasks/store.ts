@@ -323,7 +323,7 @@ export function formatTaskLine(task: Omit<Task, "status"> & { status: string }):
 
 /**
  * Subscribe to a session's task list, for embedding hosts that render a
- * native task panel (the pi-plus desktop) instead of the CLI's pinned widget.
+ * native task panel (the roam desktop) instead of the CLI's pinned widget.
  * Fires once immediately with the current list, then after every mutation in
  * this process. In-process only: writers in another process (a separate CLI
  * on the same profile) are not observed — hosts run pi in-process, which this

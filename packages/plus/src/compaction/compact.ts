@@ -166,7 +166,7 @@ function isPromptTooLongError(error: unknown): boolean {
 /** Stderr diagnostics for PI_COMPACT_DEBUG (pinpoints which compaction stage is running). */
 function compactDebug(message: string, data?: Record<string, unknown>): void {
 	if (process.env.PI_COMPACT_DEBUG === undefined || process.env.PI_COMPACT_DEBUG === "") return;
-	console.error(`[pi-plus/compact] ${message}`, data ? JSON.stringify(data) : "");
+	console.error(`[roam/compact] ${message}`, data ? JSON.stringify(data) : "");
 }
 
 /** Drop the oldest user+assistant round so the retry prompt fits (CC truncateHeadForPTLRetry). */
@@ -510,7 +510,7 @@ function buildRecentFilesSection(candidates: string[]): string {
 
 /**
  * Re-inject the active plan file's content, matching CC's
- * createPlanAttachmentIfNeeded (pi-plus plan mode keeps the plan at
+ * createPlanAttachmentIfNeeded (roam plan mode keeps the plan at
  * <agentDir>/plans/<sessionId>.md). The plan system-prompt section survives
  * compaction, but re-injecting the content saves the model a Read before it
  * can act on the plan. Skipped when there is no plan file or no sessionId.
@@ -623,7 +623,7 @@ function recordRecompactionAnalytics(
 	if (sessionId) lastCompactionBySession.set(sessionId, { tokensBefore });
 	if (isEnvTruthy(process.env.PI_COMPACT_ANALYTICS)) {
 		console.error(
-			"[pi-plus/recompact]",
+			"[roam/recompact]",
 			JSON.stringify({
 				sessionId,
 				tokensBefore,

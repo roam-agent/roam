@@ -1,10 +1,10 @@
 /**
- * Steer interrupt-on-submit machinery (pi-plus steering behavior, Claude Code
+ * Steer interrupt-on-submit machinery (roam steering behavior, Claude Code
  * parity). Two pieces:
  *
  * - A registry of cancel-safe tool names. A tool is cancel-safe when aborting
  *   it mid-execution is harmless: it honors the AbortSignal handed to
- *   AgentTool.execute and discards partial work. pi-plus tool factories opt in
+ *   AgentTool.execute and discards partial work. roam tool factories opt in
  *   with markToolCancelSafe(); upstream core tools never do, so a run holding
  *   an unflagged tool keeps the default behavior (steered messages are
  *   injected at the next inter-turn boundary).

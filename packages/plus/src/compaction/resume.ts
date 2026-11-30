@@ -1,5 +1,5 @@
 /**
- * Mid-run compaction resume (pi-plus).
+ * Mid-run compaction resume (roam).
  *
  * The context-guard extension fires `ctx.compact()` mid-run when a message
  * crosses the auto-compact threshold or the active-message cap (see
@@ -19,7 +19,7 @@
 
 import type { AgentSession } from "../../../coding-agent/src/core/agent-session.ts";
 
-export const COMPACTION_RESUME_CUSTOM_TYPE = "pi-plus.compaction-resume";
+export const COMPACTION_RESUME_CUSTOM_TYPE = "roam.compaction-resume";
 
 export const COMPACTION_RESUME_MESSAGE =
 	"The context was compacted mid-task to free space. The summary above preserves the relevant state — " +
@@ -45,7 +45,7 @@ export function resumeAfterMidRunCompact(session: AgentSession): Promise<void> {
 				{ triggerTurn: true },
 			);
 		} catch (error) {
-			console.error("pi-plus: failed to resume after mid-run compaction:", error);
+			console.error("roam: failed to resume after mid-run compaction:", error);
 		}
 	})();
 }

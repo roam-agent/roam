@@ -6,7 +6,7 @@
  * stay reviewable in a small terminal.
  *
  * The choice set is canonical here and shared by every host: the TUI
- * component, hosts with a dedicated plan-review dialog (pi-plus-desktop —
+ * component, hosts with a dedicated plan-review dialog (roam-desktop —
  * the ids/labels are the contract), and the plain-text select fallback all
  * render PLAN_REVIEW_CHOICES and map picks through the same resolver in
  * plan/index.ts. Approval ALWAYS picks the post-approval permission mode

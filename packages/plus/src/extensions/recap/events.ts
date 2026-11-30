@@ -1,5 +1,5 @@
 /**
- * Failure surfacing for the pi-plus-session-recap extension.
+ * Failure surfacing for the roam-session-recap extension.
  *
  * Recap runs are best-effort and fire-and-forget, so a failure must never
  * disrupt the session — but both the CLI (a transcript warning instead of a
@@ -28,7 +28,7 @@ const listeners = new Set<RecapFailureListener>();
 
 /**
  * Subscribe to recap failures from every session in this process. In-process
- * only — hosts embed pi-plus in-process, which this covers. Returns an
+ * only — hosts embed roam in-process, which this covers. Returns an
  * unsubscribe function.
  */
 export function subscribeToRecapFailures(listener: RecapFailureListener): () => void {

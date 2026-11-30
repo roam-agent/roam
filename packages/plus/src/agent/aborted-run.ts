@@ -1,13 +1,13 @@
 /**
- * Aborted-run guard for the Agent stream function (pi-plus).
+ * Aborted-run guard for the Agent stream function (roam).
  *
- * Production bug (pi-plus-desktop transcripts 01a12e7e / 01a1330c): the
+ * Production bug (roam-desktop transcripts 01a12e7e / 01a1330c): the
  * context-guard extension fires `ctx.compact()` from a `message_end` listener,
  * which aborts the active run's controller; the agent loop then still calls
  * the stream function for the next (or first) request of the turn. The
  * request dies before fetch — either immediately (signal already aborted) or
  * inside `lazyStream`'s async setup (auth resolution honors the caller's
- * signal and throws; the pi-plus compaction serializer can queue the abort to
+ * signal and throws; the roam compaction serializer can queue the abort to
  * land here, which is the shape attachment-heavy sessions hit). Upstream's
  * setup-error path (packages/ai lazy.ts, kept pristine) hardcodes
  * `stopReason: "error"`, so the transcript gained a stub assistant message
@@ -26,8 +26,8 @@
  *     provider errors (non-empty content, aborting signal untouched, or a
  *     non-abort message) pass through unchanged.
  *
- * Applied in src/agent/agent.ts to the Agent subclass every pi-plus host
- * (pipi bundle, pi-plus-sdk npm bundle — via the loader redirect for
+ * Applied in src/agent/agent.ts to the Agent subclass every roam host
+ * (roam bundle, roam-sdk npm bundle — via the loader redirect for
  * packages/agent/src/agent.ts — and the plus-api/plus test aliases)
  * constructs. Regression: packages/plus/test/agent/aborted-runs.test.ts +
  * packages/plus-api/test/midrun-compaction-resume.test.ts.
@@ -109,7 +109,7 @@ function reclassifySetupAborts(
 		// Never swallow: forwarding a well-behaved EventStream does not throw
 		// (its iterator ends, it never rejects), so this is a defect path —
 		// end the outer stream and log rather than hang the consumer.
-		console.error("pi-plus: aborted-run guard failed to forward stream:", error);
+		console.error("roam: aborted-run guard failed to forward stream:", error);
 		outer.end(final);
 	});
 	return outer;

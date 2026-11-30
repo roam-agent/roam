@@ -1,4 +1,4 @@
-// Module-redirect resolve hook for the pi-plus CLI override layer (packages/plus-cli,
+// Module-redirect resolve hook for the roam CLI override layer (packages/plus-cli,
 // wrapping the shared core in packages/plus). Loaded via node --import (see register.mjs).
 // Runs pi from TypeScript sources using Node's native type stripping — no tsx — because
 // tsx's load hook silently produces empty modules when any other customization hook is

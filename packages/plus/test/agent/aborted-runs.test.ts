@@ -1,5 +1,5 @@
 /**
- * Pre-request abort guard + setup-abort reclassification (pi-plus).
+ * Pre-request abort guard + setup-abort reclassification (roam).
  *
  * Reproduces the residual mid-run-compaction failure observed on hosts that
  * carry the guard fix: with attachment-heavy prompts (spreadsheets, images)

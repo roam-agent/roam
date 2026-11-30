@@ -33,7 +33,7 @@ const SETTINGS = { enabled: true, reserveTokens: 16_384 };
 
 let dir: string;
 const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
-const savedBaseAgentDir = process.env.PI_PLUS_BASE_AGENT_DIR;
+const savedBaseAgentDir = process.env.ROAM_BASE_AGENT_DIR;
 
 beforeEach(() => {
 	setCurrentModel(MODEL);
@@ -49,11 +49,11 @@ beforeEach(() => {
 	]) {
 		delete process.env[key];
 	}
-	// Isolate the piPlus store on an empty temp agent dir: the getters read
+	// Isolate the roam store on an empty temp agent dir: the getters read
 	// settings.json there, so a real ~/.pi/agent can never leak into defaults.
 	dir = mkdtempSync(join(tmpdir(), "plus-detect-"));
 	process.env.PI_CODING_AGENT_DIR = dir;
-	delete process.env.PI_PLUS_BASE_AGENT_DIR;
+	delete process.env.ROAM_BASE_AGENT_DIR;
 });
 
 afterEach(() => {
@@ -61,13 +61,13 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 	if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
-	if (savedBaseAgentDir === undefined) delete process.env.PI_PLUS_BASE_AGENT_DIR;
-	else process.env.PI_PLUS_BASE_AGENT_DIR = savedBaseAgentDir;
+	if (savedBaseAgentDir === undefined) delete process.env.ROAM_BASE_AGENT_DIR;
+	else process.env.ROAM_BASE_AGENT_DIR = savedBaseAgentDir;
 });
 
-/** Persist a piPlus block into the isolated agent dir's settings.json. */
-function persistPiPlus(block: Record<string, unknown>): void {
-	writeFileSync(join(dir, "settings.json"), JSON.stringify({ piPlus: block }));
+/** Persist a roam block into the isolated agent dir's settings.json. */
+function persistRoam(block: Record<string, unknown>): void {
+	writeFileSync(join(dir, "settings.json"), JSON.stringify({ roam: block }));
 }
 
 describe("getEffectiveContextWindowSize", () => {
@@ -117,20 +117,20 @@ describe("getEffectiveContextWindowSize", () => {
 
 	it("applies a persisted context window cap below the model window", () => {
 		// 1M model capped at 256K: min(1M, 256K) - 20k reserve = 242_144.
-		persistPiPlus({ contextWindowCapTokens: 262_144 });
+		persistRoam({ contextWindowCapTokens: 262_144 });
 		setCurrentModel({ contextWindow: 1_000_000, maxTokens: 384_000 });
 		assert.equal(getEffectiveContextWindowSize(), 262_144 - MAX_OUTPUT_TOKENS_FOR_SUMMARY);
 	});
 
 	it("applies a persisted context window cap above the old 256K ceiling", () => {
 		// A cap may also sit above 256K: min(1M, 512K) - 20k reserve = 504_832.
-		persistPiPlus({ contextWindowCapTokens: 524_288 });
+		persistRoam({ contextWindowCapTokens: 524_288 });
 		setCurrentModel({ contextWindow: 1_000_000, maxTokens: 384_000 });
 		assert.equal(getEffectiveContextWindowSize(), 524_288 - MAX_OUTPUT_TOKENS_FOR_SUMMARY);
 	});
 
 	it("lets PI_AUTO_COMPACT_WINDOW lower a persisted cap further", () => {
-		persistPiPlus({ contextWindowCapTokens: 524_288 });
+		persistRoam({ contextWindowCapTokens: 524_288 });
 		process.env.PI_AUTO_COMPACT_WINDOW = "100000";
 		setCurrentModel({ contextWindow: 1_000_000, maxTokens: 384_000 });
 		assert.equal(getEffectiveContextWindowSize(), 100_000 - MAX_OUTPUT_TOKENS_FOR_SUMMARY);
@@ -138,19 +138,19 @@ describe("getEffectiveContextWindowSize", () => {
 
 	it("raises the floor for small-context models when a context floor is persisted", () => {
 		// 30k - 20k reserve = 10k, below 20k + 32k = 52k → floored at the setting.
-		persistPiPlus({ contextFloorTokens: 32_768 });
+		persistRoam({ contextFloorTokens: 32_768 });
 		setCurrentModel({ contextWindow: 30_000, maxTokens: 64_000 });
 		assert.equal(getEffectiveContextWindowSize(), MAX_OUTPUT_TOKENS_FOR_SUMMARY + 32_768);
 	});
 
 	it("leaves big windows untouched when a context floor is persisted", () => {
-		persistPiPlus({ contextFloorTokens: 32_768 });
+		persistRoam({ contextFloorTokens: 32_768 });
 		// 200k - 20k reserve = 180k, far above 20k + 32k → no effect.
 		assert.equal(getEffectiveContextWindowSize(), 200_000 - MAX_OUTPUT_TOKENS_FOR_SUMMARY);
 	});
 
 	it("PI_CONTEXT_FLOOR_TOKENS wins over the persisted floor", () => {
-		persistPiPlus({ contextFloorTokens: 32_768 });
+		persistRoam({ contextFloorTokens: 32_768 });
 		process.env.PI_CONTEXT_FLOOR_TOKENS = "65536";
 		setCurrentModel({ contextWindow: 30_000, maxTokens: 64_000 });
 		assert.equal(getEffectiveContextWindowSize(), MAX_OUTPUT_TOKENS_FOR_SUMMARY + 65_536);
@@ -174,7 +174,7 @@ describe("getContextPercentBaseWindow", () => {
 	it("returns the effective threshold window when a persisted cap shrinks the window", () => {
 		// 1M model capped at 256K: percent base = 242_144 so the footer reads against
 		// the window auto-compact actually fires at, not the raw 1M capacity.
-		persistPiPlus({ contextWindowCapTokens: 262_144 });
+		persistRoam({ contextWindowCapTokens: 262_144 });
 		assert.equal(getContextPercentBaseWindow({ contextWindow: 1_000_000, maxTokens: 384_000 }), 242_144);
 		// Models at or below the cap are unchanged.
 		assert.equal(getContextPercentBaseWindow(MODEL), 200_000);
@@ -193,7 +193,7 @@ describe("getContextWindowCeiling", () => {
 	});
 
 	it("is the persisted cap when the cap is below the model window", () => {
-		persistPiPlus({ contextWindowCapTokens: 262_144 });
+		persistRoam({ contextWindowCapTokens: 262_144 });
 		assert.equal(getContextWindowCeiling({ contextWindow: 1_000_000, maxTokens: 384_000 }), 262_144);
 		assert.equal(getContextWindowCeiling(MODEL), 200_000);
 	});
@@ -236,12 +236,12 @@ describe("getAutoCompactThreshold", () => {
 	it("applies the persisted /settings percent without the buffer cap", () => {
 		// 95% of the 180k effective window = 171000, above the 150k CC buffer —
 		// a user-chosen threshold may sit higher than the buffer math.
-		persistPiPlus({ autoCompactThresholdPercent: 95 });
+		persistRoam({ autoCompactThresholdPercent: 95 });
 		assert.equal(getAutoCompactThreshold(), 171_000);
 	});
 
 	it("lets the env override beat the persisted percent", () => {
-		persistPiPlus({ autoCompactThresholdPercent: 95 });
+		persistRoam({ autoCompactThresholdPercent: 95 });
 		process.env.PI_AUTOCOMPACT_PCT_OVERRIDE = "50";
 		assert.equal(getAutoCompactThreshold(), Math.floor(180_000 * 0.5));
 	});
@@ -254,7 +254,7 @@ describe("getAutoCompactThreshold", () => {
 
 	it("computes the threshold against a persisted cap for 1M-context models", () => {
 		// effective = 256K - 20k = 242_144; 80% default = 193_715.
-		persistPiPlus({ contextWindowCapTokens: 262_144 });
+		persistRoam({ contextWindowCapTokens: 262_144 });
 		setCurrentModel({ contextWindow: 1_000_000, maxTokens: 384_000 });
 		assert.equal(getAutoCompactThreshold(), Math.floor(242_144 * 0.8));
 	});
@@ -300,7 +300,7 @@ describe("shouldCompactWithCcThreshold", () => {
 		// currentModel stays unset. The old pi-math fallback put the trigger at
 		// 1M - reserveTokens (~983k) and auto-compaction never fired despite the
 		// 131k cap and 70% threshold.
-		persistPiPlus({ autoCompactThresholdPercent: 70, contextWindowCapTokens: 131_072 });
+		persistRoam({ autoCompactThresholdPercent: 70, contextWindowCapTokens: 131_072 });
 		setCurrentModel(undefined);
 		// effective = min(1M, 131072) - 20000 = 111072; threshold = 70% = 77750.
 		assert.equal(shouldCompactWithCcThreshold(77_749, 1_000_000, SETTINGS), false);

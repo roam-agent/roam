@@ -1,5 +1,5 @@
 /**
- * Tests for plus/src/completion — the `pipi completion <bash|zsh>` dispatcher
+ * Tests for plus/src/completion — the `roam completion <bash|zsh>` dispatcher
  * and the generated shell scripts.
  */
 import assert from "node:assert/strict";
@@ -47,7 +47,7 @@ describe("dispatchCompletion", () => {
 	it("prints a script for bash and zsh", () => {
 		for (const shell of ["bash", "zsh"]) {
 			const out = captureStdout(() => dispatchCompletion([shell]));
-			assert.match(out, /_pipi/);
+			assert.match(out, /_roam/);
 			assert.ok(out.includes("complete -F") || out.includes("compdef"));
 		}
 	});

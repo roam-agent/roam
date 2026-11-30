@@ -1,4 +1,4 @@
-// Memory feature settings reader for pi-plus. The "memory" key is not part of
+// Memory feature settings reader for roam. The "memory" key is not part of
 // upstream's Settings interface (override policy: upstream stays pristine), so
 // it goes through the shared layered settings.json storage
 // (packages/plus/src/coding-agent/core/settings-layers.ts): project settings win

@@ -1,5 +1,5 @@
 /**
- * pi-plus-hooks: fires command hooks declared in settings.json under a
+ * roam-hooks: fires command hooks declared in settings.json under a
  * "hooks" key (Claude Code v2 format), at Claude Code-equivalent moments:
  *
  * - PermissionRequest: pi starts waiting on a blocking user-facing prompt

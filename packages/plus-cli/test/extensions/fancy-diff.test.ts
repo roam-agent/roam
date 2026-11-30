@@ -1,5 +1,5 @@
 /**
- * Tests for pi-plus-fancy-diff's pure renderer: +N −M stats counting, marker /
+ * Tests for roam-fancy-diff's pure renderer: +N −M stats counting, marker /
  * gutter / body styling, syntax-highlighted bodies, word-level emphasis, the ⋮
  * omission separator, the change header, and the diff-fill scoping (changed
  * lines filled; context lines, separators, and headers unfilled).

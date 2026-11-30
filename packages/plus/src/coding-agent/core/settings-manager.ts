@@ -4,7 +4,7 @@
  * Pass-through re-export plus a one-time patch of the static factory
  * SettingsManager.create, which activates hub-profile settings layering when
  * the agent dir is a hub profile dir — auto-detected, or via the
- * PI_PLUS_BASE_AGENT_DIR marker pipi records (see ./profile-settings.ts): the
+ * ROAM_BASE_AGENT_DIR marker roam records (see ./profile-settings.ts): the
  * "global" scope then reads as deepMerge(<base agent settings.json>, <profile
  * settings.json>) with the profile layer winning, and every write is routed
  * back per key — PROFILE_SETTINGS_KEYS go to the profile file, everything else
@@ -31,7 +31,7 @@
  * read-side `getExternalEditorCommand` (which honors VISUAL/EDITOR fallbacks):
  * the getter returns the raw persisted value (undefined when unset) so an
  * embedded host can tell "no editor chosen" from a fallback, and the setter
- * lets the plus desktop persist its editor choice so it shares pipi's Ctrl+G
+ * lets the plus desktop persist its editor choice so it shares roam's Ctrl+G
  * editor setting instead of a private store. An embedded host writing through
  * the layered factory also gets the shadow strip for free (externalEditor is
  * a general key → base file wins).
@@ -50,8 +50,8 @@ import { resolvePath } from "../../../../coding-agent/src/utils/paths.ts";
 import { stripBom } from "../../../../coding-agent/src/utils/text.ts";
 import {
 	configureHttpDispatcher,
-	PI_PLUS_MIN_PROVIDER_REQUEST_TIMEOUT_MS,
-	PI_PLUS_NO_TIMEOUT_MS,
+	ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS,
+	ROAM_NO_TIMEOUT_MS,
 } from "./http-dispatcher.ts";
 import { deepMergeSettingObjects, getBaseAgentDir, isProfileScopedSettingsKey } from "./profile-settings.ts";
 
@@ -69,7 +69,7 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
 
 /**
  * Settings storage over two layer files: the profile's settings.json (the
- * agent dir pipi points PI_CODING_AGENT_DIR at) layered on top of the base
+ * agent dir roam points PI_CODING_AGENT_DIR at) layered on top of the base
  * agent settings.json. Upstream treats the pair as one "global" document; this
  * class splits writes back per top-level key. Both layer files are locked
  * (base first, then profile) while the caller's function runs.
@@ -209,12 +209,12 @@ prototypePatch.getExternalEditorSetting = function (): string | undefined {
 declare module "../../../../coding-agent/src/core/settings-manager.ts" {
 	interface SettingsManager {
 		/**
-		 * Persist the external editor command (pi-plus addition; undefined removes
+		 * Persist the external editor command (roam addition; undefined removes
 		 * the key and restores the $VISUAL/$EDITOR fallback). Queued write — flush().
 		 */
 		setExternalEditorCommand(command: string | undefined): void;
 		/**
-		 * Raw persisted external editor command (pi-plus addition; undefined when
+		 * Raw persisted external editor command (roam addition; undefined when
 		 * unset — unlike getExternalEditorCommand, no $VISUAL/$EDITOR fallback).
 		 */
 		getExternalEditorSetting(): string | undefined;
@@ -222,7 +222,7 @@ declare module "../../../../coding-agent/src/core/settings-manager.ts" {
 }
 
 // ---------------------------------------------------------------------------
-// pi-plus: the LLM *request* ceiling is not the socket idle timeout
+// roam: the LLM *request* ceiling is not the socket idle timeout
 // ---------------------------------------------------------------------------
 
 /**
@@ -251,8 +251,8 @@ prototypePatch.getProviderRetrySettings = function (this: SettingsManagerReadInt
 		...settings,
 		timeoutMs:
 			httpIdleTimeoutMs === 0
-				? PI_PLUS_NO_TIMEOUT_MS
-				: Math.max(httpIdleTimeoutMs, PI_PLUS_MIN_PROVIDER_REQUEST_TIMEOUT_MS),
+				? ROAM_NO_TIMEOUT_MS
+				: Math.max(httpIdleTimeoutMs, ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS),
 	};
 };
 

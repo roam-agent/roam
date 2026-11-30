@@ -22,7 +22,7 @@ let agentDir: string;
 let previousEnv: string | undefined;
 
 beforeEach(() => {
-	agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-plan-test-"));
+	agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "roam-plan-test-"));
 	previousEnv = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 });

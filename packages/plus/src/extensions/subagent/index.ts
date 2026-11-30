@@ -144,7 +144,7 @@ export interface SubagentExtensionOptions {
 	/**
 	 * The session's agent dir, forwarded to spawned children to pin their
 	 * hub profile (`--as`, see run.ts). SDK hosts bind it per session;
-	 * unset falls back to PI_CODING_AGENT_DIR (the pipi CLI wrapper's env).
+	 * unset falls back to PI_CODING_AGENT_DIR (the roam CLI wrapper's env).
 	 */
 	agentDir?: string;
 }

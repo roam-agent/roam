@@ -236,7 +236,7 @@ export function classifyUnknownModels(
  *  position 1), which materialization writes as `settings.defaultModel`.
  *  Adds the model to the list when absent.
  *  Throws for an unknown profile, an empty model, or when adding would exceed
- *  the three-models-per-profile bound the pipi CLI enforces. Returns a
+ *  the three-models-per-profile bound the roam CLI enforces. Returns a
  *  human-readable message for host UIs. */
 export function setProfileDefaultModel(name: string, model: string): string {
 	const trimmed = model.trim();
@@ -262,7 +262,7 @@ export function setProfileDefaultModel(name: string, model: string): string {
 /** Append a model to a profile's list without selecting it (use
  *  `setProfileDefaultModel` to make it the default). Throws for an unknown
  *  profile, an empty or duplicate model, or when the list would exceed the
- *  three-models-per-profile bound the pipi CLI enforces. When the profile had
+ *  three-models-per-profile bound the roam CLI enforces. When the profile had
  *  no model yet, the added one becomes the default. Returns a human-readable
  *  message for host UIs. */
 export function addProfileModel(name: string, model: string): string {
@@ -290,7 +290,7 @@ export function addProfileModel(name: string, model: string): string {
 	return `Added model '${trimmed}' to profile '${name}'.`;
 }
 
-/** Remove a model from a profile's list, mirroring the pipi CLI delete
+/** Remove a model from a profile's list, mirroring the roam CLI delete
  *  semantics: the default (position 1) promotes to the next remaining model,
  *  and removing the last model clears both `models` and `model` so the
  *  profile inherits. Throws for an unknown profile or an empty model; a model

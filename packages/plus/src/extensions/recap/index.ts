@@ -1,5 +1,5 @@
 /**
- * pi-plus-session-recap: auto-generate a short session title ("recap") and
+ * roam-session-recap: auto-generate a short session title ("recap") and
  * apply it as the session name, so the tab title and the legacy resume list
  * (session-selector `name ?? firstMessage`) show what the session is about
  * instead of the raw first prompt or just the cwd.
@@ -12,7 +12,7 @@
  *
  * Never clobbers a manual rename: `session_info_changed` for a name that is
  * not ours locks the session. Ours are identified two ways — an in-process
- * flag for writes made here, and a persisted `pi-plus-session-recap` custom
+ * flag for writes made here, and a persisted `roam-session-recap` custom
  * entry recording the auto-set name, so a resumed session knows whether its
  * existing name was a previous recap (refreshable) or a human's (locked).
  *
@@ -38,7 +38,7 @@ import { publishRecapFailure } from "./events.ts";
 import { generateRecapTitle, RecapAbortedError, type RecapGenerationOptions } from "./generate.ts";
 
 /** Custom entry marking "this session name was auto-set by the recap". */
-const RECAP_ENTRY_TYPE = "pi-plus-session-recap";
+const RECAP_ENTRY_TYPE = "roam-session-recap";
 
 /** Max chars of provider error text shown in the transcript warning. */
 const RECAP_NOTIFY_DETAIL_MAX_CHARS = 200;
@@ -156,7 +156,7 @@ export function registerRecap(pi: ExtensionAPI, deps: RecapDeps = {}): void {
 				// writing there too garbles the screen with a raw provider error
 				// body and stack trace (rpc keeps the log: its notify reaches the
 				// client and stderr never renders anywhere a user is watching).
-				if (!timedOut && snapshot.mode !== "tui") console.error("pi-plus: session recap failed:", error);
+				if (!timedOut && snapshot.mode !== "tui") console.error("roam: session recap failed:", error);
 			}
 		}).catch(() => {});
 	};

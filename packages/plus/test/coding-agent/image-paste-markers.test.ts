@@ -65,7 +65,7 @@ function submit(editor: EditorType): string {
 let tempDir: string;
 
 beforeEach(() => {
-	tempDir = mkdtempSync(join(tmpdir(), "pi-plus-image-paste-"));
+	tempDir = mkdtempSync(join(tmpdir(), "roam-image-paste-"));
 	clipboardMocks.readClipboardFilePaths.mockReset().mockResolvedValue(null);
 	clipboardMocks.readClipboardText.mockReset().mockResolvedValue(null);
 	clipboardMocks.readClipboardImage.mockReset().mockResolvedValue(null);

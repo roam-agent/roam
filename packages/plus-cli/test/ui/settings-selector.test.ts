@@ -20,7 +20,7 @@ import { SettingsSelectorComponent } from "../../src/coding-agent/ui/settings-se
 
 let dir: string;
 const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
-const savedBaseAgentDir = process.env.PI_PLUS_BASE_AGENT_DIR;
+const savedBaseAgentDir = process.env.ROAM_BASE_AGENT_DIR;
 
 function fakeConfig(): SettingsConfig {
 	return {
@@ -79,19 +79,19 @@ function internalsOf(selector: SettingsSelectorComponent): ListInternals {
 beforeAll(() => initTheme("dark"));
 
 beforeEach(() => {
-	// The piPlus store lives in settings.json under the agent dir; an empty
+	// The roam store lives in settings.json under the agent dir; an empty
 	// temp dir isolates the rows' defaults from a real ~/.pi/agent.
 	dir = mkdtempSync(join(tmpdir(), "plus-settings-ui-"));
 	process.env.PI_CODING_AGENT_DIR = dir;
-	delete process.env.PI_PLUS_BASE_AGENT_DIR;
+	delete process.env.ROAM_BASE_AGENT_DIR;
 });
 
 afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 	if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
-	if (savedBaseAgentDir === undefined) delete process.env.PI_PLUS_BASE_AGENT_DIR;
-	else process.env.PI_PLUS_BASE_AGENT_DIR = savedBaseAgentDir;
+	if (savedBaseAgentDir === undefined) delete process.env.ROAM_BASE_AGENT_DIR;
+	else process.env.ROAM_BASE_AGENT_DIR = savedBaseAgentDir;
 });
 
 describe("SettingsSelectorComponent threshold row", () => {

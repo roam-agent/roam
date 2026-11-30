@@ -1,5 +1,5 @@
 /**
- * pi-plus-cd: /cd command — move the session to a different working directory.
+ * roam-cd: /cd command — move the session to a different working directory.
  *
  * pi binds a session's cwd at runtime creation (tools, project settings,
  * trust, system prompt, extensions), so an in-place flip is not possible.
@@ -23,7 +23,7 @@ import {
 	type SessionHeader,
 } from "../../../../coding-agent/src/core/session-manager.ts";
 import { resolvePath } from "../../../../coding-agent/src/utils/paths.ts";
-// The `interactive` host-mode marker lives in the pi-plus session overlay (its
+// The `interactive` host-mode marker lives in the roam session overlay (its
 // import also installs the header patches).
 import { getDefaultSessionInteractive } from "../../coding-agent/core/session-manager.ts";
 

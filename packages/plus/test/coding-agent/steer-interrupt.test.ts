@@ -1,5 +1,5 @@
 /**
- * Tests for the pi-plus steer() override and its steering machinery
+ * Tests for the roam steer() override and its steering machinery
  * (plus/src/coding-agent/core/steer-interrupt.ts and the AgentSession override
  * in plus/src/coding-agent/core/agent-session.ts):
  * - InFlightToolTracker: which in-flight tools block a steer interrupt.

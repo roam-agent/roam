@@ -18,7 +18,7 @@ describe("fireUserHooks", () => {
 	let logPath: string;
 
 	beforeEach(() => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-fire-"));
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "roam-fire-"));
 		logPath = path.join(dir, "log.jsonl");
 	});
 
@@ -70,7 +70,7 @@ describe("fireUserHooks", () => {
 	});
 
 	it("uses fields.cwd for the payload and the hook child's working directory", async () => {
-		const sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-session-"));
+		const sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), "roam-session-"));
 		try {
 			fireUserHooks(
 				"Stop",

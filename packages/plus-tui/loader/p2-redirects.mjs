@@ -1,4 +1,4 @@
-// p2 redirect table for the plus-tui extensions, applied when running the pi-plus p2 (see
+// p2 redirect table for the plus-tui extensions, applied when running the roam p2 (see
 // ./register.mjs). Redirects the pi-tui editor/autocomplete entry points and p2's TUI completion modules
 // to the extended wrappers in packages/plus-tui/src. Keep in sync with packages/plus-cli/loader/redirects.mjs,
 // which applies the same pi-tui redirects to the CLI.

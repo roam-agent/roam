@@ -1,6 +1,6 @@
 /**
  * Classification of profile model ids pi's catalog does not know into custom
- * model definitions, shared by the pi-plus CLI launch path and the pi-plus-sdk
+ * model definitions, shared by the roam CLI launch path and the roam-sdk
  * materialization path (packages/plus-api/src/profiles.ts).
  */
 

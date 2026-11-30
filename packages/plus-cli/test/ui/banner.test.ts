@@ -43,12 +43,12 @@ describe("condensed tier (default startup)", () => {
 		assert.ok(logoRows[1]!.includes("███"), "+ crossbar on row 1");
 		assert.ok(!logoRows[4]!.includes("███"), "no + on the lower rows");
 		assert.ok(logoRows[5]!.includes("█████"), "I base on the last row");
-		assert.ok(lines.some((l) => l.includes(`pi+ agent v${PLUS_VERSION}`)));
+		assert.ok(lines.some((l) => l.includes(`roam agent v${PLUS_VERSION}`)));
 		assert.ok(lines.some((l) => l.includes("test-model")));
 		assert.ok(lines.some((l) => l.includes("~/dev/project")));
 	});
 
-	it("brands the pi-plus release train, not pi's", () => {
+	it("brands the roam release train, not pi's", () => {
 		assert.match(PLUS_VERSION, /^\d+\.\d+\.\d+$/);
 		assert.notEqual(PLUS_VERSION, VERSION);
 	});
@@ -72,7 +72,7 @@ describe("condensed tier (default startup)", () => {
 	it("degrades to the borderless plain stack when too narrow for logo + column", () => {
 		const lines = plainLines(new BannerComponent(info()), 20);
 		assert.ok(!lines.some((l) => l.includes("█")), "no block logo at 20 cols");
-		assert.ok(lines.some((l) => l.includes("pi+ agent")));
+		assert.ok(lines.some((l) => l.includes("roam agent")));
 	});
 });
 
@@ -82,7 +82,7 @@ describe("wide tier (full banner, >=76 cols)", () => {
 			new BannerComponent(info({ full: true, extensions: ["ext-a"], skills: ["skill-x"] })),
 			100,
 		);
-		assert.ok(lines[0]!.startsWith("╭─── pi+ agent"), "titled top border");
+		assert.ok(lines[0]!.startsWith("╭─── roam agent"), "titled top border");
 		assert.ok(
 			lines.some((l) => l.startsWith("╰")),
 			"bottom border",
@@ -120,7 +120,7 @@ describe("wide tier (full banner, >=76 cols)", () => {
 	it("falls back to the boxed tier when the right panel would be too narrow", () => {
 		// A long model name pins leftWidth at the 50 cap → rightWidth = 76-50-7 < 20.
 		const lines = plainLines(new BannerComponent(info({ full: true, model: () => "m".repeat(60) })), 76);
-		assert.ok(!lines[0]!.includes("pi+ agent"), "no wide wordmark border");
+		assert.ok(!lines[0]!.includes("roam agent"), "no wide wordmark border");
 		assert.ok(lines[0]!.startsWith("╭"), "boxed border instead");
 	});
 });
@@ -133,7 +133,7 @@ describe("boxed tier (full banner)", () => {
 			lines.some((l) => l.startsWith("╰")),
 			"bottom border",
 		);
-		assert.ok(lines.some((l) => l.includes("█") && l.includes("pi+ agent")));
+		assert.ok(lines.some((l) => l.includes("█") && l.includes("roam agent")));
 		assert.ok(lines.some((l) => l.includes("Welcome back!")));
 	});
 
@@ -160,7 +160,7 @@ describe("compact tier (narrow terminals)", () => {
 	it("renders the centered single-column box below 40 cols", () => {
 		const lines = plainLines(new BannerComponent(info({ full: true })), 30);
 		assert.ok(lines[0]!.startsWith("╭"));
-		assert.ok(lines.some((l) => l.includes("pi+ agent")));
+		assert.ok(lines.some((l) => l.includes("roam agent")));
 	});
 
 	it("degrades to the plain stack instead of crashing below the border scaffold", () => {

@@ -1,15 +1,15 @@
 /**
- * Provider login for pi-plus: the programmatic twin of pi's interactive /login.
+ * Provider login for roam: the programmatic twin of pi's interactive /login.
  *
  * Builds a standalone ModelRuntime over a chosen agent dir (credential store =
  * <agentDir>/auth.json, the file pi reads at launch) and runs the provider's
  * interactive login — OAuth (opens the provider's login page in the browser)
- * when the provider offers it, else its API-key setup flow. The pi-plus CLI
- * uses this from `pipi profile add <name> -p <provider>` (a provider-only add
+ * when the provider offers it, else its API-key setup flow. The roam CLI
+ * uses this from `roam profile add <name> -p <provider>` (a provider-only add
  * means "log this profile into the provider") and from the `--sign-in` flag on
- * `profile add`/`profile update`, and pi-plus-sdk re-exports it
+ * `profile add`/`profile update`, and roam-sdk re-exports it
  * so embedding hosts can drive login with their own UI. pi's TUI /login is
- * disabled in pi-plus by the interactive-mode wrapper (see
+ * disabled in roam by the interactive-mode wrapper (see
  * packages/plus/loader/redirects.mjs) so credentials always land in a
  * profile's isolated agent dir.
  */
@@ -22,7 +22,7 @@ import { ModelRuntime } from "../../../coding-agent/src/core/model-runtime.ts";
 import { openBrowser } from "../../../coding-agent/src/utils/open-browser.ts";
 
 // The auth vocabulary hosts need to implement AuthInteraction (re-exported by
-// pi-plus-sdk); types only, so nothing extra enters the runtime bundle.
+// roam-sdk); types only, so nothing extra enters the runtime bundle.
 export type { AuthEvent, AuthInfoLink, AuthInteraction, AuthPrompt, AuthType, Credential } from "@earendil-works/pi-ai";
 
 export interface LoginProviderOptions {
@@ -62,7 +62,7 @@ export async function loginProvider(providerId: string, options: LoginProviderOp
 	if (!method) {
 		throw new Error(
 			`Provider '${providerId}' has no interactive login (environment API key only). ` +
-				"Store a token with 'pipi profile update <name> -t <key>'.",
+				"Store a token with 'roam profile update <name> -t <key>'.",
 		);
 	}
 	const interaction = options.interaction ?? createTerminalAuthInteraction();

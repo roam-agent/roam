@@ -8,7 +8,7 @@
  *    (TS-private, prototype-visible) handleLoginCommand method, so replacing
  *    it on the prototype kills every route into the login UI without touching
  *    upstream. Provider login lives in
- *    `pipi profile add <name> -p <provider>` (packages/plus/src/auth/login.ts),
+ *    `roam profile add <name> -p <provider>` (packages/plus/src/auth/login.ts),
  *    which logs a profile into a provider and writes the credential to that
  *    profile's agent dir; /logout stays available (it only removes
  *    credentials, which is still meaningful for env- and login-stored
@@ -66,7 +66,7 @@ interactiveModePrototype.handleLoginCommand = async function handleLoginCommand(
 	_providerRef?: string,
 ): Promise<void> {
 	this.showStatus(
-		"Provider login moved: use 'pipi profile add <name> -p <provider>' (or 'pipi profile update <name> -t <key>').",
+		"Provider login moved: use 'roam profile add <name> -p <provider>' (or 'roam profile update <name> -t <key>').",
 	);
 };
 

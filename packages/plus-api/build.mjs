@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
-// Builds the publishable pi-plus-sdk library into dist/npm/ (a self-contained staging
+// Builds the publishable roam-sdk library into dist/npm/ (a self-contained staging
 // tree that `npm publish` operates on — packages/plus-api itself stays private).
 //
 // Single entry: src/api.ts, which re-exports the upstream coding-agent SDK barrel and
-// adds the pi-plus layer on top. The bundle applies the module redirects from
+// adds the roam layer on top. The bundle applies the module redirects from
 // build/redirects.mjs at bundle time (same rules as the CLI bundle, see
 // packages/plus-cli/build.mjs): shared core wrappers (compaction/context/reasoning
 // overrides) are baked in, the upstream CLI main entry redirects to a throwing stub,
@@ -52,7 +52,7 @@ function commonBuildOptions() {
 			// scope a require binding so api.js and the lazy sibling entries load
 			// under any loader; CJS-wrapping loaders (jiti, bundled hosts) behave as
 			// before because their own `require` already shadowed nothing here.
-			js: 'import { createRequire as __piPlusSdkCreateRequire } from "node:module"; const require = __piPlusSdkCreateRequire(import.meta.url);',
+			js: 'import { createRequire as __roamSdkCreateRequire } from "node:module"; const require = __roamSdkCreateRequire(import.meta.url);',
 		},
 		bundle: true,
 		define: { PI_BUNDLED_NODE: "true" },
@@ -135,7 +135,7 @@ for (const name of ["@earendil-works/chord", "@earendil-works/pi-tui", "@silvia-
 	if (upstreamDeps[name]) dependencies[name] = upstreamDeps[name];
 }
 // Types only: api.d.ts re-exports the upstream SDK surface, so consumers of the
-// "pi-plus-sdk" exports map get full type resolution. Exact pin so the shipped types
+// "roam-sdk" exports map get full type resolution. Exact pin so the shipped types
 // always describe the bundled runtime; api.js itself is self-contained.
 dependencies["@earendil-works/pi-coding-agent"] = upstreamPkg.version;
 
@@ -143,11 +143,11 @@ writeFileSync(
 	join(stagingDir, "package.json"),
 	`${JSON.stringify(
 		{
-			name: "pi-plus-sdk",
+			name: "roam-sdk",
 			version: plusApiPkg.version,
-			description: "pi coding agent with the pi-plus override layer as an embeddable library (pi-plus-sdk)",
+			description: "pi coding agent with the roam override layer as an embeddable library (roam-sdk)",
 			type: "module",
-			// No piConfig.name: pi-plus-sdk keeps pi's env var layout (PI_CODING_AGENT_DIR, ~/.pi).
+			// No piConfig.name: roam-sdk keeps pi's env var layout (PI_CODING_AGENT_DIR, ~/.pi).
 			piConfig: { configDir: ".pi" },
 			main: "./api.js",
 			// The exports map is the public surface; deep imports are closed off.
@@ -161,7 +161,7 @@ writeFileSync(
 			publishConfig: { access: "public" },
 			// npm Trusted Publishing verifies the staged repository.url against the
 			// provenance repo (the GitHub repo running the workflow) — it must not be empty.
-			repository: { type: "git", url: "https://github.com/pi-plus-org/pi-plus" },
+			repository: { type: "git", url: "https://github.com/roam-agent/roam" },
 			license: "MIT",
 		},
 		null,

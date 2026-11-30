@@ -6,7 +6,7 @@
  * floor" (minimum tokens of usable context the effective window is floored at),
  * and "Context window cap" (maximum window used for auto-compact math and the
  * footer meter; "No cap" uses the model's advertised window) — all persisted
- * in the piPlus block of settings.json via plus/src/context/plus-settings.ts.
+ * in the roam block of settings.json via plus/src/context/plus-settings.ts.
  * Upstream's selector
  * builds its item list and dispatch closure privately inside the constructor,
  * so instead of forking that logic the subclass reaches into the constructed

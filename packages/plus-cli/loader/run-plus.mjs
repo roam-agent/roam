@@ -1,4 +1,4 @@
-// Entry point for running pi from sources with the pi-plus override layer active
+// Entry point for running pi from sources with the roam override layer active
 // (packages/plus-cli wrapping the shared core in packages/plus).
 // Loaded as: node packages/plus-cli/loader/run-plus.mjs [pi args...]
 //

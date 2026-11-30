@@ -48,7 +48,7 @@ describe("SessionManager list firstMessage sanitizing", () => {
 	});
 
 	it("lists skill-first sessions with the user's text, not the skill definition", async () => {
-		root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-skill-block-"));
+		root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-skill-block-"));
 		const sessionDir = path.join(root, "sessions");
 		const manager = SessionManager.create(root, sessionDir);
 		manager.appendMessage({

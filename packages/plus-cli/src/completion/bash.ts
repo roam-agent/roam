@@ -1,6 +1,6 @@
 import { PI_PROVIDERS, THINKING_LEVELS } from "@earendil-works/pi-hub";
 
-export const BASH_COMPLETION = `_pipi_profile_names() {
+export const BASH_COMPLETION = `_roam_profile_names() {
   local profiles_file="\${PI_HUB_PROFILES_FILE:-$HOME/.pi/profiles.json}"
   if [[ -f "$profiles_file" ]]; then
     command python3 -c "
@@ -12,11 +12,11 @@ for name in data.get('profiles', {}):
   fi
 }
 
-_pipi_profiles() {
-  COMPREPLY=($(compgen -W "$(_pipi_profile_names)" -- "\${cur}"))
+_roam_profiles() {
+  COMPREPLY=($(compgen -W "$(_roam_profile_names)" -- "\${cur}"))
 }
 
-_pipi_models_for_profile() {
+_roam_models_for_profile() {
   local profile_name="$1"
   local profiles_file="\${PI_HUB_PROFILES_FILE:-$HOME/.pi/profiles.json}"
   if [[ -f "$profiles_file" && -n "$profile_name" ]]; then
@@ -39,7 +39,7 @@ else:
   fi
 }
 
-_pipi() {
+_roam() {
   local cur prev
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
@@ -63,7 +63,7 @@ _pipi() {
     --tui-mode)
       COMPREPLY=($(compgen -W "regular fullscreen" -- "$cur")); return 0 ;;
     --as)
-      _pipi_profiles; return 0 ;;
+      _roam_profiles; return 0 ;;
     --session-dir)
       COMPREPLY=($(compgen -d -- "$cur")); return 0 ;;
     --export|--extension|--skill|--prompt-template|--theme)
@@ -87,22 +87,22 @@ _pipi() {
       if [[ \${COMP_CWORD} -eq 2 ]]; then
         COMPREPLY=($(compgen -W "$profile_subcmds" -- "$cur"))
       elif [[ "$prev" == "view" || "$prev" == "remove" ]]; then
-        _pipi_profiles
+        _roam_profiles
       elif [[ "$prev" == "default" ]]; then
-        _pipi_profiles
+        _roam_profiles
       elif [[ "$prev" == "rename" ]]; then
-        _pipi_profiles
+        _roam_profiles
       elif [[ "$prev" == "profile" ]]; then
         COMPREPLY=($(compgen -W "$profile_subcmds" -- "$cur"))
       elif [[ "\${COMP_WORDS[2]}" == "update" && \${COMP_CWORD} -eq 3 ]]; then
-        _pipi_profiles
+        _roam_profiles
       elif [[ "\${COMP_WORDS[2]}" == "update" ]]; then
         if [[ "$prev" == "--thinking" ]]; then
           COMPREPLY=($(compgen -W "$thinking_levels" -- "$cur"))
         elif [[ "$prev" == "--provider" || "$prev" == "-p" ]]; then
           COMPREPLY=($(compgen -W "$providers" -- "$cur"))
         elif [[ "$prev" == "--model" || "$prev" == "-m" || "$prev" == "--delete-model" || "$prev" == "-d" ]]; then
-          _pipi_models_for_profile "\${COMP_WORDS[3]}"
+          _roam_models_for_profile "\${COMP_WORDS[3]}"
         else
           local update_opts="--model -m --delete-model -d --token -t --url -u --provider -p --thinking --sign-in"
           COMPREPLY=($(compgen -W "$update_opts" -- "$cur"))
@@ -119,7 +119,7 @@ _pipi() {
       fi
       ;;
     use)
-      _pipi_profiles
+      _roam_profiles
       ;;
     completion)
       COMPREPLY=($(compgen -W "bash zsh" -- "$cur"))
@@ -156,5 +156,5 @@ _pipi() {
   return 0
 }
 
-complete -F _pipi pipi
+complete -F _roam roam
 `;

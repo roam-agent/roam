@@ -3,7 +3,7 @@
 	"version": "0.2.49",
 	"private": true,
 	"type": "module",
-	"description": "pi-plus SDK surface: programmatic entry (createPlusAgentSession) embedding the shared pi-plus core in-process. Builds the published pi-plus-sdk npm artifact.",
+	"description": "roam SDK surface: programmatic entry (createPlusAgentSession) embedding the shared roam core in-process. Builds the published roam-sdk npm artifact.",
 	"scripts": {
 		"build": "node build.mjs",
 		"test": "vitest run"

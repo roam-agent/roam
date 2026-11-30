@@ -1,5 +1,5 @@
 /**
- * Tests for pi-plus-session-recap (plus/src/extensions/recap/): first-prompt
+ * Tests for roam-session-recap (plus/src/extensions/recap/): first-prompt
  * and compaction triggers, manual-rename locking, marker persistence, the
  * title sanitizer, and the provider call through an injected streamFn.
  */
@@ -35,7 +35,7 @@ function assistantMessage(text: string): AgentMessage {
 }
 
 function recapMarkerEntry(name: string): unknown {
-	return { type: "custom", customType: "pi-plus-session-recap", data: { name } };
+	return { type: "custom", customType: "roam-session-recap", data: { name } };
 }
 
 interface CtxOverrides {
@@ -123,7 +123,7 @@ describe("recap triggers", () => {
 		assert.match(h.calls[0].conversationText, /\[User\]: fix the login redirect bug/);
 		assert.equal(h.calls[0].sessionId, "session-1");
 		assert.deepEqual(h.names, ["Title 1"]);
-		assert.deepEqual(h.appended, [{ customType: "pi-plus-session-recap", data: { name: "Title 1" } }]);
+		assert.deepEqual(h.appended, [{ customType: "roam-session-recap", data: { name: "Title 1" } }]);
 	});
 
 	it("keeps working when the ctx is torn down right after the handler returns", async () => {
@@ -186,7 +186,7 @@ describe("recap triggers", () => {
 		assert.equal(h.calls.length, 1);
 		assert.equal(h.calls[0].conversationText, "Summary: long compaction summary");
 		assert.deepEqual(h.names, ["Title 1"]);
-		assert.deepEqual(h.appended, [{ customType: "pi-plus-session-recap", data: { name: "Title 1" } }]);
+		assert.deepEqual(h.appended, [{ customType: "roam-session-recap", data: { name: "Title 1" } }]);
 	});
 
 	it("ignores the asynchronously delivered event for its own write", async () => {

@@ -1,4 +1,4 @@
-// Vim mode setting reader/writer for pi-plus. The "vim" key is not part of
+// Vim mode setting reader/writer for roam. The "vim" key is not part of
 // upstream's Settings interface (override policy: upstream stays pristine), so
 // it goes through the shared layered settings.json storage
 // (packages/plus/src/coding-agent/core/settings-layers.ts): reads walk project >

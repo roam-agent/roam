@@ -1,4 +1,4 @@
-// Shared bundling helpers for the pi-plus artifacts (packages/plus-cli/build.mjs and
+// Shared bundling helpers for the roam artifacts (packages/plus-cli/build.mjs and
 // packages/plus-api/build.mjs). Extracted from the original packages/plus/build.mjs so
 // both staging trees apply the same redirect rules and ship the same package assets.
 //

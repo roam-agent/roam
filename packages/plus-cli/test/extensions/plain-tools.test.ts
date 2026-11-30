@@ -1,5 +1,5 @@
 /**
- * Tests for pi-plus-plain-tools: the three tool-block background tokens
+ * Tests for roam-plain-tools: the three tool-block background tokens
  * (toolPendingBg / toolSuccessBg / toolErrorBg) render without a fill, other
  * background tokens are unaffected, and the patch is idempotent.
  */

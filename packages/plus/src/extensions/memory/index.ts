@@ -33,7 +33,7 @@ export interface MemoryExtensionOverrides {
 	/**
 	 * The session's agent dir, forwarded to the extraction child to pin its
 	 * hub profile (`--as`, see subagent/run.ts). SDK hosts bind it per
-	 * session; unset falls back to PI_CODING_AGENT_DIR (the pipi wrapper env).
+	 * session; unset falls back to PI_CODING_AGENT_DIR (the roam wrapper env).
 	 */
 	agentDir?: string;
 }

@@ -15,7 +15,7 @@ import { createPlusAgentSessionRuntime, type PlusUIDialogHandlers, setDefaultSes
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-	const dir = mkdtempSync(join(tmpdir(), "pi-plus-interactive-"));
+	const dir = mkdtempSync(join(tmpdir(), "roam-interactive-"));
 	tempDirs.push(dir);
 	return dir;
 }

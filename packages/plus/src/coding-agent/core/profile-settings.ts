@@ -1,5 +1,5 @@
 /**
- * Hub-profile settings layering for pi-plus.
+ * Hub-profile settings layering for roam.
  *
  * Runtime reads BOTH the profile settings.json (~/.pi/pi-hub/profiles/<name>)
  * and the base agent settings.json (~/.pi/agent) and deep-merges them with the
@@ -7,14 +7,14 @@
  * settings. General settings live (and are written) in the base agent
  * settings.json; only PROFILE_SETTINGS_KEYS persist into the profile file.
  *
- * The base dir is resolved two ways (see getBaseAgentDir): pipi records the
- * pre-profile agent dir in PI_PLUS_BASE_AGENT_DIR when it points
+ * The base dir is resolved two ways (see getBaseAgentDir): roam records the
+ * pre-profile agent dir in ROAM_BASE_AGENT_DIR when it points
  * PI_CODING_AGENT_DIR at the profile copy, and independently of any env a
  * PI_CODING_AGENT_DIR / agentDir argument that IS a hub profile dir
- * auto-activates layering — so the pi-plus-sdk and manually pointed processes
- * behave like pipi without inheriting its environment.
+ * auto-activates layering — so the roam-sdk and manually pointed processes
+ * behave like roam without inheriting its environment.
  *
- * For any other agent dir without the marker (plain pi, or pipi with no
+ * For any other agent dir without the marker (plain pi, or roam with no
  * profile) everything here is inert and upstream's single-file behavior is
  * unchanged.
  */
@@ -26,7 +26,7 @@ import { CONFIG_DIR_NAME, ENV_AGENT_DIR, getAgentDir } from "../../../../coding-
 import { resolvePath } from "../../../../coding-agent/src/utils/paths.ts";
 import { stripBom } from "../../../../coding-agent/src/utils/text.ts";
 
-export const ENV_BASE_AGENT_DIR = "PI_PLUS_BASE_AGENT_DIR";
+export const ENV_BASE_AGENT_DIR = "ROAM_BASE_AGENT_DIR";
 
 /**
  * settings.json keys that are profile-scoped: stored in the profile's
@@ -75,12 +75,12 @@ export function hubProfileNameFor(agentDir: string): string | undefined {
 /**
  * The base (non-profile) agent dir that `agentDir` layers on top of, or
  * undefined when layering is inactive for it. Resolution order:
- * 1. PI_PLUS_BASE_AGENT_DIR recorded by pipi — authoritative, and the only
+ * 1. ROAM_BASE_AGENT_DIR recorded by roam — authoritative, and the only
  *    way to keep an externally chosen base dir that the profile override hid.
  * 2. Auto-detection: an agent dir that is itself a hub profile dir always
  *    layers, with the base being PI_CODING_AGENT_DIR when it points elsewhere
- *    and the plain default agent dir otherwise. This gives the pi-plus-sdk
- *    (and any process pointed at a profile dir manually) pipi's behavior
+ *    and the plain default agent dir otherwise. This gives the roam-sdk
+ *    (and any process pointed at a profile dir manually) roam's behavior
  *    without the marker env.
  */
 export function getBaseAgentDir(agentDir?: string): string | undefined {

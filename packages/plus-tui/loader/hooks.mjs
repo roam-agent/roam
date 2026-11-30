@@ -1,4 +1,4 @@
-// ESM resolve hook for the pi-plus p2: redirects the modules in ./p2-redirects.mjs to their plus-tui
+// ESM resolve hook for the roam p2: redirects the modules in ./p2-redirects.mjs to their plus-tui
 // extensions. Registered by ./register.mjs; importers inside packages/plus-tui/ are exempt so the
 // wrappers' relative imports back into packages/tui and apps/p2 resolve the original modules.
 import { dirname, join, normalize } from "node:path";

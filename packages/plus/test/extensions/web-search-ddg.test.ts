@@ -101,12 +101,12 @@ describe("duckduckgoProvider.search", () => {
 		});
 		vi.stubGlobal("fetch", fetchStub);
 
-		const out = await duckduckgoProvider.search({ query: "pi coding agent" });
+		const out = await duckduckgoProvider.search({ query: "roam coding agent" });
 		assert.equal(out.providerName, "duckduckgo");
 		assert.equal(out.hits.length, 1);
 		assert.equal(seenUrl, "https://html.duckduckgo.com/html/");
 		assert.equal(seenInit?.method, "POST");
-		assert.equal(seenInit?.body, "q=pi+coding+agent&kl=wt-wt");
+		assert.equal(seenInit?.body, "q=roam+coding+agent&kl=wt-wt");
 	});
 
 	it("applies domain filters to parsed hits", async () => {

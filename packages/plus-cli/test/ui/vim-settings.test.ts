@@ -125,7 +125,7 @@ describe("writeVimEnabled", () => {
 });
 
 // Under a hub profile, PI_CODING_AGENT_DIR points at the profile dir and
-// PI_PLUS_BASE_AGENT_DIR marks the base agent dir; general keys like "vim" live in the
+// ROAM_BASE_AGENT_DIR marks the base agent dir; general keys like "vim" live in the
 // base file because materialization rewrites (and prunes) the profile file on every launch.
 describe("hub-profile layering", () => {
 	let profileDir: string;
@@ -135,11 +135,11 @@ describe("hub-profile layering", () => {
 		profileDir = mkdtempSync(join(tmpdir(), "vim-profile-"));
 		baseDir = mkdtempSync(join(tmpdir(), "vim-base-"));
 		process.env.PI_CODING_AGENT_DIR = profileDir;
-		process.env.PI_PLUS_BASE_AGENT_DIR = baseDir;
+		process.env.ROAM_BASE_AGENT_DIR = baseDir;
 	});
 
 	afterEach(() => {
-		delete process.env.PI_PLUS_BASE_AGENT_DIR;
+		delete process.env.ROAM_BASE_AGENT_DIR;
 		rmSync(profileDir, { recursive: true, force: true });
 		rmSync(baseDir, { recursive: true, force: true });
 	});

@@ -2,7 +2,7 @@
  * Display sanitizer for the skill-invocation blocks pi writes into user messages
  * (`<skill name="..." location="...">\n...\n</skill>`, produced by
  * `_formatSkillInvocation` in the upstream agent session). Surfaces that show a
- * session's first user message raw — the resume picker rows, the pi-plus-desktop
+ * session's first user message raw — the resume picker rows, the roam-desktop
  * sidebar — would otherwise lead with the whole skill definition. Stripping is
  * display-only: the transcript and the model keep the expanded text.
  */

@@ -2,7 +2,7 @@
  * Regression: a manual compact() issued while a compaction is already in
  * flight must JOIN the running compaction, not queue behind it.
  *
- * Production bug (pi-plus-desktop session 01a138f0, 2026-10-14): the
+ * Production bug (roam-desktop session 01a138f0, 2026-10-14): the
  * context-guard fired its mid-run threshold compaction (#1, a 70s summary);
  * a second manual compact() — a /compact typed during the compaction, which
  * the TUI executes immediately because the /compact intercept runs before the
@@ -15,7 +15,7 @@
  * in-flight promise (see the override's comment in
  * src/coding-agent/core/agent-session.ts).
  *
- * That alone recurred (sessions 01a1399d + 01a138f0 on pi-plus@0.2.12): the
+ * That alone recurred (sessions 01a1399d + 01a138f0 on roam@0.2.12): the
  * second compact() landed ~10ms after the first one — just past the join
  * window. The override therefore also (a) pre-flights upstream's "nothing to
  * compact" failures before its abort() so such a call cannot kill a running
@@ -271,7 +271,7 @@ describe("concurrent manual compaction", () => {
 			await waitFor(() => session.isStreaming, "the run to start");
 
 			// #1 lands and resumes the task. The recurrence (sessions 01a1399d /
-			// 01a138f0, pi-plus@0.2.12): a second compact() arrives right after
+			// 01a138f0, roam@0.2.12): a second compact() arrives right after
 			// the join window closes — the session was just shrunk, so upstream
 			// compact() would abort the fresh run and then throw "Nothing to
 			// compact (session too small)", stranding the task.

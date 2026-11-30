@@ -371,7 +371,7 @@ describe("dispatchHubCommand", () => {
 	});
 
 	it("profile default rejects an empty name pointing at unuse", () => {
-		expect(() => hub.dispatchHubCommand(["profile", "default"])).toThrow("Use 'pipi unuse'");
+		expect(() => hub.dispatchHubCommand(["profile", "default"])).toThrow("Use 'roam unuse'");
 	});
 
 	it("profile default sets the default profile", async () => {

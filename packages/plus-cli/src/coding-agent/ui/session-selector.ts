@@ -4,7 +4,7 @@
  * Keeps headless sessions out of the resume list. The transcript marker itself
  * lives in plus/src/coding-agent/core/session-manager.ts (host mode stamped into
  * the session header at creation); here it is applied where sessions are
- * *displayed*, not where they are resolved: both the `pipi --resume` / `pipi -r`
+ * *displayed*, not where they are resolved: both the `roam --resume` / `roam -r`
  * picker (main.ts -> selectSession) and the TUI `/resume` build this component and
  * hand their `SessionManager.list` / `listAll` loaders straight in. The subclass
  * wraps those loaders before `super()` starts its first load, so every path that

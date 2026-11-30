@@ -21,7 +21,7 @@ import {
 } from "../../src/coding-agent/core/session-manager.ts";
 
 function tempRoot(): string {
-	return fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-session-marker-"));
+	return fs.mkdtempSync(path.join(os.tmpdir(), "roam-session-marker-"));
 }
 
 function headerOf(file: string): { type?: string; interactive?: boolean } {

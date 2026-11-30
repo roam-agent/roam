@@ -8,7 +8,7 @@ export type LaunchPlan =
 const PROFILE_FLAG = "--as";
 
 function unknownProfile(name: string): Error {
-	return new Error(`Profile '${name}' not found. Use 'pipi profile list' to see available profiles.`);
+	return new Error(`Profile '${name}' not found. Use 'roam profile list' to see available profiles.`);
 }
 
 /**
@@ -28,14 +28,14 @@ export function resolveLaunch(args: string[]): LaunchPlan {
 		if (arg === PROFILE_FLAG) {
 			const value = args[i + 1];
 			if (!value) {
-				throw new Error("Error: --as expects a profile name. Use 'pipi profile list' to see available profiles.");
+				throw new Error("Error: --as expects a profile name. Use 'roam profile list' to see available profiles.");
 			}
 			name = value;
 			i++;
 		} else if (arg.startsWith(`${PROFILE_FLAG}=`)) {
 			name = arg.slice(PROFILE_FLAG.length + 1);
 			if (!name) {
-				throw new Error("Error: --as expects a profile name. Use 'pipi profile list' to see available profiles.");
+				throw new Error("Error: --as expects a profile name. Use 'roam profile list' to see available profiles.");
 			}
 		} else {
 			remaining.push(arg);

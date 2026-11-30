@@ -1,5 +1,5 @@
 /**
- * Compaction call tracing (pi-plus diagnostics).
+ * Compaction call tracing (roam diagnostics).
  *
  * Production sessions showed a second compact() landing ~10ms after a
  * compaction entry, aborting the freshly-resumed run and failing with
@@ -7,7 +7,7 @@
  * desktop host explains the caller's identity or timing. Set
  * PI_COMPACT_DEBUG=1 (or PI_COMPACT_DEBUG=<file>) and every AgentSession
  * compact() entry, join, and pre-flight short-circuit is appended to
- * ~/.pi/agent/pi-plus-compact-debug.log (or <file>) with the call stack, so
+ * ~/.pi/agent/roam-compact-debug.log (or <file>) with the call stack, so
  * the next occurrence names its caller. Tracing is append-only and must never
  * fail compaction, so write errors are swallowed with intent.
  */
@@ -31,7 +31,7 @@ function traceTarget(): string | undefined {
 	const setting = process.env.PI_COMPACT_DEBUG;
 	if (!setting) return undefined;
 	if (setting === "1" || setting === "true") {
-		return join(homedir(), ".pi", "agent", "pi-plus-compact-debug.log");
+		return join(homedir(), ".pi", "agent", "roam-compact-debug.log");
 	}
 	return setting;
 }

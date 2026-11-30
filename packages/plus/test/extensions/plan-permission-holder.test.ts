@@ -1,5 +1,5 @@
 /**
- * Regression test for the embedding-host plan mode failure (pi-plus-desktop):
+ * Regression test for the embedding-host plan mode failure (roam-desktop):
  * the host injects a per-tab permission holder via createPermissionsExtension,
  * and plan-mode engage/exit must couple to THAT holder. Before the fix, plan
  * activate() wrote the module-level sharedPermissionState while the

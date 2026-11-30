@@ -75,7 +75,7 @@ let dirB: string;
 let savedAgentDir: string | undefined;
 
 beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "pi-plus-cd-"));
+	root = mkdtempSync(join(tmpdir(), "roam-cd-"));
 	dirA = join(root, "alpha");
 	dirB = join(root, "beta");
 	mkdirSync(dirA, { recursive: true });

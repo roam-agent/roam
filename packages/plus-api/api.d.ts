@@ -1,9 +1,9 @@
 /**
- * Public type contract for the "pi-plus" npm package's programmatic entry
+ * Public type contract for the "roam" npm package's programmatic entry
  * (api.js). Hand-authored mirror of src/api.ts: the runtime is fully
- * self-contained in api.js (built from this repo with the pi-plus override
+ * self-contained in api.js (built from this repo with the roam override
  * layer baked in), so this file only needs to re-export the upstream SDK
- * types and declare the pi-plus additions. A vitest drift guard
+ * types and declare the roam additions. A vitest drift guard
  * (test/api.test.ts) asserts every runtime export of src/api.ts appears here.
  */
 
@@ -53,22 +53,22 @@ export type PlusAgentSessionRuntime = AgentSessionRuntime & {
 // instance side is reachable via interface merging; statics are not).
 import { SessionManager as UpstreamSessionManager } from "@earendil-works/pi-coding-agent";
 
-// pi-plus runtime addition: the SettingsManager wrapper patches a setter +
+// roam runtime addition: the SettingsManager wrapper patches a setter +
 // raw getter pair onto the upstream class next to its existing read-side
 // getExternalEditorCommand (see packages/plus/src/coding-agent/core/settings-manager.ts).
 // The write is queued like every other save — await manager.flush() to persist.
 declare module "@earendil-works/pi-coding-agent" {
 	interface SettingsManager {
 		/** Persist the external editor command; undefined removes the key and
-		 *  restores the $VISUAL/$EDITOR fallback (pi-plus patch, runtime only). */
+		 *  restores the $VISUAL/$EDITOR fallback (roam patch, runtime only). */
 		setExternalEditorCommand(command: string | undefined): void;
 		/** Raw persisted external editor command, undefined when unset — unlike
-		 *  getExternalEditorCommand, no $VISUAL/$EDITOR fallback (pi-plus patch). */
+		 *  getExternalEditorCommand, no $VISUAL/$EDITOR fallback (roam patch). */
 		getExternalEditorSetting(): string | undefined;
 	}
 }
 
-// pi-plus session overlay: the transcript header carries an optional
+// roam session overlay: the transcript header carries an optional
 // `interactive` host-mode marker (false = headless run, hidden from user-facing
 // history), NewSessionOptions accepts it, and every SessionInfo reports it.
 // See packages/plus/src/coding-agent/core/session-manager.ts.
@@ -87,9 +87,9 @@ declare module "@earendil-works/pi-coding-agent" {
 	}
 }
 
-// pi-plus session surface: the SDK bundle redirects the upstream core modules
+// roam session surface: the SDK bundle redirects the upstream core modules
 // onto the packages/plus overlays, so at runtime the embedded classes carry
-// these pi-plus members. The published upstream package does not declare them
+// these roam members. The published upstream package does not declare them
 // (Override Policy: upstream stays pristine), so the contract adds them here:
 // instance-side via interface merging, static-side via a shadowing class
 // declaration (an explicit export shadows the star re-export above).
@@ -97,7 +97,7 @@ declare module "@earendil-works/pi-coding-agent" {
 	interface AgentSession {
 		/** Slash commands invokable through prompt(): extension commands, prompt
 		 *  templates, and `skill:<name>` entries — the TUI autocomplete set minus
-		 *  interactive-mode-only builtins (pi-plus overlay). */
+		 *  interactive-mode-only builtins (roam overlay). */
 		getSlashCommands(): SlashCommandInfo[];
 	}
 }
@@ -105,11 +105,11 @@ declare module "@earendil-works/pi-coding-agent" {
 declare class SessionManager extends UpstreamSessionManager {
 	/** Delete a persisted session transcript file (.jsonl); returns whether the
 	 *  file was removed, throws for paths outside the session-file convention
-	 *  (pi-plus overlay). */
+	 *  (roam overlay). */
 	static deleteSession(filePath: string): boolean;
 	/** Case-insensitive substring search over session history: session name,
 	 *  first user message, or any user/assistant message text; SessionInfo
-	 *  entries ordered by last activity (pi-plus overlay). */
+	 *  entries ordered by last activity (roam overlay). */
 	static search(
 		query: string,
 		sessionDir?: string,
@@ -119,11 +119,11 @@ declare class SessionManager extends UpstreamSessionManager {
 }
 export { SessionManager };
 
-/** Session dir for a cwd under the agent dir's sessions tree (pi-plus SDK
+/** Session dir for a cwd under the agent dir's sessions tree (roam SDK
  *  re-export; the upstream barrel does not export this). */
 export declare function getDefaultSessionDir(cwd: string, agentDir?: string): string;
 
-// Mirrors of upstream-internal types the pi-plus SDK surface exposes but the
+// Mirrors of upstream-internal types the roam SDK surface exposes but the
 // published upstream barrel does not re-export (kept pristine per the Override
 // Policy). Shapes copied from packages/coding-agent/src/core.
 export interface ConfiguredPackage {
@@ -180,21 +180,21 @@ export interface DefaultResourceLoaderOptions {
 }
 
 /** Declare whether this process counts as a human-driven host. Process-global
- *  (pi-plus overlay) because session-replacing paths carry no per-call option. */
+ *  (roam overlay) because session-replacing paths carry no per-call option. */
 export declare function setDefaultSessionInteractive(interactive: boolean): void;
 export declare function getDefaultSessionInteractive(): boolean;
 
-/** Hidden pi-plus extension factories for SDK hosts. `agentDir` (the session's
+/** Hidden roam extension factories for SDK hosts. `agentDir` (the session's
  *  agent dir) pins the hub profile for spawned sub-agent children (`--as`):
  *  SDK hosts set no PI_CODING_AGENT_DIR per session, so without the pin a
  *  child re-resolves the stored default profile and runs the session's model
- *  against that profile's endpoint. Unset falls back to the env (pipi CLI). */
+ *  against that profile's endpoint. Unset falls back to the env (roam CLI). */
 export declare function createPlusSdkExtensionFactories(agentDir?: string): InlineExtension[];
 
 /** Default env-fallback binding: `createPlusSdkExtensionFactories()`. */
 export declare const plusSdkExtensionFactories: InlineExtension[];
 
-// --- pi-plus-permissions (bypass | acceptEdits | auto | plan tool-call gate) ---
+// --- roam-permissions (bypass | acceptEdits | auto | plan tool-call gate) ---
 
 export type PermissionMode = "bypass" | "acceptEdits" | "auto" | "plan";
 
@@ -296,12 +296,12 @@ export declare function gatePermissionToolCall(
 	deps?: PermissionGateDeps,
 ): Promise<ToolCallEventResult | undefined>;
 
-/** Build the pi-plus-permissions inline extension for a host. */
+/** Build the roam-permissions inline extension for a host. */
 export declare function createPermissionsExtension(options?: PermissionsExtensionOptions): InlineExtension;
 
 /**
  * Holder the plan extension couples to (see plan/index.ts): embedding hosts
- * (pi-plus-desktop) inject a per-tab state via createPermissionsExtension,
+ * (roam-desktop) inject a per-tab state via createPermissionsExtension,
  * and plan-mode engage/exit must read/write THAT holder, because the
  * permissions gate re-syncs the shared plan gate state from its own holder's
  * mode on every tool call — coupling to the module default would let the
@@ -317,7 +317,7 @@ export declare function getActivePermissionState(): PermissionModeState;
 export declare function notifyActivePermissionModeChange(mode: PermissionMode): void;
 
 /**
- * Pick from a host's dedicated plan-review dialog (pi-plus-desktop renders
+ * Pick from a host's dedicated plan-review dialog (roam-desktop renders
  * the plan as markdown with Claude Code style choices). "approveAcceptEdits" /
  * "approveAuto" / "approveBypass" approve AND select the post-approval
  * permission mode, so the plan runs with the chosen level of automation.
@@ -356,7 +356,7 @@ export interface PlusUIDialogHandlers {
 
 export declare function createPlusUIContext(handlers: PlusUIDialogHandlers): ExtensionUIContext;
 
-// --- pi-plus-session-recap failure feed (shared core, recap/events.ts) -------
+// --- roam-session-recap failure feed (shared core, recap/events.ts) -------
 
 /** Why a recap run failed: the auto-title call timed out, or the provider errored. */
 export type RecapFailureReason = "timeout" | "error";
@@ -375,7 +375,7 @@ export interface RecapFailure {
  * auto-title LLM call (after the first prompt and after every compaction)
  * hitting its 30s timeout ("timeout") or a provider error ("error"). Fires
  * after each failed run; returns an unsubscribe function. In-process only —
- * hosts embed pi-plus in-process, which this covers. Hosts that also wire
+ * hosts embed roam in-process, which this covers. Hosts that also wire
  * PlusUIDialogHandlers.notify receive the same failure as a transcript warning
  * through the notify bridge.
  */
@@ -439,7 +439,7 @@ export declare function clearExtensionCache(): void;
 
 // ---------------------------------------------------------------------------
 // MCP server maintenance — the programmatic equivalent of `pi mcp
-// list/add/remove/login/logout`. pi-plus disables the TUI's /mcp commands, so
+// list/add/remove/login/logout`. roam disables the TUI's /mcp commands, so
 // hosts (desktop frontends, IDE adapters) manage MCP servers through these
 // entries: config CRUD on the same two files pi loads (<agentDir>/mcp.json and
 // a trusted project's <cwd>/.pi/mcp.json), live status checks, and the OAuth
@@ -624,7 +624,7 @@ export interface CreatePlusAgentSessionRuntimeOptions extends CreateAgentSession
 	>;
 }
 
-/** Runtime-backed createPlusAgentSession: same pi-plus layer and binding rules,
+/** Runtime-backed createPlusAgentSession: same roam layer and binding rules,
  *  but returns an AgentSessionRuntime with CLI-level session replacement
  *  (/cd, newSession, fork/clone, switchSession). The live session is
  *  `runtime.session` — it changes on every replacement; hosts must NOT call
@@ -720,9 +720,9 @@ export declare function removeProfileDir(name: string): void;
 export declare function syncProfilePackagesToSource(profileDir: string): boolean;
 
 /**
- * Provider login: pi-plus's programmatic provider login bundled into api.js
+ * Provider login: roam's programmatic provider login bundled into api.js
  * (packages/plus/src/auth/login.ts) — pi's interactive /login equivalent,
- * which pi-plus disables in the TUI. The credential is persisted to
+ * which roam disables in the TUI. The credential is persisted to
  * <agentDir>/auth.json, the same store pi reads at launch. The auth
  * vocabulary is declared inline because pi-ai is not a dependency of this
  * package — keep it in sync with packages/ai/src/auth/types.ts.
@@ -792,11 +792,11 @@ export declare function loginProvider(providerId: string, options?: LoginProvide
 export declare function createTerminalAuthInteraction(): AuthInteraction;
 
 // ---------------------------------------------------------------------------
-// pi-plus settings store — the `piPlus` block of the base agent
+// roam settings store — the `roam` block of the base agent
 // ~/.pi/agent/settings.json (resolved through the hub-profile layering, so CLI
 // and embedded hosts share exactly one store). Auto-compaction threshold
 // percent, context floor buffer and context window cap are the typed keys;
-// readPiPlusSettings/updatePiPlusSettings expose the block generically for
+// readRoamSettings/updateRoamSettings expose the block generically for
 // host-owned keys (e.g. a desktop app's defaultPermissionMode, theme, sidebar
 // width). Re-exported from packages/plus/src/context/plus-settings.ts; the
 // runtime bundle inlines the module.
@@ -811,11 +811,11 @@ export interface PlusSettings {
 	contextWindowCapTokens?: number;
 }
 
-/** Raw piPlus block including host-owned keys; {} when absent or malformed. */
-export declare function readPiPlusSettings(): Record<string, unknown>;
-/** Merge keys into the piPlus block under the settings-file lock; a key set to
+/** Raw roam block including host-owned keys; {} when absent or malformed. */
+export declare function readRoamSettings(): Record<string, unknown>;
+/** Merge keys into the roam block under the settings-file lock; a key set to
  *  undefined is deleted; all other settings.json content is preserved. */
-export declare function updatePiPlusSettings(patch: Record<string, unknown | undefined>): void;
+export declare function updateRoamSettings(patch: Record<string, unknown | undefined>): void;
 
 /** Default threshold: 80% of the effective context window. */
 export declare const DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT: number;

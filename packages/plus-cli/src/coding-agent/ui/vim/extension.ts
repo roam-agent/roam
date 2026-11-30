@@ -1,4 +1,4 @@
-// Vim modal editing for pi-plus: hidden built-in extension. The "vim" setting in
+// Vim modal editing for roam: hidden built-in extension. The "vim" setting in
 // settings.json controls the startup default; /vim toggles it and persists the new
 // state to the base agent settings.json (profile-layered, see ./settings.ts) so it
 // sticks across launches.

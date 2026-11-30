@@ -8,7 +8,7 @@
  * A user-started run (the session was idle, so leftover tasks belong to
  * finished or abandoned work) wipes the list first unless a task is still in
  * progress, so each new job starts from a fresh batch; hosts embedding pi (the
- * pi-plus desktop) observe the same wipe through subscribeToTasks.
+ * roam desktop) observe the same wipe through subscribeToTasks.
  *
  * Use these to break multi-step work into trackable tasks: create the plan up
  * front, mark tasks in_progress while working on them, and complete them as

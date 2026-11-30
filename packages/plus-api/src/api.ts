@@ -1,18 +1,18 @@
 /**
- * Programmatic library entry for pi-plus-sdk ("pi-plus-sdk" npm package, `api.js`).
+ * Programmatic library entry for roam-sdk ("roam-sdk" npm package, `api.js`).
  *
- * Lets a host application (e.g. a desktop app) embed pi with the pi-plus layer
- * in-process, without going through the `pipi` CLI:
+ * Lets a host application (e.g. a desktop app) embed pi with the roam layer
+ * in-process, without going through the `roam` CLI:
  * - the compaction/context/reasoning overrides are baked in at bundle time by
  *   the same redirect plugin that produces the CLI, because this module imports
  *   upstream runtime values ONLY through the coding-agent index barrel (direct
  *   relative imports of redirected upstream modules would bypass the wrappers)
- * - the twelve non-TUI pi-plus extensions (subagent, tasks, memory, plan,
+ * - the twelve non-TUI roam extensions (subagent, tasks, memory, plan,
  *   ask-user, hooks, context-guard, diagram, web-search, recap, /cd, /init)
  *   are registered here the same
  *   way the
  *   CLI wrapper registers them; the CLI-only ones (banner, vim, tab-title,
- *   plain-tools) live in the pi-plus artifact and are excluded from this
+ *   plain-tools) live in the roam artifact and are excluded from this
  *   bundle by construction
  * - hosts that want working ask_user dialogs provide dialog handlers via the
  *   `ui` option; the session is bound with mode "rpc" so ask-user falls back
@@ -25,7 +25,7 @@
  *   materialization) is re-exported from ./profiles.ts so hosts do not
  *   reimplement the pi-hub file contract
  * - provider login (OAuth login page / API-key setup, pi's /login equivalent,
- *   which pi-plus disables in the TUI) is re-exported from ./auth.ts
+ *   which roam disables in the TUI) is re-exported from ./auth.ts
  * - the task store (TaskCreate/TaskUpdate/TaskList/Get backing files under
  *   <agentDir>/tasks/<sessionId>/) plus subscribeToTasks are re-exported from
  *   the tasks store module, so hosts can render a native task panel that stays
@@ -39,9 +39,9 @@
  *   programmatic form of `pi install`/`remove`/`list`/`update --extensions`)
  *   is re-exported from ./packages.ts, wrapping coding-agent's
  *   DefaultPackageManager with explicit cwd/agentDir and a project-trust guard
- * - the pi-plus context settings (auto-compact threshold percent, context floor,
- *   context window cap — the piPlus block of the base agent settings.json, plus
- *   the generic readPiPlusSettings/updatePiPlusSettings for host-owned keys) are
+ * - the roam context settings (auto-compact threshold percent, context floor,
+ *   context window cap — the roam block of the base agent settings.json, plus
+ *   the generic readRoamSettings/updateRoamSettings for host-owned keys) are
  *   re-exported from packages/plus's plus-settings module
  *
  * Hosts without a pi CLI on PATH should pass excludeTools: ["subagent"]:
@@ -56,7 +56,7 @@ export type { ConfiguredPackage, PackageUpdate } from "../../coding-agent/src/co
 export type { DefaultResourceLoaderOptions } from "../../coding-agent/src/core/resource-loader.ts";
 export * from "../../coding-agent/src/index.ts";
 // The session-marker helpers and the session-dir helper: hosts declare their
-// mode before creating sessions (see the pi-plus session overlay). The upstream
+// mode before creating sessions (see the roam session overlay). The upstream
 // barrel does not export getDefaultSessionDir and the Override Policy keeps it
 // that way, so it is surfaced here through the overlay, which re-exports it.
 export {
@@ -153,12 +153,12 @@ import {
 } from "../../plus/src/extensions/index.ts";
 
 /**
- * Hidden pi-plus extension factories for non-TUI (SDK) hosts: the same
- * registrations the `pipi` CLI wrapper makes, minus the TUI-only ones.
+ * Hidden roam extension factories for non-TUI (SDK) hosts: the same
+ * registrations the `roam` CLI wrapper makes, minus the TUI-only ones.
  * Passed to DefaultResourceLoader alongside any host-provided factories.
  *
  * `agentDir` binds the session's agent dir into the sub-agent-spawning
- * extensions (subagent, memory extraction) so their child `pipi` processes
+ * extensions (subagent, memory extraction) so their child `roam` processes
  * carry `--as <profile>`: SDK hosts never set PI_CODING_AGENT_DIR per
  * session, and a child without the pin re-resolves the stored default
  * profile — which would run the session's model against that profile's
@@ -167,18 +167,18 @@ import {
  */
 export function createPlusSdkExtensionFactories(agentDir?: string): InlineExtension[] {
 	return [
-		{ name: "pi-plus-subagent", factory: (pi: ExtensionAPI) => registerSubagent(pi, { agentDir }), hidden: true },
-		{ name: "pi-plus-tasks", factory: registerTasks, hidden: true },
-		{ name: "pi-plus-memory", factory: (pi: ExtensionAPI) => registerMemory(pi, { agentDir }), hidden: true },
-		{ name: "pi-plus-plan", factory: registerPlan, hidden: true },
-		{ name: "pi-plus-session-recap", factory: registerRecap, hidden: true },
-		{ name: "pi-plus-ask-user", factory: registerAskUser, hidden: true },
-		{ name: "pi-plus-hooks", factory: registerUserHooks, hidden: true },
-		{ name: "pi-plus-context-guard", factory: registerContextGuard, hidden: true },
-		{ name: "pi-plus-diagram", factory: registerDiagram, hidden: true },
-		{ name: "pi-plus-cd", factory: registerCd, hidden: true },
-		{ name: "pi-plus-init", factory: registerInit, hidden: true },
-		{ name: "pi-plus-web-search", factory: registerWebSearch, hidden: true },
+		{ name: "roam-subagent", factory: (pi: ExtensionAPI) => registerSubagent(pi, { agentDir }), hidden: true },
+		{ name: "roam-tasks", factory: registerTasks, hidden: true },
+		{ name: "roam-memory", factory: (pi: ExtensionAPI) => registerMemory(pi, { agentDir }), hidden: true },
+		{ name: "roam-plan", factory: registerPlan, hidden: true },
+		{ name: "roam-session-recap", factory: registerRecap, hidden: true },
+		{ name: "roam-ask-user", factory: registerAskUser, hidden: true },
+		{ name: "roam-hooks", factory: registerUserHooks, hidden: true },
+		{ name: "roam-context-guard", factory: registerContextGuard, hidden: true },
+		{ name: "roam-diagram", factory: registerDiagram, hidden: true },
+		{ name: "roam-cd", factory: registerCd, hidden: true },
+		{ name: "roam-init", factory: registerInit, hidden: true },
+		{ name: "roam-web-search", factory: registerWebSearch, hidden: true },
 	];
 }
 
@@ -265,7 +265,7 @@ export function createPlusUIContext(handlers: PlusUIDialogHandlers): ExtensionUI
 }
 
 export interface CreatePlusAgentSessionOptions extends CreateAgentSessionOptions {
-	/** Additional host extension factories, appended after the pi-plus ones. */
+	/** Additional host extension factories, appended after the roam ones. */
 	extensionFactories?: InlineExtension[];
 	/**
 	 * Dialog handlers for extension UI. When provided, the session is bound
@@ -290,11 +290,11 @@ export interface CreatePlusAgentSessionOptions extends CreateAgentSessionOptions
 }
 
 /**
- * Create an AgentSession with the pi-plus layer and extensions, for hosts
- * that embed pi in-process instead of running the `pipi` CLI.
+ * Create an AgentSession with the roam layer and extensions, for hosts
+ * that embed pi in-process instead of running the `roam` CLI.
  *
  * Differences from the upstream createAgentSession:
- * - the twelve non-TUI pi-plus extensions are registered on the resource loader
+ * - the twelve non-TUI roam extensions are registered on the resource loader
  * - the loader is reloaded here (createAgentSession skips reload for a
  *   caller-supplied loader), with one SettingsManager shared by both
  * - extensions are always bound once afterwards, which is what emits the
@@ -355,7 +355,7 @@ export type PlusAgentSessionRuntime = UpstreamAgentSessionRuntime & {
 };
 
 export interface CreatePlusAgentSessionRuntimeOptions extends CreateAgentSessionOptions {
-	/** Additional host extension factories, appended after the pi-plus ones. */
+	/** Additional host extension factories, appended after the roam ones. */
 	extensionFactories?: InlineExtension[];
 	/**
 	 * Dialog handlers for extension UI. When provided, sessions are bound with
@@ -374,7 +374,7 @@ export interface CreatePlusAgentSessionRuntimeOptions extends CreateAgentSession
 	 * (waitForIdle / newSession / fork / navigateTree / switchSession / reload
 	 * routed to the runtime + current session). Only needed to customize
 	 * extension-facing behavior; when omitted the host gets the same routing
-	 * the print/RPC CLI modes use, which is what makes /cd and the pi-plus
+	 * the print/RPC CLI modes use, which is what makes /cd and the roam
 	 * extensions that replace the session work.
 	 */
 	commandContextActions?: ExtensionCommandContextActions;
@@ -406,14 +406,14 @@ export interface CreatePlusAgentSessionRuntimeOptions extends CreateAgentSession
 }
 
 /**
- * Create an AgentSessionRuntime with the pi-plus layer and extensions, for
+ * Create an AgentSessionRuntime with the roam layer and extensions, for
  * hosts that need CLI-level session replacement (/cd, /new, /fork, /clone,
  * resume-switch) on top of everything createPlusAgentSession provides.
  *
  * Unlike createPlusAgentSession this returns a runtime whose session object
  * CHANGES under the host on every replacement; read the live session via
  * `runtime.session` (or the onRebind callback). Semantics:
- * - the same nine pi-plus extensions are registered per cwd via
+ * - the same nine roam extensions are registered per cwd via
  *   createAgentSessionServices, recreating settings/loader against the
  *   effective cwd on switch (mirroring the CLI's runtime factory)
  * - extensions are bound exactly once per session through the rebind hook,

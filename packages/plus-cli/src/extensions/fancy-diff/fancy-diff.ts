@@ -13,7 +13,7 @@
  *    + 12   const x = new_value                ← added: same
  *      ⋮                                       ← omission separator
  *
- * House style (pi-plus-plain-tools): tool *status* never uses background fills.
+ * House style (roam-plain-tools): tool *status* never uses background fills.
  * Diff lines are the deliberate exception — a changed line carries a soft
  * full-row fill of its diff color and changed words a stronger one, both mixed
  * from the theme's toolDiffAdded/toolDiffRemoved tokens (never the tool-status

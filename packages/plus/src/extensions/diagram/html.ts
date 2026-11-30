@@ -1,7 +1,7 @@
 /**
  * Self-contained HTML/SVG renderer for diagram specs. Scales the same
  * character-grid layout used by the ASCII renderer to pixels, so both
- * outputs show identical geometry. Exported to pi-plus-sdk hosts as
+ * outputs show identical geometry. Exported to roam-sdk hosts as
  * `renderDiagramHtml`.
  */
 

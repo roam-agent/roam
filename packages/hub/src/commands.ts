@@ -215,7 +215,7 @@ function reportConvertedModels(converted: string[]): void {
 function cmdProfileAdd(parsed: SubcommandArgv, options: HubCommandOptions): void | Promise<void> {
 	const name = parsed.positionals[0];
 	if (!name) {
-		throw new Error("Error: profile name is required. Usage: pipi profile add <name> [options]");
+		throw new Error("Error: profile name is required. Usage: roam profile add <name> [options]");
 	}
 	const models = getValues(parsed, "model");
 	if (models && models.length > 3) {
@@ -308,7 +308,7 @@ function runProviderLogin(
 			const message = err instanceof Error ? err.message : String(err);
 			console.error(`Login did not complete: ${message}`);
 			console.error(
-				`Profile '${name}' keeps its stored credentials — 'pipi profile update ${name} --sign-in' to retry the login, or 'pipi profile update ${name} -t <key>' to store a token.`,
+				`Profile '${name}' keeps its stored credentials — 'roam profile update ${name} --sign-in' to retry the login, or 'roam profile update ${name} -t <key>' to store a token.`,
 			);
 		},
 	);
@@ -317,7 +317,7 @@ function runProviderLogin(
 function cmdProfileUpdate(parsed: SubcommandArgv, options: HubCommandOptions): void | Promise<void> {
 	const name = parsed.positionals[0];
 	if (!name) {
-		throw new Error("Error: profile name is required. Usage: pipi profile update <name> [options]");
+		throw new Error("Error: profile name is required. Usage: roam profile update <name> [options]");
 	}
 	const data = loadProfiles();
 	const p = data.profiles[name];
@@ -451,7 +451,7 @@ function cmdProfileList(): void {
 function cmdProfileView(parsed: SubcommandArgv): void {
 	const name = parsed.positionals[0];
 	if (!name) {
-		throw new Error("Error: profile name is required. Usage: pipi profile view <name> [-j]");
+		throw new Error("Error: profile name is required. Usage: roam profile view <name> [-j]");
 	}
 	const p = loadProfiles().profiles[name];
 	if (!p) {
@@ -492,7 +492,7 @@ function cmdProfileView(parsed: SubcommandArgv): void {
 function cmdProfileRemove(parsed: SubcommandArgv): void {
 	const name = parsed.positionals[0];
 	if (!name) {
-		throw new Error("Error: profile name is required. Usage: pipi profile remove <name>");
+		throw new Error("Error: profile name is required. Usage: roam profile remove <name>");
 	}
 	removeProfile(name);
 	removeProfileDir(name);
@@ -503,7 +503,7 @@ function cmdProfileRename(parsed: SubcommandArgv): void {
 	const oldName = parsed.positionals[0];
 	const newName = parsed.positionals[1];
 	if (!oldName || !newName) {
-		throw new Error("Error: both names are required. Usage: pipi profile rename <old> <new>");
+		throw new Error("Error: both names are required. Usage: roam profile rename <old> <new>");
 	}
 	renameProfile(oldName, newName);
 
@@ -518,7 +518,7 @@ function cmdProfileRename(parsed: SubcommandArgv): void {
 function cmdProfileDefault(parsed: SubcommandArgv): void {
 	const name = parsed.positionals[0];
 	if (!name) {
-		throw new Error("Profile name is required. Use 'pipi unuse' to run pi with your existing config.");
+		throw new Error("Profile name is required. Use 'roam unuse' to run pi with your existing config.");
 	}
 	setDefaultProfile(name);
 	console.log(`Default profile set to '${name}'.`);

@@ -467,8 +467,8 @@ describe("compact", () => {
 			console.error = original;
 			delete process.env.PI_COMPACT_ANALYTICS;
 		}
-		const line = errors.find((e) => e.includes("[pi-plus/recompact]"));
-		assert.ok(line, "expected a [pi-plus/recompact] stderr line");
+		const line = errors.find((e) => e.includes("[roam/recompact]"));
+		assert.ok(line, "expected a [roam/recompact] stderr line");
 		assert.ok(line.includes('"isRecompactionInChain":false'));
 		assert.ok(line.includes('"turnsSincePreviousCompact":2'));
 	});

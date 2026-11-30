@@ -1,5 +1,5 @@
 /**
- * Session-recap prompt and title sanitizer for the pi-plus-session-recap
+ * Session-recap prompt and title sanitizer for the roam-session-recap
  * extension (see index.ts). The recap is a short, title-style summary of the
  * session, applied as the session name so it lands in the tab title and the
  * legacy resume list (session-selector `name ?? firstMessage`).

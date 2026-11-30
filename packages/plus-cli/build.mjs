@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-// Builds the publishable pi-plus CLI into dist/npm/ (a self-contained staging tree
+// Builds the publishable roam CLI into dist/npm/ (a self-contained staging tree
 // that `npm link` / `npm publish` operate on — packages/plus-cli itself stays private).
 //
-// The bundle starts from packages/coding-agent/src/experimental/cli.ts (what ./pipi
+// The bundle starts from packages/coding-agent/src/cli.ts (what ./roam
 // runs) and applies the module redirects from loader/redirects.mjs (shared core table
 // in packages/plus/loader/redirects.mjs + the CLI-only entries in
 // packages/plus-cli/loader/redirects.mjs) at bundle time instead of runtime:
@@ -13,8 +13,8 @@
 //      to the dist file, so each module exists exactly once (the wrappers'
 //      `export * from "<upstream src>"` imports land on the same dist module the
 //      rest of the bundle uses);
-//   3. everything else resolves as-is (plus sources, src/experimental/*, which
-//      tsconfig.build.json does not emit to dist).
+//   3. everything else resolves as-is (plus sources and src/cli.ts, which
+//      tsconfig.build.json does emit to dist, so rule 2 lands on dist/cli.js).
 //
 // Requires the workspace packages to be compiled first: npm run build:offline.
 
@@ -38,7 +38,7 @@ const codingAgentDir = join(repoRoot, "packages", "coding-agent");
 const stagingDir = join(scriptDir, "dist", "npm");
 const plusDir = join(repoRoot, "packages", "plus");
 
-// Mirrors pi-test.sh / packages/plus-cli/pipi --no-env. Keep in sync with NO_ENV_KEYS in loader/run-plus.mjs.
+// Mirrors pi-test.sh / packages/plus-cli/roam --no-env. Keep in sync with NO_ENV_KEYS in loader/run-plus.mjs.
 const NO_ENV_KEYS = [
 	"ANTHROPIC_API_KEY",
 	"ANTHROPIC_OAUTH_TOKEN",
@@ -127,7 +127,7 @@ function commonBuildOptions() {
 }
 
 // Lazy entries are reached through variable-specifier imports or a worker URL, so the
-// main bundle cannot follow them. They resolve import.meta.url-relative to pipi.js at
+// main bundle cannot follow them. They resolve import.meta.url-relative to roam.js at
 // runtime, so they are emitted as siblings of the bundle.
 const lazyEntries = {
 	anthropic: join(repoRoot, "packages/ai/dist/auth/oauth/anthropic.js"),
@@ -158,7 +158,7 @@ const mainResult = await build({
 	...commonBuildOptions(),
 	entryNames: "[name]",
 	entryPoints: {
-		pipi: join(codingAgentDir, "src/experimental/cli.ts"),
+		roam: join(codingAgentDir, "src/cli.ts"),
 	},
 	outdir: stagingDir,
 	splitting: false,
@@ -175,10 +175,10 @@ const lazyResult = await build({
 validateExternalImports([mainResult.metafile, lazyResult.metafile]);
 
 // esbuild preserves the entry's hashbang; enforce it in case that ever changes.
-const pipiJs = join(stagingDir, "pipi.js");
-const pipiSource = readFileSync(pipiJs, "utf8");
-if (!pipiSource.startsWith("#!")) writeFileSync(pipiJs, `#!/usr/bin/env node\n${pipiSource}`);
-chmodSync(pipiJs, 0o755);
+const roamJs = join(stagingDir, "roam.js");
+const roamSource = readFileSync(roamJs, "utf8");
+if (!roamSource.startsWith("#!")) writeFileSync(roamJs, `#!/usr/bin/env node\n${roamSource}`);
+chmodSync(roamJs, 0o755);
 
 // ---------------------------------------------------------------------------
 // Staging assembly: manifest + package assets (the plus config wrapper points
@@ -197,28 +197,28 @@ writeFileSync(
 	join(stagingDir, "package.json"),
 	`${JSON.stringify(
 		{
-			name: "pi-plus",
+			name: "roam",
 			version: plusCliPkg.version,
-			description: "pi coding agent with the pi-plus override layer (pipi CLI)",
+			description: "pi coding agent with the roam override layer (roam CLI)",
 			type: "module",
-			// No piConfig.name: pi-plus keeps pi's env var layout (PI_CODING_AGENT_DIR, ~/.pi).
-			// The pipi display name comes from the plus config wrapper (APP_NAME/APP_TITLE).
+			// No piConfig.name: roam keeps pi's env var layout (PI_CODING_AGENT_DIR, ~/.pi).
+			// The roam display name comes from the plus config wrapper (APP_NAME/APP_TITLE).
 			piConfig: { configDir: ".pi" },
-			// Deliberately no "pi" bin (pi-plus must not put `pi` on PATH); `pipi` only.
-			bin: { pipi: "pipi.js" },
-			// The pi-plus artifact is CLI-only: no "." export, so `import "pi-plus"` fails
-			// by design — library hosts use the separate pi-plus-sdk package. Deep imports
+			// Deliberately no "pi" bin (roam must not put `pi` on PATH); `roam` only.
+			bin: { roam: "roam.js" },
+			// The roam artifact is CLI-only: no "." export, so `import "roam"` fails
+			// by design — library hosts use the separate roam-sdk package. Deep imports
 			// are closed off too.
 			exports: {
 				"./package.json": "./package.json",
 			},
-			files: ["pipi.js", "*.js", "modes/", "core/", "README.md", "CHANGELOG.md"],
+			files: ["roam.js", "*.js", "modes/", "core/", "README.md", "CHANGELOG.md"],
 			dependencies,
 			engines: { node: ">=22.19.0" },
 			publishConfig: { access: "public" },
 			// npm Trusted Publishing verifies the staged repository.url against the
 			// provenance repo (the GitHub repo running the workflow) — it must not be empty.
-			repository: { type: "git", url: "https://github.com/pi-plus-org/pi-plus" },
+			repository: { type: "git", url: "https://github.com/roam-agent/roam" },
 			license: "MIT",
 		},
 		null,

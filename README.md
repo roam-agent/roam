@@ -1,56 +1,56 @@
 <p align="center">
-  <img alt="pi-plus logo" src="assets/pi-plus-logo.png" width="128" />
+  <img alt="roam logo" src="assets/roam-logo.png" width="128" />
 </p>
 <p align="center">
-  <a href="https://www.npmjs.com/package/pi-plus"><img alt="npm" src="https://img.shields.io/npm/v/pi-plus?style=flat-square" /></a>
+  <a href="https://www.npmjs.com/package/roam"><img alt="npm" src="https://img.shields.io/npm/v/roam?style=flat-square" /></a>
   <a href="https://nodejs.org"><img alt="node" src="https://img.shields.io/badge/node-%E2%89%A5%2022.19-339933?style=flat-square" /></a>
 </p>
 
-# pi-plus
+# roam
 
-pi-plus layers a full-featured agent experience on top of the minimal [pi](https://pi.dev) harness — plan mode, subagents, task lists, persistent memory, hooks, auto-titled sessions, context-guarded compaction, reasoning effort levels, and named provider profiles — and ships it as a single global command: **`pipi`**.
+roam layers a full-featured agent experience on top of the minimal [pi](https://pi.dev) harness — plan mode, subagents, task lists, persistent memory, hooks, auto-titled sessions, context-guarded compaction, reasoning effort levels, and named provider profiles — and ships it as a single global command: **`roam`**.
 
-Everything pi-plus adds lives in this repo's `packages/plus*` layer; the upstream pi packages stay pristine so they can be resynced without merge conflicts. Upstream fixes propagate automatically.
+Everything roam adds lives in this repo's `packages/plus*` layer; the upstream pi packages stay pristine so they can be resynced without merge conflicts. Upstream fixes propagate automatically.
 
 <p align="center">
-  <img alt="pi-plus CLI session: welcome banner, plain tool blocks, recap-titled footer" src="assets/pi-plus-demo.gif" width="820" />
+  <img alt="roam CLI session: welcome banner, plain tool blocks, recap-titled footer" src="assets/roam-demo.gif" width="820" />
 </p>
 
 ## Getting started
 
 ```bash
-npm install -g --ignore-scripts pi-plus
+npm install -g --ignore-scripts roam
 ```
 
-This installs `pipi` (it never claims pi's own `pi` command). Requires Node.js 22.19 or newer.
+This installs `roam` (it never claims pi's own `pi` command). Requires Node.js 22.19 or newer.
 
 Add a provider profile (interactive OAuth / API-key sign-in included):
 
 ```bash
-pipi profile add work -p anthropic --sign-in
-pipi use work
+roam profile add work -p anthropic --sign-in
+roam use work
 ```
 
 Then start a session wherever you want it to work:
 
 ```bash
 cd /path/to/project
-pipi
+roam
 ```
 
 ## Profiles
 
-pi-plus wraps pi with **hub profiles**: named provider/model/thinking/token bundles stored in `~/.pi/profiles.json`, each materialized into an isolated agent dir under `~/.pi/pi-hub/profiles/<name>/`.
+roam wraps pi with **hub profiles**: named provider/model/thinking/token bundles stored in `~/.pi/profiles.json`, each materialized into an isolated agent dir under `~/.pi/pi-hub/profiles/<name>/`.
 
 | Command | Effect |
 |---------|--------|
-| `pipi profile add <name> -p <provider>` | Create a profile; add `--sign-in` for the provider's interactive login |
-| `pipi profile list / view / default` | Inspect profiles, switch the default |
-| `pipi profile update / remove / rename` | Manage existing profiles |
-| `pipi use <name>` / `pipi unuse` | Pin the current project to a profile, or unpin |
-| `pipi --as <name>` | Run one session under a specific profile |
+| `roam profile add <name> -p <provider>` | Create a profile; add `--sign-in` for the provider's interactive login |
+| `roam profile list / view / default` | Inspect profiles, switch the default |
+| `roam profile update / remove / rename` | Manage existing profiles |
+| `roam use <name>` / `roam unuse` | Pin the current project to a profile, or unpin |
+| `roam --as <name>` | Run one session under a specific profile |
 
-`pipi profile add` with no credential invokes the provider's interactive login (OAuth page or API-key setup) against the profile dir; the TUI `/login` redirects to this flow.
+`roam profile add` with no credential invokes the provider's interactive login (OAuth page or API-key setup) against the profile dir; the TUI `/login` redirects to this flow.
 
 ## What you get on top of pi
 
@@ -69,7 +69,7 @@ pi-plus wraps pi with **hub profiles**: named provider/model/thinking/token bund
 - **Tab title + spinner** — terminal tab brands as `pi+ - [session title -] dir` with a braille busy spinner.
 - **Vim modal editing** — `/vim` or `"vim": true`: insert/normal/visual modes, motions with counts, `d c y` operators, undo/redo, prompt search.
 - **Settings rows** — `/settings` gains auto-compact threshold, context floor, and context-window cap.
-- **Shell completion** — `pipi completion bash|zsh` covers hub subcommands (with dynamic profile names) plus pi's native commands.
+- **Shell completion** — `roam completion bash|zsh` covers hub subcommands (with dynamic profile names) plus pi's native commands.
 
 The welcome banner, compact/plain degradation on narrow terminals, and `resumed <id> · <title>` on resume/fork come with the UI layer.
 
@@ -86,10 +86,10 @@ The full table (plus compaction/thinking knobs) lives in [`packages/plus/README.
 
 ## Build apps on it
 
-Library hosts embedding pi in-process use **`pi-plus-sdk`** ([`packages/plus-api`](packages/plus-api)):
+Library hosts embedding pi in-process use **`roam-sdk`** ([`packages/plus-api`](packages/plus-api)):
 
 ```bash
-npm install --ignore-scripts pi-plus-sdk
+npm install --ignore-scripts roam-sdk
 ```
 
 ## License

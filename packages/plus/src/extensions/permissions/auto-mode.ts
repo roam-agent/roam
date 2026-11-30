@@ -1,5 +1,5 @@
 /**
- * Auto-mode policy for pi-plus (ported from Claude Code's auto permission mode).
+ * Auto-mode policy for roam (ported from Claude Code's auto permission mode).
  *
  * Auto mode replaces "ask the human" with "ask the model": everything the gate
  * has to judge goes to an action classifier that returns allow/block. This

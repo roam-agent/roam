@@ -1,5 +1,5 @@
 /**
- * pi-plus-tab-title: "pi+" tab branding plus a busy spinner in the terminal
+ * roam-tab-title: "roam" tab branding plus a busy spinner in the terminal
  * window/tab title.
  *
  * Upstream sets the tab title to "APP_TITLE - [sessionName -] cwdBasename" at
@@ -10,7 +10,7 @@
  *
  * - session_start / session_info_changed: re-apply the base title (covers
  *   session switches and renames; upstream re-titles on those too, and both
- *   write the identical "pi+" format, so they cannot disagree).
+ *   write the identical "roam" format, so they cannot disagree).
  * - agent_start: mark the agent run active; the ticker prepends the current
  *   braille frame to the base title on each tick.
  * - agent_settled / turn_end: end the agent run and refresh — the ticker

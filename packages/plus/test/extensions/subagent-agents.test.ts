@@ -13,7 +13,7 @@ import { loadAgentsFromDir, mergeAgents, parseToolList } from "../../src/extensi
 let dir: string;
 
 beforeEach(() => {
-	dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-plus-agents-test-"));
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "roam-agents-test-"));
 });
 
 afterEach(() => {

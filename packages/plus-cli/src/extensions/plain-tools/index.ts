@@ -1,10 +1,10 @@
 /**
- * pi-plus-plain-tools: strip the background fills from tool result blocks.
+ * roam-plain-tools: strip the background fills from tool result blocks.
  *
  * Upstream paints every tool block with theme backgrounds — pending
  * (toolPendingBg) while running, green (toolSuccessBg) / red (toolErrorBg) on
  * completion (ToolExecutionComponent, the bash/read renderers, and the edit
- * diff boxes). pi-plus conveys status with words and spinners instead, so
+ * diff boxes). roam conveys status with words and spinners instead, so
  * those fills are removed and the blocks render as plain text.
  *
  * Implemented as a Theme.prototype.bg wrapper rather than a custom theme JSON

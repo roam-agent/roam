@@ -1,7 +1,7 @@
 /**
  * Wrapper for packages/ai/src/utils/identity.ts.
  *
- * Pass-through except the `User-Agent`: pi-plus reports its own product token
+ * Pass-through except the `User-Agent`: roam reports its own product token
  * instead of `pi`, so provider-side usage logs (e.g. the Anthropic console
  * "Source" column) attribute calls to this fork. The version and the
  * platform/runtime/arch suffix stay identical, and a caller-supplied
@@ -10,7 +10,7 @@
  * Upstream produced the header in `formatUserAgent`, which `getIdentityHeaders`
  * calls in its own module scope; both are therefore re-implemented here so
  * every import boundary (provider APIs, coding-agent's own requests) sees the
- * pi-plus form.
+ * roam form.
  */
 export * from "../../../../ai/src/utils/identity.ts";
 
@@ -21,11 +21,11 @@ import {
 	getIdentityHeaders as upstreamGetIdentityHeaders,
 } from "../../../../ai/src/utils/identity.ts";
 
-/** Swap pi's product token for pi-plus; custom user agents pass through untouched. */
+/** Swap pi's product token for roam; custom user agents pass through untouched. */
 function toPlusUserAgent(userAgent: string, identity?: ClientIdentity): string {
 	if (typeof identity?.userAgent === "object") return userAgent;
-	if (userAgent === "pi") return "pi-plus";
-	return userAgent.replace(/^pi\//, "pi-plus/");
+	if (userAgent === "pi") return "roam";
+	return userAgent.replace(/^pi\//, "roam/");
 }
 
 export function formatUserAgent(identity?: ClientIdentity): string {

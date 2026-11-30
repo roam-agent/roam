@@ -3,7 +3,7 @@
  * src/tools/WebSearchTool/providers/timeout.ts).
  *
  * openclaude composes signals through its createCombinedAbortSignal helper;
- * pi-plus targets Node >= 22 only, so AbortSignal.any + AbortSignal.timeout
+ * roam targets Node >= 22 only, so AbortSignal.any + AbortSignal.timeout
  * cover the same semantics without the listener bookkeeping.
  */
 

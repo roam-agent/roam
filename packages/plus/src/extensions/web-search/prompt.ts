@@ -1,7 +1,7 @@
 /**
  * Prompt text for the WebSearch / WebFetch tools (adapted from openclaude's
  * WebSearchTool/prompt.ts). openclaude's native-backend "US only" caveat is
- * dropped — pi-plus always runs adapter backends.
+ * dropped — roam always runs adapter backends.
  */
 
 export const WEB_SEARCH_TOOL_NAME = "WebSearch";

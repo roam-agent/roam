@@ -1,5 +1,5 @@
 /**
- * Layered storage for custom general settings.json keys (pi-plus).
+ * Layered storage for custom general settings.json keys (roam).
  *
  * Features whose settings key is not part of upstream's Settings interface
  * (hooks, memory, vim) must not touch upstream's SettingsManager — the override

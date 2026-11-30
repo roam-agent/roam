@@ -1,6 +1,6 @@
 /**
  * Tests for packages/plus-cli/src/coding-agent/ui/session-selector.ts: the resume
- * list (`pipi --resume` / `pipi -r` and the TUI `/resume`) hides transcripts the
+ * list (`roam --resume` / `roam -r` and the TUI `/resume`) hides transcripts the
  * plus session-manager overlay marked `interactive: false`, keeps unmarked ones,
  * and applies the same filter to the partial lists the picker renders while a scan
  * is still running. Selection therefore lands on the newest *visible* session.

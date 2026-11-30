@@ -1,7 +1,7 @@
 /**
  * Tests for the programmatic library entry (packages/plus-api/src/api.ts) — the
- * surface the "pi-plus-sdk" npm package exposes via its exports map for hosts
- * that embed pi-plus in-process (e.g. a desktop app).
+ * surface the "roam-sdk" npm package exposes via its exports map for hosts
+ * that embed roam in-process (e.g. a desktop app).
  *
  * The session-construction test uses the faux provider (no real APIs) and an
  * in-memory session/settings manager with temp cwd/agentDir, so it never
@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { AuthStorage } from "../../coding-agent/src/core/auth-storage.ts";
 // Vitest does not apply the loader redirects, so the coding-agent barrel hands
 // out the unpatched upstream class type; SessionManager.deleteSession/search
-// live on the pi-plus overlay, which patches the shared class object in place
+// live on the roam overlay, which patches the shared class object in place
 // (the same object the barrel re-exports once src/api.ts loads the overlay).
 import { SessionManager } from "../../plus/src/coding-agent/core/session-manager.ts";
 import type { ExtensionAPI, SessionShutdownEvent, SessionStartEvent } from "../src/api.ts";
@@ -55,7 +55,7 @@ import {
 	materializeProfile,
 	plusSdkExtensionFactories,
 	profileDirFor,
-	readPiPlusSettings,
+	readRoamSettings,
 	removeMcpServer,
 	removePackage,
 	removeProfile,
@@ -78,7 +78,7 @@ import {
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-	const dir = mkdtempSync(join(tmpdir(), "pi-plus-api-test-"));
+	const dir = mkdtempSync(join(tmpdir(), "roam-api-test-"));
 	tempDirs.push(dir);
 	return dir;
 }
@@ -126,7 +126,7 @@ async function createFauxHarness(): Promise<FauxHarness> {
 	return { faux, model, modelRuntime };
 }
 
-/** Wait until the faux provider has served `count` calls. The pi-plus
+/** Wait until the faux provider has served `count` calls. The roam
  *  session-recap extension fires a fire-and-forget title call off the first
  *  agent_settled, sharing this scripted queue — without draining it here the
  *  recap would steal the response scripted for the next prompt. */
@@ -139,7 +139,7 @@ async function waitForFauxCalls(faux: FauxHarness["faux"], count: number, timeou
 }
 
 describe("api entry exports", () => {
-	it("exposes the pi-plus additions and the upstream SDK surface", () => {
+	it("exposes the roam additions and the upstream SDK surface", () => {
 		expect(typeof createPlusAgentSession).toBe("function");
 		expect(typeof createPlusUIContext).toBe("function");
 		expect(Array.isArray(plusSdkExtensionFactories)).toBe(true);
@@ -150,7 +150,7 @@ describe("api entry exports", () => {
 		expect(typeof DefaultResourceLoader).toBe("function");
 	});
 
-	it("registers exactly the twelve non-TUI pi-plus extensions, all hidden", () => {
+	it("registers exactly the twelve non-TUI roam extensions, all hidden", () => {
 		// InlineExtension is a union (function form or object form); this entry
 		// uses the object form, so narrow before reading name/hidden.
 		const factories = plusSdkExtensionFactories.map((extension) => {
@@ -158,18 +158,18 @@ describe("api entry exports", () => {
 			return { name: extension.name, hidden: extension.hidden };
 		});
 		expect(factories.map((extension) => extension.name)).toEqual([
-			"pi-plus-subagent",
-			"pi-plus-tasks",
-			"pi-plus-memory",
-			"pi-plus-plan",
-			"pi-plus-session-recap",
-			"pi-plus-ask-user",
-			"pi-plus-hooks",
-			"pi-plus-context-guard",
-			"pi-plus-diagram",
-			"pi-plus-cd",
-			"pi-plus-init",
-			"pi-plus-web-search",
+			"roam-subagent",
+			"roam-tasks",
+			"roam-memory",
+			"roam-plan",
+			"roam-session-recap",
+			"roam-ask-user",
+			"roam-hooks",
+			"roam-context-guard",
+			"roam-diagram",
+			"roam-cd",
+			"roam-init",
+			"roam-web-search",
 		]);
 		for (const extension of factories) {
 			expect(extension.hidden).toBe(true);
@@ -506,14 +506,14 @@ describe("session history management", () => {
 	});
 });
 
-describe("pi-plus context settings", () => {
-	it("threshold/floor/cap round-trip through the piPlus block of settings.json", () => {
+describe("roam context settings", () => {
+	it("threshold/floor/cap round-trip through the roam block of settings.json", () => {
 		const dir = mkdtempSync(join(tmpdir(), "plus-sdk-settings-"));
 		const file = join(dir, "settings.json");
 		const previous = process.env.PI_CODING_AGENT_DIR;
-		const previousBase = process.env.PI_PLUS_BASE_AGENT_DIR;
+		const previousBase = process.env.ROAM_BASE_AGENT_DIR;
 		process.env.PI_CODING_AGENT_DIR = dir;
-		delete process.env.PI_PLUS_BASE_AGENT_DIR;
+		delete process.env.ROAM_BASE_AGENT_DIR;
 		try {
 			// Defaults with no file present.
 			expect(getAutoCompactThresholdPercent()).toBe(DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT);
@@ -523,14 +523,14 @@ describe("pi-plus context settings", () => {
 			setAutoCompactThresholdPercent(95);
 			setContextFloorTokens(32768);
 			setContextWindowCapTokens(262144);
-			expect(readPiPlusSettings()).toEqual({
+			expect(readRoamSettings()).toEqual({
 				autoCompactThresholdPercent: 95,
 				contextFloorTokens: 32768,
 				contextWindowCapTokens: 262144,
 			});
 			// The block lives in the agent settings.json alongside upstream keys.
 			expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
-				piPlus: {
+				roam: {
 					autoCompactThresholdPercent: 95,
 					contextFloorTokens: 32768,
 					contextWindowCapTokens: 262144,
@@ -540,13 +540,13 @@ describe("pi-plus context settings", () => {
 			setAutoCompactThresholdPercent(undefined);
 			setContextFloorTokens(undefined);
 			setContextWindowCapTokens(undefined);
-			expect(readPiPlusSettings()).toEqual({});
+			expect(readRoamSettings()).toEqual({});
 			expect(getAutoCompactThresholdPercent()).toBe(DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT);
 		} finally {
 			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previous;
-			if (previousBase === undefined) delete process.env.PI_PLUS_BASE_AGENT_DIR;
-			else process.env.PI_PLUS_BASE_AGENT_DIR = previousBase;
+			if (previousBase === undefined) delete process.env.ROAM_BASE_AGENT_DIR;
+			else process.env.ROAM_BASE_AGENT_DIR = previousBase;
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
@@ -607,7 +607,7 @@ describe("createPlusUIContext", () => {
 });
 
 describe("createPlusAgentSession", () => {
-	it("loads the pi-plus extensions, emits session_start once, and answers a prompt", async () => {
+	it("loads the roam extensions, emits session_start once, and answers a prompt", async () => {
 		const cwd = makeTempDir();
 		const agentDir = makeTempDir();
 		const { faux, model, modelRuntime } = await createFauxHarness();
@@ -621,7 +621,7 @@ describe("createPlusAgentSession", () => {
 			modelRuntime,
 			sessionManager: SessionManager.inMemory(),
 			settingsManager: SettingsManager.inMemory(),
-			// Observer proves host factories are appended after the pi-plus ones
+			// Observer proves host factories are appended after the roam ones
 			// and that bindExtensions emits session_start exactly once.
 			extensionFactories: [
 				{

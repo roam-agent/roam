@@ -1,6 +1,6 @@
 /**
- * Tests for plus/src/context/plus-settings.ts — the pi-plus settings store
- * (the `piPlus` block of the agent settings.json) backing the /settings
+ * Tests for plus/src/context/plus-settings.ts — the roam settings store
+ * (the `roam` block of the agent settings.json) backing the /settings
  * "Auto-compact threshold" row and host-owned embedding keys.
  */
 import assert from "node:assert/strict";
@@ -22,17 +22,17 @@ import {
 	parseAutoCompactThresholdChoice,
 	parseContextFloorChoice,
 	parseContextWindowCapChoice,
-	readPiPlusSettings,
+	readRoamSettings,
 	setAutoCompactThresholdPercent,
 	setContextFloorTokens,
 	setContextWindowCapTokens,
-	updatePiPlusSettings,
+	updateRoamSettings,
 } from "../../src/context/plus-settings.ts";
 
 let dir: string;
 let settingsFile: string;
 const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
-const savedBaseAgentDir = process.env.PI_PLUS_BASE_AGENT_DIR;
+const savedBaseAgentDir = process.env.ROAM_BASE_AGENT_DIR;
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "plus-settings-"));
@@ -40,43 +40,43 @@ beforeEach(() => {
 	// The store resolves through the agent dir (base layer under a profile);
 	// a plain temp dir exercises the no-profile path.
 	process.env.PI_CODING_AGENT_DIR = dir;
-	delete process.env.PI_PLUS_BASE_AGENT_DIR;
+	delete process.env.ROAM_BASE_AGENT_DIR;
 });
 
 afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 	if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
-	if (savedBaseAgentDir === undefined) delete process.env.PI_PLUS_BASE_AGENT_DIR;
-	else process.env.PI_PLUS_BASE_AGENT_DIR = savedBaseAgentDir;
+	if (savedBaseAgentDir === undefined) delete process.env.ROAM_BASE_AGENT_DIR;
+	else process.env.ROAM_BASE_AGENT_DIR = savedBaseAgentDir;
 });
 
 function writeBlock(block: Record<string, unknown>, document: Record<string, unknown> = {}): void {
-	writeFileSync(settingsFile, JSON.stringify({ ...document, piPlus: block }));
+	writeFileSync(settingsFile, JSON.stringify({ ...document, roam: block }));
 }
 
-describe("readPiPlusSettings", () => {
+describe("readRoamSettings", () => {
 	it("returns {} when the file does not exist; the effective percent is the 80% default", () => {
-		assert.deepEqual(readPiPlusSettings(), {});
+		assert.deepEqual(readRoamSettings(), {});
 		assert.equal(getAutoCompactThresholdPercent(), DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT);
 	});
 
 	it("returns {} for malformed JSON and non-object shapes", () => {
 		writeFileSync(settingsFile, "not json {");
-		assert.deepEqual(readPiPlusSettings(), {});
+		assert.deepEqual(readRoamSettings(), {});
 		writeFileSync(settingsFile, "[1, 2]");
-		assert.deepEqual(readPiPlusSettings(), {});
-		writeFileSync(settingsFile, JSON.stringify({ piPlus: "nope" }));
-		assert.deepEqual(readPiPlusSettings(), {});
+		assert.deepEqual(readRoamSettings(), {});
+		writeFileSync(settingsFile, JSON.stringify({ roam: "nope" }));
+		assert.deepEqual(readRoamSettings(), {});
 	});
 
 	it("passes host-owned keys through raw", () => {
 		writeBlock({ desktopTheme: "dark", sidebarWidth: 300 });
-		assert.deepEqual(readPiPlusSettings(), { desktopTheme: "dark", sidebarWidth: 300 });
+		assert.deepEqual(readRoamSettings(), { desktopTheme: "dark", sidebarWidth: 300 });
 	});
 });
 
-describe("typed getters read the piPlus block", () => {
+describe("typed getters read the roam block", () => {
 	it("ignores out-of-range or non-numeric percent values", () => {
 		for (const bad of [0, -5, 100.5, NaN, "95", null]) {
 			writeBlock({ autoCompactThresholdPercent: bad });
@@ -123,14 +123,14 @@ describe("setAutoCompactThresholdPercent", () => {
 	it("round-trips through the block", () => {
 		setAutoCompactThresholdPercent(90);
 		assert.equal(getAutoCompactThresholdPercent(), 90);
-		assert.deepEqual(readPiPlusSettings(), { autoCompactThresholdPercent: 90 });
+		assert.deepEqual(readRoamSettings(), { autoCompactThresholdPercent: 90 });
 	});
 
 	it("resetting to undefined restores the 80% default", () => {
 		setAutoCompactThresholdPercent(90);
 		setAutoCompactThresholdPercent(undefined);
 		assert.equal(getAutoCompactThresholdPercent(), DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT);
-		assert.deepEqual(readPiPlusSettings(), {});
+		assert.deepEqual(readRoamSettings(), {});
 	});
 
 	it("rejects invalid percents", () => {
@@ -151,7 +151,7 @@ describe("setAutoCompactThresholdPercent", () => {
 			compaction: { enabled: true },
 			hooks: { Stop: [] },
 			someUnknownKey: 42,
-			piPlus: { autoCompactThresholdPercent: 95, desktopTheme: "light" },
+			roam: { autoCompactThresholdPercent: 95, desktopTheme: "light" },
 		});
 	});
 });
@@ -160,14 +160,14 @@ describe("setContextFloorTokens", () => {
 	it("round-trips through the block", () => {
 		setContextFloorTokens(32_768);
 		assert.equal(getContextFloorTokens(), 32_768);
-		assert.deepEqual(readPiPlusSettings(), { contextFloorTokens: 32_768 });
+		assert.deepEqual(readRoamSettings(), { contextFloorTokens: 32_768 });
 	});
 
 	it("resetting to undefined restores the 13k default", () => {
 		setContextFloorTokens(32_768);
 		setContextFloorTokens(undefined);
 		assert.equal(getContextFloorTokens(), DEFAULT_CONTEXT_FLOOR_TOKENS);
-		assert.deepEqual(readPiPlusSettings(), {});
+		assert.deepEqual(readRoamSettings(), {});
 	});
 
 	it("rejects floors below the built-in 13k minimum and non-integers", () => {
@@ -179,7 +179,7 @@ describe("setContextFloorTokens", () => {
 	it("preserves the threshold key in the block", () => {
 		writeBlock({ autoCompactThresholdPercent: 85 });
 		setContextFloorTokens(65_536);
-		assert.deepEqual(readPiPlusSettings(), { autoCompactThresholdPercent: 85, contextFloorTokens: 65_536 });
+		assert.deepEqual(readRoamSettings(), { autoCompactThresholdPercent: 85, contextFloorTokens: 65_536 });
 	});
 });
 
@@ -187,7 +187,7 @@ describe("setContextWindowCapTokens", () => {
 	it("round-trips through the block", () => {
 		setContextWindowCapTokens(262_144);
 		assert.equal(getContextWindowCapTokens(), 262_144);
-		assert.deepEqual(readPiPlusSettings(), { contextWindowCapTokens: 262_144 });
+		assert.deepEqual(readRoamSettings(), { contextWindowCapTokens: 262_144 });
 	});
 
 	it("defaults to undefined (no cap) and resets to it", () => {
@@ -195,7 +195,7 @@ describe("setContextWindowCapTokens", () => {
 		setContextWindowCapTokens(262_144);
 		setContextWindowCapTokens(undefined);
 		assert.equal(getContextWindowCapTokens(), undefined);
-		assert.deepEqual(readPiPlusSettings(), {});
+		assert.deepEqual(readRoamSettings(), {});
 	});
 
 	it("rejects caps below the 32k minimum and non-integers", () => {
@@ -205,34 +205,34 @@ describe("setContextWindowCapTokens", () => {
 	});
 });
 
-describe("updatePiPlusSettings (host-owned keys)", () => {
+describe("updateRoamSettings (host-owned keys)", () => {
 	it("merges, deletes undefined keys, and creates the block lazily", () => {
-		updatePiPlusSettings({ desktopTheme: "dark", sidebarWidth: 300 });
-		assert.deepEqual(readPiPlusSettings(), { desktopTheme: "dark", sidebarWidth: 300 });
-		updatePiPlusSettings({ desktopTheme: undefined });
-		assert.deepEqual(readPiPlusSettings(), { sidebarWidth: 300 });
-		updatePiPlusSettings({ sidebarWidth: undefined });
-		// Empty block: the piPlus key itself disappears from the document.
+		updateRoamSettings({ desktopTheme: "dark", sidebarWidth: 300 });
+		assert.deepEqual(readRoamSettings(), { desktopTheme: "dark", sidebarWidth: 300 });
+		updateRoamSettings({ desktopTheme: undefined });
+		assert.deepEqual(readRoamSettings(), { sidebarWidth: 300 });
+		updateRoamSettings({ sidebarWidth: undefined });
+		// Empty block: the roam key itself disappears from the document.
 		const raw: Record<string, unknown> = JSON.parse(readFileSync(settingsFile, "utf8"));
-		assert.equal("piPlus" in raw, false);
+		assert.equal("roam" in raw, false);
 	});
 });
 
 describe("base-layer resolution under a hub profile", () => {
-	it("reads the base agent file and ignores a stale piPlus copy in the profile dir", () => {
+	it("reads the base agent file and ignores a stale roam copy in the profile dir", () => {
 		const baseDir = dir;
 		const profileDir = join(dir, "profile");
 		mkdirSync(profileDir);
-		writeFileSync(join(baseDir, "settings.json"), JSON.stringify({ piPlus: { autoCompactThresholdPercent: 95 } }));
+		writeFileSync(join(baseDir, "settings.json"), JSON.stringify({ roam: { autoCompactThresholdPercent: 95 } }));
 		// Materialized profile copies carry a stale shadow; it must not win.
-		writeFileSync(join(profileDir, "settings.json"), JSON.stringify({ piPlus: { autoCompactThresholdPercent: 60 } }));
+		writeFileSync(join(profileDir, "settings.json"), JSON.stringify({ roam: { autoCompactThresholdPercent: 60 } }));
 		process.env.PI_CODING_AGENT_DIR = profileDir;
-		process.env.PI_PLUS_BASE_AGENT_DIR = baseDir;
+		process.env.ROAM_BASE_AGENT_DIR = baseDir;
 		assert.equal(getAutoCompactThresholdPercent(), 95);
 		setAutoCompactThresholdPercent(85);
 		// Writes land in the base file, not the profile copy.
 		const profileRaw: Record<string, unknown> = JSON.parse(readFileSync(join(profileDir, "settings.json"), "utf8"));
-		assert.deepEqual(profileRaw, { piPlus: { autoCompactThresholdPercent: 60 } });
+		assert.deepEqual(profileRaw, { roam: { autoCompactThresholdPercent: 60 } });
 		assert.equal(getAutoCompactThresholdPercent(), 85);
 	});
 });

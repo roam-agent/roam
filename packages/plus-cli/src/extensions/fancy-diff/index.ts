@@ -1,5 +1,5 @@
 /**
- * pi-plus-fancy-diff: upgrade the TUI rendering of code/content changes.
+ * roam-fancy-diff: upgrade the TUI rendering of code/content changes.
  *
  * Upstream paints the edit tool's diff as flat green/red/dim lines with an
  * occasional inverse word-diff, and the write tool never shows a diff at all —

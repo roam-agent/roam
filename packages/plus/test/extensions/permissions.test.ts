@@ -4,7 +4,7 @@
  * sharedPermissionState) and the Shift+Tab cycle wired as a terminal-input
  * listener (extension shortcuts can't bind shift+tab — it is reserved for
  * app.thinking.cycle upstream), plus session-file persistence: mode changes
- * append `pi-plus-permissions` custom entries and a resumed legacy session
+ * append `roam-permissions` custom entries and a resumed legacy session
  * (session_start "startup" with pre-existing entries, or "resume") restores
  * the latest one.
  */
@@ -139,7 +139,7 @@ function harness(options: PermissionsExtensionOptions = {}, extras: HarnessExtra
 	};
 }
 
-/** Build a persisted `pi-plus-permissions` custom entry as stored in the session file. */
+/** Build a persisted `roam-permissions` custom entry as stored in the session file. */
 function modeEntry(mode: PermissionMode): unknown {
 	return { type: "custom", customType: PERMISSION_MODE_ENTRY_TYPE, data: { mode } };
 }
@@ -325,7 +325,7 @@ describe("plan permission mode gate", () => {
 });
 
 describe("session-file persistence", () => {
-	it("appends a pi-plus-permissions entry for /permissions and Shift+Tab changes", async () => {
+	it("appends a roam-permissions entry for /permissions and Shift+Tab changes", async () => {
 		const h = harness();
 		await h.restartSession();
 		await h.runCommand("permissions", "accept-edits");
@@ -356,7 +356,7 @@ describe("session-file persistence", () => {
 		assert.ok(h.notifications.some((n) => n.includes("Permission mode restored")));
 	});
 
-	it("restores the persisted mode at startup (pipi -r launch)", async () => {
+	it("restores the persisted mode at startup (roam -r launch)", async () => {
 		const h = harness({}, { entries: [modeEntry("acceptEdits")] });
 		await h.restartSession("startup");
 		assert.equal(h.state.mode, "acceptEdits");

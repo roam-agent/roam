@@ -1,14 +1,14 @@
 # plus-api
 
-Builds the **`pi-plus-sdk`** npm package: pi with the pi-plus override layer as an
+Builds the **`roam-sdk`** npm package: pi with the roam override layer as an
 embeddable library, for hosts that run pi in-process (e.g. a desktop app) instead of
-running the `pipi` CLI. The CLI counterpart is [`../plus-cli`](../plus-cli) (the
-`pi-plus` package); the shared override core is [`../plus`](../plus).
+running the `roam` CLI. The CLI counterpart is [`../plus-cli`](../plus-cli) (the
+`roam` package); the shared override core is [`../plus`](../plus).
 
 ## Usage
 
 ```js
-import { createPlusAgentSession } from "pi-plus-sdk";
+import { createPlusAgentSession } from "roam-sdk";
 
 const { session } = await createPlusAgentSession({
 	cwd: projectDir,
@@ -24,12 +24,12 @@ const { session } = await createPlusAgentSession({
 await session.prompt("Review this repository");
 ```
 
-- The full pi-plus layer is included: the compaction/context/reasoning overrides are
+- The full roam layer is included: the compaction/context/reasoning overrides are
   baked into `api.js` by the shared bundle-time redirect plugin, and the twelve
-  non-TUI pi-plus extensions (subagent, tasks, memory, plan, ask-user, hooks,
+  non-TUI roam extensions (subagent, tasks, memory, plan, ask-user, hooks,
   context-guard, recap, diagram, `/cd`, `/init`, web-search) are registered exactly as the CLI wrapper registers them. The diagram capability is also exposed directly: `renderDiagramHtml(spec)` turns a node-edge `DiagramSpec` into a self-contained HTML/SVG document without a tool round-trip (`layoutDiagram`, the `Diagram*` types, and `DiagramError` are re-exported too). No CLI
-  logic ships in this artifact: no hub command dispatch (`pipi profile ...`), no
-  completion, no pipi help text, no banner/vim/tab-title/plain-tools.
+  logic ships in this artifact: no hub command dispatch (`roam profile ...`), no
+  completion, no roam help text, no banner/vim/tab-title/plain-tools.
 - Profile management ships as a library: the curated `@earendil-works/pi-hub`
   surface is re-exported (`src/profiles.ts`) — `loadProfiles/findProfile/
   addProfile/addProfileModel/updateProfile/removeProfile/removeProfileModel/
@@ -38,12 +38,12 @@ await session.prompt("Review this repository");
   `~/.pi/profiles.json`, and
   `materializeProfile/removeProfileDir/profileDirFor/AGENT_DIR/
   syncProfilePackagesToSource` for the per-profile agent dirs. Hosts get the
-  exact contract the `pipi` CLI dispatches instead of reimplementing it.
-- The pi-plus context settings ship as a library: `readPiPlusSettings/updatePiPlusSettings`
+  exact contract the `roam` CLI dispatches instead of reimplementing it.
+- The roam context settings ship as a library: `readRoamSettings/updateRoamSettings`
   and the `get/setAutoCompactThresholdPercent`, `get/setContextFloorTokens`,
   `get/setContextWindowCapTokens` helpers (plus formatters/parsers) manage the
-  `piPlus` block of the base agent `settings.json` that drives auto-compaction
-  trigger math — the same store the pipi TUI `/settings` rows edit. Hosts store
+  `roam` block of the base agent `settings.json` that drives auto-compaction
+  trigger math — the same store the roam TUI `/settings` rows edit. Hosts store
   their own keys in the same block via the generic pair.
   Session history management completes the surface: `SessionManager.listAll` to
   enumerate, `SessionManager.search(query)` to match titles and transcript text, and
@@ -62,17 +62,17 @@ await session.prompt("Review this repository");
   writing it; `checkMcpServers` reports each server's connection state, tools, and errors
   like `pi mcp list`; and `loginMcpServer`/`logoutMcpServer`/`listMcpCredentials` run pi's
   OAuth sign-in (browser `openUrl` callback, loopback redirect) and credential management.
-  pi-plus disables the TUI `/mcp` commands, so this is the MCP management entry for hosts.
+  roam disables the TUI `/mcp` commands, so this is the MCP management entry for hosts.
 - Provider login ships as a library (`src/auth.ts`): `loginProvider(providerId, { agentDir?, interaction?, signal?, method? })`
   runs pi's model-runtime login flow (OAuth login page / API-key setup — the same
-  flow `pipi profile add <name> -p <provider>` and the `--sign-in` flag on
-  `pipi profile add`/`profile update` trigger) and persists the credential
+  flow `roam profile add <name> -p <provider>` and the `--sign-in` flag on
+  `roam profile add`/`profile update` trigger) and persists the credential
   to `<agentDir>/auth.json`; `createTerminalAuthInteraction()` provides the readline
   terminal UI for CLI use, and hosts pass their own `AuthInteraction` to drive the
   prompts from a custom UI. To mirror the CLI's sign-in token overwrite, write the
   returned credential's `key` into `Profile.token` via `updateProfile` (and clear
   the field for OAuth logins, whose credential only lives in the profile's
-  `auth.json` — a stored token would overwrite it at the next launch). pi-plus disables the TUI `/login` (the `interactive-mode`
+  `auth.json` — a stored token would overwrite it at the next launch). roam disables the TUI `/login` (the `interactive-mode`
   and `slash-commands` core redirects are baked in here too), so this is the login
   entry for the whole product.
 - `createPlusAgentSession()` extends the upstream `createAgentSession` (re-exported,
@@ -82,10 +82,10 @@ await session.prompt("Review this repository");
   select/input/confirm dialogs bridged to your UI); omit `ui` for a headless session.
 - `createPlusAgentSessionRuntime()` returns a `PlusAgentSessionRuntime` (an
   `AgentSessionRuntime` plus host-owned Bash execution) instead of a single
-  session: the same pi-plus layer and one-bind-per-session rules, plus the
+  session: the same roam layer and one-bind-per-session rules, plus the
   CLI's session-replacement machinery — `runtime.cd`-style switches
   (`switchSession`), `newSession`, and `fork` (with `{position: "at"}` for the CLI's
-  in-place `/clone`). The pi-plus `/cd`/`/init` extensions and anything else needing
+  in-place `/clone`). The roam `/cd`/`/init` extensions and anything else needing
   `commandContextActions` work out of the box: the factory wires runtime-routed
   actions by default (override via the `commandContextActions` option). The live
   session is `runtime.session` and **changes on every replacement** — re-subscribe in
@@ -96,7 +96,7 @@ await session.prompt("Review this repository");
 - `session.setAutoCompactionEnabled(bool)` writes the **global**
   `<agentDir>/settings.json` compaction flag (not a per-session setting), so a host
   toggle labeled per-session would surprise users — it also flips behavior for the
-  `pipi` CLI sharing that agent dir.
+  `roam` CLI sharing that agent dir.
 - Session recap failures are observable: the recap extension (auto-titles the
   session after the first prompt and every compaction) publishes every failed title
   call to `subscribeToRecapFailures(listener)` — `{ sessionId, reason: "timeout" |
@@ -109,7 +109,7 @@ await session.prompt("Review this repository");
   dependency, type resolution only — the runtime is self-contained).
 - `main` is re-exported from the upstream barrel but redirects to a stub that throws:
   the CLI entry is not part of the SDK. Likewise `parseArgs`/`Args` and
-  `SettingsSelectorComponent` are upstream pi's versions, not the pipi-branded CLI
+  `SettingsSelectorComponent` are upstream pi's versions, not the roam-branded CLI
   wrappers.
 
 ### Bash execution

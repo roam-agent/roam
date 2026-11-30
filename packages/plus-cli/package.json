@@ -3,7 +3,7 @@
 	"version": "0.2.50",
 	"private": true,
 	"type": "module",
-	"description": "pi-plus CLI surface: hub profile dispatch, shell completion, usage print, and TUI-only extensions (banner, vim, tab title, plain tool blocks, /cd) on top of the shared core in @pi/plus. Builds the published pi-plus npm artifact (pipi bin).",
+	"description": "roam CLI surface: hub profile dispatch, shell completion, usage print, and TUI-only extensions (banner, vim, tab title, plain tool blocks, /cd) on top of the shared core in @pi/plus. Builds the published roam npm artifact (roam bin).",
 	"dependencies": {
 		"@earendil-works/pi-ai": "1.5.2",
 		"@earendil-works/pi-hub": "0.85.1"

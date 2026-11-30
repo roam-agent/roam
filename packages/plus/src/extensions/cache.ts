@@ -1,12 +1,12 @@
 /**
- * Extension-cache lifecycle helpers for pi-plus hosts (pipi CLI wrapper,
- * pi-plus-sdk, desktop).
+ * Extension-cache lifecycle helpers for roam hosts (roam CLI wrapper,
+ * roam-sdk, desktop).
  *
  * The coding-agent loader memoizes extension factories per resolved path for
  * the life of the process. That's fine for a short-lived CLI run, but a
- * long-lived host (the pi-plus desktop app) would keep serving stale code
+ * long-lived host (the roam desktop app) would keep serving stale code
  * after a package update until the cache is dropped — hence this escape
- * hatch, kept on the pi-plus side so coding-agent's public surface stays
+ * hatch, kept on the roam side so coding-agent's public surface stays
  * unchanged.
  */
 

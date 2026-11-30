@@ -3,10 +3,10 @@ import { defineConfig, mergeConfig } from "vitest/config";
 import base from "../../vitest.base.ts";
 
 // Source-aliasing as in the other workspace packages (@earendil-works/* ->
-// packages/*/src), plus one pi-plus redirect: @earendil-works/pi-agent-core
+// packages/*/src), plus one roam redirect: @earendil-works/pi-agent-core
 // resolves to the plus Agent wrapper (abort guard, effort model) instead of the
 // upstream agent barrel — the test-time mirror of the loader redirect for
-// packages/agent/src/agent.ts in the pipi and pi-plus-sdk bundles. Without it
+// packages/agent/src/agent.ts in the roam and roam-sdk bundles. Without it
 // the SDK tests would exercise the upstream Agent and silently miss plus
 // behavior that shipping hosts (bundled through the redirect table) do get.
 const merged = mergeConfig(

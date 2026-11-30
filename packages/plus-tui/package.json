@@ -1,8 +1,8 @@
 {
-	"name": "@pi-plus/plus-tui",
+	"name": "@roam/plus-tui",
 	"version": "0.1.0",
 	"private": true,
-	"description": "pi-plus TUI extension package: mid-text slash-command autocompletion for the pi editor, for CLI and app (p2) consumers",
+	"description": "roam TUI extension package: mid-text slash-command autocompletion for the pi editor, for CLI and app (p2) consumers",
 	"type": "module",
 	"scripts": {
 		"test": "node --import ../../apps/p2/src/source.ts --test test/*.test.ts",

@@ -1,8 +1,8 @@
 /**
- * pi-plus override for core/auth-guidance.ts: the TUI /login flow is disabled
+ * roam override for core/auth-guidance.ts: the TUI /login flow is disabled
  * (see ../modes/interactive/interactive-mode.ts), so every message that tells
  * the user to "use /login" must instead point at the profile login flow —
- * `pipi profile add <name> -p <provider>` runs the provider's OAuth/API-key
+ * `roam profile add <name> -p <provider>` runs the provider's OAuth/API-key
  * login into the profile's agent dir, and `-t <key>` stores a plain token.
  *
  * All four exports are re-implemented here (not just `getProviderLoginHelp`):
@@ -19,8 +19,8 @@ const UNKNOWN_PROVIDER = "unknown";
 
 export function getProviderLoginHelp(): string {
 	return [
-		"Log in with 'pipi profile add <name> -p <provider>' (OAuth login page or API-key setup),",
-		"or store an API key with 'pipi profile update <name> -t <key>'. See:",
+		"Log in with 'roam profile add <name> -p <provider>' (OAuth login page or API-key setup),",
+		"or store an API key with 'roam profile update <name> -t <key>'. See:",
 		`  ${join(getDocsPath(), "providers.md")}`,
 		`  ${join(getDocsPath(), "models.md")}`,
 	].join("\n");

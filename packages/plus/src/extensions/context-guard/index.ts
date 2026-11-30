@@ -1,5 +1,5 @@
 /**
- * pi-plus-context-guard: openclaude-inspired context defense layers that pi's
+ * roam-context-guard: openclaude-inspired context defense layers that pi's
  * extension API can express without touching upstream:
  *
  * - message_end, per-message detection: token usage is refreshed and checked

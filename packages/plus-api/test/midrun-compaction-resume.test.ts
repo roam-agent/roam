@@ -2,8 +2,8 @@
  * Regression: mid-run auto-compaction (context-guard pattern) must not leave
  * an abort error stub behind.
  *
- * Production symptom (pi-plus-desktop transcripts 01a12e7e / 01a1330c): after
- * every mid-run compaction fired by pi-plus-context-guard, the transcript
+ * Production symptom (roam-desktop transcripts 01a12e7e / 01a1330c): after
+ * every mid-run compaction fired by roam-context-guard, the transcript
  * gained an assistant stub
  *   { stopReason: "error", errorMessage: "This operation was aborted", durationMs: ~1 }
  * and the user had to type "continue" manually (a follow-up /compact then
@@ -17,7 +17,7 @@
  * The setup-error path classifies that death as `stopReason: "error"` — hence
  * the persisted stub.
  *
- * The fix lives entirely in pi-plus: the plus Agent wrapper
+ * The fix lives entirely in roam: the plus Agent wrapper
  * (plus/src/agent/agent.ts via the loader redirect for
  * packages/agent/src/agent.ts, mirrored for these tests by the pi-agent-core
  * alias in vitest.config.ts) installs an aborted-run guard
@@ -134,7 +134,7 @@ describe("mid-run auto-compaction (full runtime)", () => {
 		const records: RequestRecord[] = [];
 		const state = { delayNextRequest: false };
 		const server = await startServer(records, state);
-		const dir = mkdtempSync(join(tmpdir(), "pi-plus-repro-"));
+		const dir = mkdtempSync(join(tmpdir(), "roam-repro-"));
 		try {
 			const authStorage = AuthStorage.inMemory();
 			await authStorage.modify("repro-provider", async () => ({ type: "api_key", key: "repro-key" }));
@@ -160,7 +160,7 @@ describe("mid-run auto-compaction (full runtime)", () => {
 				],
 			});
 
-			// The runtime factory is what embedding hosts (pi-plus-desktop's
+			// The runtime factory is what embedding hosts (roam-desktop's
 			// SessionHost) actually use. In this suite it constructs the upstream
 			// AgentSession — the plus Agent it streams through comes from the
 			// pi-agent-core test alias (see vitest.config.ts).
