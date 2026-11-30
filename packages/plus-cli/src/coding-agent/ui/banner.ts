@@ -1,18 +1,17 @@
 /**
  * roam welcome banner — roam branding on the CC-style banner shapes from
  * better-claude-code-ui (reference: ../my-pi-extensions/better-claude-code-ui/extension/banner.ts),
- * with a Pi+ block-character mark instead of the geometric pi logo: the
- * letters P and I drawn in blocks, a small + at the mark's upper right.
+ * with a plaintext ROAM ASCII mark instead of the geometric pi logo.
  *
  * Three width tiers plus a narrow-terminal fallback:
  * - Wide (full banner, >=76 cols): two-column box, `roam agent vX` wordmark in
- *   the top border, `Welcome back!` + Pi+ mark + model/cwd on the left,
+ *   the top border, `Welcome back!` + ROAM mark + model/cwd on the left,
  *   Extensions/Skills feeds on the right of a vertical divider.
  * - Boxed (full banner, 40..75 cols): a single rounded box hugging its
- *   content — Pi+ mark left, identity stack right — with the Extensions/Skills
+ *   content — ROAM mark left, identity stack right — with the Extensions/Skills
  *   feeds as a borderless trailer under the box.
  * - Condensed (narrow terminals where the box can't fit): borderless stack,
- *   Pi+ mark left of a 3-line info column (`roam agent vX` / model / cwd),
+ *   ROAM mark left of a 3-line info column (`roam agent vX` / model / cwd),
  *   plus the resumed line when resuming.
  * - Compact (<40 cols): centered single-column box; below 15 cols the titled
  *   border can't fit, so degrade to a borderless centered stack.
@@ -43,16 +42,14 @@ const MAX_LEFT_WIDTH = 50;
 const MIN_LEFT_WIDTH = 20;
 const RIGHT_MIN_WIDTH = 20;
 
-// Pi+ brand mark — the letters P and I drawn in block characters, with a
-// small + (3x3) at the mark's upper right, 6-row grid. Every row is
-// pre-padded to the mark width so per-row centering can't skew the glyph.
+// ROAM brand mark — plaintext ASCII. Every row is pre-padded to the mark
+// width so per-row centering can't skew the glyph.
 const ROAM_LOGO: readonly string[] = [
-	"██████  █████   █ ",
-	"██   █    █    ███",
-	"██   █    █     █ ",
-	"█████     █       ",
-	"██        █       ",
-	"██      █████     ",
+	" ____   ___    _    __  __ ",
+	"|  _ \\ / _ \\  / \\  |  \\/  |",
+	"| |_) | | | |/ _ \\ | |\\/| |",
+	"|  _ <| |_| / ___ \\| |  | |",
+	"|_| \\_\\\\___/_/   \\_\\_|  |_|",
 ];
 
 const APP_LABEL = "roam agent";
@@ -325,7 +322,7 @@ export class BannerComponent {
 	}
 
 	/**
-	 * Default startup logo: a borderless stack, Pi+ mark left of a 3-line info
+	 * Default startup logo: a borderless stack, ROAM mark left of a 3-line info
 	 * column (`roam agent vX` / model / cwd), plus the resumed line when
 	 * resuming. Mirrors the reference CondensedLogo tier.
 	 */
@@ -362,7 +359,7 @@ export class BannerComponent {
 
 	/**
 	 * Wide tier (>=76 cols, reference renderFull): two-column box spanning the
-	 * terminal, `roam agent vX` wordmark in the top border, the Pi+ mark with the
+	 * terminal, `roam agent vX` wordmark in the top border, the ROAM mark with the
 	 * identity stack on the left, Extensions/Skills feeds on the right of a
 	 * vertical divider.
 	 */
@@ -378,7 +375,7 @@ export class BannerComponent {
 		const logoWidth = Math.max(...ROAM_LOGO.map((row) => visibleWidth(row)));
 
 		// Left panel width (reference: max(content, 20) + 4, capped at 50),
-		// floored so the Pi+ mark always fits.
+		// floored so the ROAM mark always fits.
 		const leftWidth = Math.min(
 			Math.max(
 				visibleWidth(welcome),
@@ -459,7 +456,7 @@ export class BannerComponent {
 
 	/**
 	 * Boxed tier (>=40 cols): a single rounded box that hugs its content — the
-	 * Pi+ mark left, the identity stack right — with the Extensions/Skills feeds
+	 * ROAM mark left, the identity stack right — with the Extensions/Skills feeds
 	 * as a borderless trailer under the box.
 	 */
 	private renderBoxed(width: number, theme: Theme): string[] {

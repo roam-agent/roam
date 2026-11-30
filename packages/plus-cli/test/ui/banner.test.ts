@@ -1,5 +1,5 @@
 /**
- * Tests for plus/src/coding-agent/ui/banner.ts — the Pi+ welcome banner tiers,
+ * Tests for plus/src/coding-agent/ui/banner.ts — the ROAM welcome banner tiers,
  * path truncation, extension naming, and the render cache.
  */
 
@@ -33,16 +33,15 @@ function plainLines(component: BannerComponent, width: number): string[] {
 }
 
 describe("condensed tier (default startup)", () => {
-	it("renders all six Pi+ logo rows plus the identity column", () => {
+	it("renders all five ROAM logo rows plus the identity column", () => {
 		const lines = plainLines(new BannerComponent(info()), 80);
-		const logoRows = lines.filter((l) => l.includes("█"));
-		assert.equal(logoRows.length, 6);
-		assert.ok(logoRows[0]!.includes("██████"), "P top bar present");
-		// Small + (3x3) at the mark's upper right: crossbar on row 1 only;
-		// the I's serifs cap the first and last rows.
-		assert.ok(logoRows[1]!.includes("███"), "+ crossbar on row 1");
-		assert.ok(!logoRows[4]!.includes("███"), "no + on the lower rows");
-		assert.ok(logoRows[5]!.includes("█████"), "I base on the last row");
+		const logoRows = lines.filter(
+			(l) => l.includes("____") || l.includes("|  _") || l.includes("| |") || l.includes("|_|"),
+		);
+		assert.equal(logoRows.length, 5);
+		assert.ok(logoRows[0]!.includes("____"), "top ASCII row present");
+		assert.ok(logoRows[1]!.includes("|  _ \\"), "left pipe present");
+		assert.ok(logoRows[4]!.includes("\\___/"), "bottom ASCII row present");
 		assert.ok(lines.some((l) => l.includes(`roam agent v${PLUS_VERSION}`)));
 		assert.ok(lines.some((l) => l.includes("test-model")));
 		assert.ok(lines.some((l) => l.includes("~/dev/project")));
@@ -71,7 +70,7 @@ describe("condensed tier (default startup)", () => {
 
 	it("degrades to the borderless plain stack when too narrow for logo + column", () => {
 		const lines = plainLines(new BannerComponent(info()), 20);
-		assert.ok(!lines.some((l) => l.includes("█")), "no block logo at 20 cols");
+		assert.ok(!lines.some((l) => l.includes("____")), "no ASCII logo at 20 cols");
 		assert.ok(lines.some((l) => l.includes("roam agent")));
 	});
 });
@@ -104,14 +103,14 @@ describe("wide tier (full banner, >=76 cols)", () => {
 			lines.some((l) => (l.match(/│/g) ?? []).length === 3),
 			"divider present",
 		);
-		// The Pi+ mark renders whole (all rows share one left edge).
-		const logoRows = lines.filter((l) => l.includes("█"));
-		assert.equal(logoRows.length, 6);
-		const firstBlockCol = (l: string): number => l.indexOf("█");
-		assert.ok(
-			logoRows.every((l) => firstBlockCol(l) === firstBlockCol(logoRows[0]!)),
-			"mark left edge aligned",
+		// The ROAM mark renders whole (all five rows present).
+		const logoRows = lines.filter(
+			(l) => l.includes("____") || l.includes("|  _") || l.includes("| |") || l.includes("|_|"),
 		);
+		assert.equal(logoRows.length, 5);
+		assert.ok(logoRows[0]!.includes("____   ___    _    __  __"), "top ASCII row present");
+		assert.ok(logoRows[1]!.includes("|  _ \\ / _ \\  / \\  |  \\/  |"), "second ASCII row present");
+		assert.ok(logoRows[4]!.includes("|_| \\_\\\\___/_/   \\_\\_|  |_|"), "bottom ASCII row present");
 		for (const line of lines) {
 			assert.ok(visibleWidth(line) <= 100, `overflow: ${JSON.stringify(line)}`);
 		}
@@ -126,14 +125,14 @@ describe("wide tier (full banner, >=76 cols)", () => {
 });
 
 describe("boxed tier (full banner)", () => {
-	it("renders a rounded box with the Pi+ mark and identity stack", () => {
+	it("renders a rounded box with the ROAM mark and identity stack", () => {
 		const lines = plainLines(new BannerComponent(info({ full: true })), 60);
 		assert.ok(lines[0]!.startsWith("╭"), "top border");
 		assert.ok(
 			lines.some((l) => l.startsWith("╰")),
 			"bottom border",
 		);
-		assert.ok(lines.some((l) => l.includes("█") && l.includes("roam agent")));
+		assert.ok(lines.some((l) => l.includes("____") && l.includes("roam agent")));
 		assert.ok(lines.some((l) => l.includes("Welcome back!")));
 	});
 
