@@ -14,8 +14,8 @@
  * timeout enforcement, and process-tree kill live in the wrapped definition.
  * The tool's own timeout still applies after detach, so detached tasks
  * cannot run forever. A run abort (Esc) before detach behaves exactly like
- * upstream. The wrapper adds one combined signal so the registry can kill a
- * detached task's process tree on session dispose.
+ * upstream; after detach the run's signal is unlinked, so only session
+ * dispose (the registry's kill) can stop the task.
  */
 
 import { type BashToolOptions, createBashToolDefinition } from "../../../../../coding-agent/src/core/tools/bash.ts";
@@ -73,12 +73,22 @@ export function createDetachableBashToolDefinition(
 	const definition = createBashToolDefinition(cwd, options);
 
 	const execute: BashExecute = async (toolCallId, params, signal, onUpdate, ctx) => {
-		// Combined signal: aborting the run kills the command (upstream
+		// Combined signal: an abort before detach kills the command (upstream
 		// behavior); the registry's kill aborts it after detach (session
-		// dispose). Once detached the run's own signal never fires again —
-		// the run that owned it has ended.
+		// dispose). The run's signal reaches the command through a link severed
+		// at detach: a detached task is a background task the owning run no
+		// longer controls, so a later run abort (e.g. the user stopping the run
+		// that is answering their steer) must not kill it. AbortSignal.any
+		// cannot be unlinked, hence the listener.
 		const killController = new AbortController();
-		const combinedSignal = signal ? AbortSignal.any([signal, killController.signal]) : killController.signal;
+		const runLink = new AbortController();
+		const forwardRunAbort = () => runLink.abort();
+		if (signal) {
+			if (signal.aborted) runLink.abort();
+			else signal.addEventListener("abort", forwardRunAbort, { once: true });
+		}
+		const unlinkRunSignal = () => signal?.removeEventListener("abort", forwardRunAbort);
+		const combinedSignal = AbortSignal.any([runLink.signal, killController.signal]);
 		let placeholderReturned = false;
 		const gatedOnUpdate: BashOnUpdate = onUpdate
 			? (partial) => {
@@ -109,11 +119,16 @@ export function createDetachableBashToolDefinition(
 			if (winner.kind === "detached") {
 				placeholderReturned = true;
 				execution.markPlaceholderReturned();
+				// Background task from here on: the run's later aborts are not
+				// the task's concern.
+				unlinkRunSignal();
 				return placeholderResult(taskId, params.command);
 			}
 			return winner.result;
 		} finally {
 			execution.settle();
+			// No-op when the detach branch already removed the listener.
+			unlinkRunSignal();
 		}
 	};
 

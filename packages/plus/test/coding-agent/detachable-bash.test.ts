@@ -7,6 +7,9 @@
  * registry notifier, and killAll aborts the detached process.
  */
 
+import { existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionToolContext } from "../../../coding-agent/src/core/extensions/types.ts";
 import type { BashOperations } from "../../../coding-agent/src/core/tools/bash.ts";
@@ -115,6 +118,68 @@ describe("detachable bash", () => {
 		calls[0].resolve({ exitCode: 0 });
 		await flush();
 		expect(onUpdate.mock.calls.length).toBe(callsBeforeDetach);
+	});
+
+	it("keeps the real command running to completion after detach", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const notifier = vi.fn();
+		registry.setNotifier(notifier);
+		// No operations override: the real local bash backend.
+		const tool = createDetachableBashToolDefinition(process.cwd(), registry, {});
+		const marker = join(tmpdir(), `pi-detach-verify-${process.pid}-${Date.now()}`);
+		try {
+			const running = tool.execute(
+				"call-1",
+				{ command: `sleep 0.5; echo done > ${marker}` },
+				signal(),
+				undefined,
+				noCtx,
+			);
+			registry.detach("call-1");
+			const placeholder = await running;
+			expect(placeholder.content[0]).toMatchObject({
+				type: "text",
+				text: expect.stringContaining("detached as background task"),
+			});
+			// Detach returned early: the command has not finished yet...
+			expect(existsSync(marker)).toBe(false);
+			// ...but it keeps running to completion in the background.
+			await vi.waitFor(() => expect(notifier).toHaveBeenCalled(), { timeout: 5000 });
+			expect(notifier.mock.calls[0][0]).toContain("finished with exit code 0");
+			expect(existsSync(marker)).toBe(true);
+		} finally {
+			rmSync(marker, { force: true });
+		}
+	});
+
+	it("keeps the detached command running when the owning run is aborted afterwards", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const notifier = vi.fn();
+		registry.setNotifier(notifier);
+		// No operations override: the real local bash backend.
+		const tool = createDetachableBashToolDefinition(process.cwd(), registry, {});
+		const runController = new AbortController();
+		const marker = join(tmpdir(), `pi-detach-abort-${process.pid}-${Date.now()}`);
+		try {
+			const running = tool.execute(
+				"call-1",
+				{ command: `sleep 0.5; echo done > ${marker}` },
+				runController.signal,
+				undefined,
+				noCtx,
+			);
+			registry.detach("call-1");
+			await running;
+			// The run that owned the tool call is aborted while the task runs on
+			// (e.g. the user stops the run that is answering their steer).
+			runController.abort();
+			// The detached task must survive: only killAll/dispose may kill it.
+			await vi.waitFor(() => expect(notifier).toHaveBeenCalled(), { timeout: 5000 });
+			expect(notifier.mock.calls[0][0]).toContain("finished with exit code 0");
+			expect(existsSync(marker)).toBe(true);
+		} finally {
+			rmSync(marker, { force: true });
+		}
 	});
 
 	it("killAll aborts the detached command's signal", async () => {
