@@ -1,6 +1,6 @@
 /**
  * Classification of profile model ids pi's catalog does not know into custom
- * model definitions, shared by the roam CLI launch path and the roam-sdk
+ * model definitions, shared by the pi-plus CLI launch path and the pi-plus-sdk
  * materialization path (packages/plus-api/src/profiles.ts).
  */
 
@@ -22,28 +22,37 @@ import { AGENT_DIR, type CustomModel, type ModelEntry, type Profile, profileDirF
 // provider (available in the picker and picked as the session model like any
 // catalogue model).
 //
-// pi's own default for a custom model is input: ["text"] (provider-composer
-// modelFromJson), which silently drops images the gateway model would accept.
-// A model pi's catalog does not know is much more often a full multimodal
-// chat model behind a gateway than a text-only one, so unknown models default
-// to input: ["text", "image"] here. The per-profile model-input.json file
-// (MODEL_INPUT_FILE) overrides that per model id; an explicit `input` on a
-// profiles.json definition sits between the two in precedence:
-// model-input.json > definition.input > ["text", "image"].
-// only covers models pi does not know: for a catalog model, a models.json
-// `models` entry would REPLACE the catalog entry (provider-composer
-// modelFromJson starts from hard defaults, not the catalog facts),
-// so restricting a catalog model's modalities needs pi's modelOverrides
+// pi's own defaults for a custom model (provider-composer modelFromJson) are
+// input: ["text"] and reasoning: false. Both silently degrade the model:
+// images a gateway model would accept are dropped, and the thinking-level
+// selector collapses to just "off" (getSupportedThinkingLevels returns
+// ["off"] when reasoning is false). A model pi's catalog does not know is
+// much more often a full multimodal reasoning chat model behind a gateway
+// than a text-only non-reasoning one, so unknown models default to
+// input: ["text", "image"] and reasoning: true here. The per-profile
+// model-input.json file (MODEL_INPUT_FILE) overrides either field per model
+// id; an explicit field on a profiles.json definition sits between the two in
+// precedence: model-input.json > definition field > the defaults.
+// The override file only covers models pi does not know: for a catalog model,
+// a models.json `models` entry would REPLACE the catalog entry
+// (provider-composer modelFromJson starts from hard defaults, not the catalog
+// facts), so changing a catalog model's facts needs pi's modelOverrides
 // mechanism, which materialization does not write. The file may also
 // introduce models the profile does not declare at all (see below).
 
-/** Profile-dir file letting the user pin input modalities per unknown model id: { "<model-id>": ["text", "image"] }. */
+/** Profile-dir file pinning input modalities and reasoning per unknown model id: { "<model-id>": { "input"?: ["text", "image"], "reasoning"?: true } }. */
 export const MODEL_INPUT_FILE = "model-input.json";
 
 const DEFAULT_INPUT: ("text" | "image")[] = ["text", "image"];
+const DEFAULT_REASONING = true;
 const INPUT_MODALITIES = new Set<string>(["text", "image"]);
 
 type ModelInput = ("text" | "image")[];
+
+interface ModelOverride {
+	input?: ModelInput;
+	reasoning?: boolean;
+}
 
 function storeCatalogModelIds(provider: string): string[] {
 	try {
@@ -63,12 +72,14 @@ function storeCatalogModelIds(provider: string): string[] {
 	}
 }
 
-// User override for the default input modalities, read from the profile's
-// model-input.json. Tolerates a missing or malformed file (the profile dir is
-// materialized on every launch and the file is optional hand-maintained
-// content): entries whose value is not a non-empty array of "text"/"image"
-// are ignored. Keyed by the model id as declared in the profile's models.
-function readModelInputOverrides(profileName: string | undefined): Record<string, ModelInput> {
+// User overrides for the default input modalities and reasoning, read from
+// the profile's model-input.json. Tolerates a missing or malformed file (the
+// profile dir is materialized on every launch and the file is optional
+// hand-maintained content): fields that do not validate are dropped (input
+// must be a non-empty array of "text"/"image", reasoning a boolean), and an
+// entry left with neither field is kept — introducing a model with the
+// defaults is a valid use of the file.
+function readModelInputOverrides(profileName: string | undefined): Record<string, ModelOverride> {
 	if (!profileName) return {};
 	const file = path.join(profileDirFor(profileName), MODEL_INPUT_FILE);
 	let raw: unknown;
@@ -78,13 +89,42 @@ function readModelInputOverrides(profileName: string | undefined): Record<string
 		return {};
 	}
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-	const overrides: Record<string, ModelInput> = {};
+	const overrides: Record<string, ModelOverride> = {};
 	for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-		if (Array.isArray(value) && value.length > 0 && value.every((m) => INPUT_MODALITIES.has(m))) {
-			overrides[id] = value as ModelInput;
+		if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+		const override: ModelOverride = {};
+		const input = (value as { input?: unknown }).input;
+		if (Array.isArray(input) && input.length > 0 && input.every((m) => INPUT_MODALITIES.has(m))) {
+			override.input = input as ModelInput;
 		}
+		const reasoning = (value as { reasoning?: unknown }).reasoning;
+		if (typeof reasoning === "boolean") override.reasoning = reasoning;
+		overrides[id] = override;
 	}
 	return overrides;
+}
+
+// Field-wise comparison of a definition's declared input (unknown: it comes
+// from user JSON) against the resolved value — no serialized comparisons.
+function sameInput(declared: unknown, resolved: ModelInput): boolean {
+	return Array.isArray(declared) && declared.length === resolved.length && declared.every((m, i) => m === resolved[i]);
+}
+
+// A definition for a model pi does not know: the file's values win over the
+// definition's own fields, which win over the multimodal-reasoning defaults.
+// Declared fields are user JSON (CustomModel has an unknown index signature);
+// they pass through to pi's models.json schema, which validates them, so a
+// present field is trusted here and absent means "use the default".
+function resolveDefinition(
+	entry: CustomModel | undefined,
+	id: string,
+	override: ModelOverride | undefined,
+): CustomModel {
+	const input = override?.input ?? (entry?.input !== undefined ? (entry.input as ModelInput) : DEFAULT_INPUT);
+	const reasoning =
+		override?.reasoning ?? (entry?.reasoning !== undefined ? (entry.reasoning as boolean) : DEFAULT_REASONING);
+	if (entry && sameInput(entry.input, input) && entry.reasoning === reasoning) return entry;
+	return { ...entry, id, name: entry?.name ?? id, input, reasoning };
 }
 
 export function withAutoCustomModels(profile: Profile, profileName?: string): Profile {
@@ -102,29 +142,17 @@ export function withAutoCustomModels(profile: Profile, profileName?: string): Pr
 	const models: ModelEntry[] = profileModels.map((entry) => {
 		if (typeof entry !== "string") {
 			seenIds.add(entry.id);
-			// Explicit definition of a model pi does not know: pin its input
-			// modalities unless it already declares them or the override file
-			// names it (the file is the deliberate local edit, so it wins).
-			const override = inputOverrides[entry.id];
-			if (override) {
-				if (entry.input !== undefined && JSON.stringify(entry.input) === JSON.stringify(override)) return entry;
-				changed = true;
-				return { ...entry, input: override };
-			}
-			if (entry.input !== undefined) return entry;
+			const resolved = resolveDefinition(entry, entry.id, inputOverrides[entry.id]);
+			if (resolved === entry) return entry;
 			changed = true;
-			return { ...entry, input: DEFAULT_INPUT };
+			return resolved;
 		}
 		seenIds.add(entry);
 		// Qualified "provider/model" ids are resolved by the runtime itself.
 		if (entry.includes("/")) return entry;
 		if (builtinIds.has(entry) || storeIds.has(entry)) return entry;
 		changed = true;
-		const definition: CustomModel = {
-			id: entry,
-			name: entry,
-			input: inputOverrides[entry] ?? DEFAULT_INPUT,
-		};
+		const definition = resolveDefinition(undefined, entry, inputOverrides[entry]);
 		// pi's custom-model loader throws when it cannot derive an api dialect
 		// for the provider; that only happens for a provider with no catalogue
 		// at all (neither builtin nor fetched), where a custom baseUrl speaks
@@ -133,14 +161,14 @@ export function withAutoCustomModels(profile: Profile, profileName?: string): Pr
 		return definition;
 	});
 	// The file may also introduce models the profile does not declare at all:
-	// each remaining id becomes a custom definition with the file's input. An
-	// entry naming a catalog model is skipped — adding it here would REPLACE
-	// the catalog facts (provider-composer modelFromJson starts from hard
-	// defaults), and a qualified "provider/model" id resolves by itself.
-	for (const [id, input] of Object.entries(inputOverrides)) {
+	// each remaining id becomes a custom definition. An entry naming a catalog
+	// model is skipped — adding it here would REPLACE the catalog facts
+	// (provider-composer modelFromJson starts from hard defaults), and a
+	// qualified "provider/model" id resolves by itself.
+	for (const [id, override] of Object.entries(inputOverrides)) {
 		if (seenIds.has(id) || id.includes("/") || builtinIds.has(id) || storeIds.has(id)) continue;
 		changed = true;
-		const definition: CustomModel = { id, name: id, input };
+		const definition = resolveDefinition(undefined, id, override);
 		if (!builtinProvider && storeIds.size === 0) definition.api = "openai-completions";
 		models.push(definition);
 	}

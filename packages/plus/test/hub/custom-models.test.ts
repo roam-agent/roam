@@ -6,8 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // withAutoCustomModels must turn plain profile model ids that pi's catalog
 // does not know into custom model definitions, so the materialized models.json
 // registers them and sessions resolve them instead of silently falling back.
-// Known ids, qualified "provider/model" ids, and existing definitions stay as
-// they are.
+// Unknown models default to input: ["text", "image"] and reasoning: true (pi's
+// own custom-model defaults would silently drop images and collapse the
+// thinking levels to "off"); the profile's model-input.json pins either field
+// per id and can introduce models the profile does not declare. Known ids,
+// qualified "provider/model" ids, and complete definitions stay as they are.
 
 describe("withAutoCustomModels", () => {
 	let tmp: string;
@@ -42,11 +45,11 @@ describe("withAutoCustomModels", () => {
 		fs.writeFileSync(path.join(dir, "model-input.json"), JSON.stringify(content));
 	}
 
-	it("converts an unknown plain id on a builtin provider into a custom model definition that accepts text and images", () => {
+	it("converts an unknown plain id on a builtin provider into a multimodal reasoning definition", () => {
 		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
 		const result = withAutoCustomModels(profile);
 		expect(result.models).toEqual([
-			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"] },
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"], reasoning: true },
 		]);
 	});
 
@@ -61,85 +64,116 @@ describe("withAutoCustomModels", () => {
 	});
 
 	it("pins input modalities from the profile's model-input.json, overriding the default", () => {
-		writeModelInput("p", { "acme-unknown-model": ["text"] });
-		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
-		const result = withAutoCustomModels(profile, "p");
-		expect(result.models).toEqual([{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text"] }]);
-	});
-
-	it("lets model-input.json override an explicit definition input", () => {
-		writeModelInput("p", { "acme-defined": ["text"] });
-		const profile = {
-			name: "p",
-			provider: "anthropic",
-			models: [{ id: "acme-defined", name: "Acme", input: ["text", "image"] }],
-		};
-		const result = withAutoCustomModels(profile, "p");
-		expect(result.models).toEqual([{ id: "acme-defined", name: "Acme", input: ["text"] }]);
-	});
-
-	it("ignores a malformed model-input.json", () => {
-		writeModelInput("p", { "acme-unknown-model": ["audio"], other: "nope" });
+		writeModelInput("p", { "acme-unknown-model": { input: ["text"] } });
 		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
 		const result = withAutoCustomModels(profile, "p");
 		expect(result.models).toEqual([
-			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"] },
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text"], reasoning: true },
+		]);
+	});
+
+	it("pins reasoning from the profile's model-input.json, overriding the default", () => {
+		writeModelInput("p", { "acme-unknown-model": { reasoning: false } });
+		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
+		const result = withAutoCustomModels(profile, "p");
+		expect(result.models).toEqual([
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"], reasoning: false },
+		]);
+	});
+
+	it("lets model-input.json override an explicit definition", () => {
+		writeModelInput("p", { "acme-defined": { input: ["text"], reasoning: false } });
+		const profile = {
+			name: "p",
+			provider: "anthropic",
+			models: [{ id: "acme-defined", name: "Acme", input: ["text", "image"], reasoning: true }],
+		};
+		const result = withAutoCustomModels(profile, "p");
+		expect(result.models).toEqual([{ id: "acme-defined", name: "Acme", input: ["text"], reasoning: false }]);
+	});
+
+	it("keeps an explicit definition untouched when the file agrees with it", () => {
+		writeModelInput("p", { "acme-defined": { input: ["text"] } });
+		const profile = {
+			name: "p",
+			provider: "anthropic",
+			models: [{ id: "acme-defined", name: "Acme", input: ["text"], reasoning: false }],
+		};
+		expect(withAutoCustomModels(profile, "p")).toBe(profile);
+	});
+
+	it("ignores a malformed model-input.json", () => {
+		writeModelInput("p", { "acme-unknown-model": { input: ["audio"], reasoning: "yes" }, other: "nope" });
+		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
+		const result = withAutoCustomModels(profile, "p");
+		expect(result.models).toEqual([
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"], reasoning: true },
+		]);
+	});
+
+	it("ignores the retired bare-array value shape", () => {
+		writeModelInput("p", { "acme-unknown-model": ["text"] });
+		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
+		const result = withAutoCustomModels(profile, "p");
+		expect(result.models).toEqual([
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"], reasoning: true },
 		]);
 	});
 
 	it("introduces a model declared only in model-input.json", () => {
-		writeModelInput("p", { "acme-extra": ["text"] });
+		writeModelInput("p", { "acme-extra": { input: ["text"], reasoning: false } });
 		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
 		const result = withAutoCustomModels(profile, "p");
 		expect(result.models).toEqual([
-			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"] },
-			{ id: "acme-extra", name: "acme-extra", input: ["text"] },
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"], reasoning: true },
+			{ id: "acme-extra", name: "acme-extra", input: ["text"], reasoning: false },
 		]);
 	});
 
-	it("introduces models into a profile that declares none", () => {
-		writeModelInput("p", { "acme-extra": ["text", "image"] });
+	it("introduces a model with defaults for an empty override entry", () => {
+		writeModelInput("p", { "acme-extra": {} });
 		const profile = { name: "p", provider: "anthropic" };
 		const result = withAutoCustomModels(profile, "p");
-		expect(result.models).toEqual([{ id: "acme-extra", name: "acme-extra", input: ["text", "image"] }]);
+		expect(result.models).toEqual([
+			{ id: "acme-extra", name: "acme-extra", input: ["text", "image"], reasoning: true },
+		]);
 	});
 
 	it("skips model-input.json entries that name a builtin catalog model not in the profile", () => {
-		writeModelInput("p", { [builtinModelId]: ["text"] });
+		writeModelInput("p", { [builtinModelId]: { input: ["text"] } });
 		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
 		const result = withAutoCustomModels(profile, "p");
-		expect(result.models).not.toContain(builtinModelId);
 		expect(result.models).toEqual([
-			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"] },
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"], reasoning: true },
 		]);
 	});
 
 	it("skips qualified ids in model-input.json", () => {
-		writeModelInput("p", { "other/model": ["text"] });
+		writeModelInput("p", { "other/model": { input: ["text"] } });
 		const profile = { name: "p", provider: "anthropic", models: ["acme-unknown-model"] };
 		const result = withAutoCustomModels(profile, "p");
 		expect(result.models).toEqual([
-			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"] },
+			{ id: "acme-unknown-model", name: "acme-unknown-model", input: ["text", "image"], reasoning: true },
 		]);
 	});
 
-	it("defaults an explicit custom model definition without input to text and images", () => {
+	it("defaults an explicit custom model definition without input or reasoning", () => {
 		const profile = {
 			name: "p",
 			provider: "anthropic",
-			models: [{ id: "acme-unknown-model", name: "Acme", reasoning: true }],
+			models: [{ id: "acme-unknown-model", name: "Acme" }],
 		};
 		const result = withAutoCustomModels(profile);
 		expect(result.models).toEqual([
-			{ id: "acme-unknown-model", name: "Acme", reasoning: true, input: ["text", "image"] },
+			{ id: "acme-unknown-model", name: "Acme", input: ["text", "image"], reasoning: true },
 		]);
 	});
 
-	it("keeps an explicit custom model definition with declared input untouched", () => {
+	it("keeps an explicit custom model definition with declared input and reasoning untouched", () => {
 		const profile = {
 			name: "p",
 			provider: "anthropic",
-			models: [{ id: "acme-unknown-model", name: "Acme", input: ["text"] }],
+			models: [{ id: "acme-unknown-model", name: "Acme", input: ["text"], reasoning: false }],
 		};
 		expect(withAutoCustomModels(profile)).toBe(profile);
 	});
@@ -148,7 +182,13 @@ describe("withAutoCustomModels", () => {
 		const profile = { name: "p", provider: "acme-gw", models: ["acme-custom"] };
 		const result = withAutoCustomModels(profile);
 		expect(result.models).toEqual([
-			{ id: "acme-custom", name: "acme-custom", input: ["text", "image"], api: "openai-completions" },
+			{
+				id: "acme-custom",
+				name: "acme-custom",
+				input: ["text", "image"],
+				reasoning: true,
+				api: "openai-completions",
+			},
 		]);
 	});
 
@@ -161,7 +201,7 @@ describe("withAutoCustomModels", () => {
 		const result = withAutoCustomModels(profile);
 		expect(result.models).toEqual([
 			"acme-fetched",
-			{ id: "acme-custom", name: "acme-custom", input: ["text", "image"] },
+			{ id: "acme-custom", name: "acme-custom", input: ["text", "image"], reasoning: true },
 		]);
 	});
 
