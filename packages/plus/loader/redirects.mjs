@@ -51,4 +51,12 @@ export const REDIRECTS = new Map([
 	// Upstream moved the header from ai/src/utils/pi-user-agent.ts into the ClientIdentity
 	// helpers in ai/src/utils/identity.ts (`formatUserAgent` / `getIdentityHeaders`).
 	["packages/ai/src/utils/identity.ts", "packages/plus/src/ai/utils/identity.ts"],
+	// Session-affinity headers on every provider request: upstream sends the session
+	// id only for providers whose compat opts in (`sendSessionAffinityHeaders`,
+	// auto-detected for OpenRouter); this fork's gateway routes and caches per
+	// session for any model, so both session-capable API modules gain the headers
+	// unconditionally (session_id / x-client-request-id / x-session-affinity /
+	// x-session-id = the pi session UUID).
+	["packages/ai/src/api/openai-completions.ts", "packages/plus/src/ai/api/openai-completions.ts"],
+	["packages/ai/src/api/anthropic-messages.ts", "packages/plus/src/ai/api/anthropic-messages.ts"],
 ]);
