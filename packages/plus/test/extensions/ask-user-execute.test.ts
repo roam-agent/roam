@@ -159,6 +159,28 @@ describe("ask_user execute", () => {
 		assert.equal(answersOf(result)["Which library?"], "dayjs");
 	});
 
+	it("offers canonical Yes/No options for a yes/no question in RPC mode", async () => {
+		const tool = capturedTool();
+		const questions = makeQuestions({
+			question: "Proceed with the migration?",
+			header: "Migrate",
+			options: [
+				{ label: "Yes, migrate now (Recommended)", description: "" },
+				{ label: "No, stay put", description: "" },
+			],
+		});
+		let offered: unknown;
+		const ui = {
+			select: async (_title: string, options: string[]) => {
+				offered = options;
+				return "Yes (Recommended)";
+			},
+		};
+		const result = await run(tool, { questions }, mockCtx(ui, "rpc", true));
+		assert.deepEqual(offered, ["Yes (Recommended)", "No", "Other"]);
+		assert.equal(answersOf(result)["Proceed with the migration?"], "Yes (Recommended)");
+	});
+
 	it("declines in RPC mode when the host cancels a dialog", async () => {
 		const tool = capturedTool();
 		const ui = { select: async () => undefined };

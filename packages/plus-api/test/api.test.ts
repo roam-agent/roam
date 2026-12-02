@@ -175,6 +175,29 @@ describe("api entry exports", () => {
 			expect(extension.hidden).toBe(true);
 		}
 	});
+
+	it("registers roam-tasks with /tasks but without the TUI-only surface", () => {
+		// SDK hosts render the task list natively via subscribeToTasks; /tasks
+		// lists the tasks as a notification, while the shortcut and pinned
+		// widget stay TUI-only.
+		const entry = plusSdkExtensionFactories.find(
+			(extension) => typeof extension !== "function" && extension.name === "roam-tasks",
+		);
+		if (!entry || typeof entry === "function") throw new Error("roam-tasks factory missing");
+		const commands: string[] = [];
+		const tools: string[] = [];
+		const shortcuts: string[] = [];
+		const pi = {
+			registerTool: (tool: { name: string }) => tools.push(tool.name),
+			registerCommand: (name: string) => commands.push(name),
+			registerShortcut: (shortcut: string) => shortcuts.push(shortcut),
+			on: () => {},
+		};
+		entry.factory(pi as unknown as ExtensionAPI);
+		expect(commands).toEqual(["tasks"]);
+		expect(shortcuts).toEqual([]);
+		expect(tools).toEqual(["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]);
+	});
 });
 
 describe("profile management surface", () => {

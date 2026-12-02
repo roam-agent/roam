@@ -5,7 +5,9 @@
  * Tasks live under <agentDir>/tasks/<listId>/<id>.json, one JSON file per
  * task. <listId> is the session id, so each session gets its own list and
  * profiles (per-profile agent dirs) stay isolated. A `.highwatermark` file
- * makes ids monotonic — deleted ids are never reused.
+ * keeps ids unique within a batch (deleted ids are not reused); when the
+ * list is empty — a fresh session, the stale-run cleanup, or every task
+ * deleted — the sequence restarts at 1 for the new bunch of tasks.
  *
  * Writes are atomic (tmp file + rename) and serialized through an in-process
  * promise queue. Cross-process writers of the same list are not expected (a
@@ -25,6 +27,11 @@ export interface Task {
 	description: string;
 	activeForm?: string;
 	owner?: string;
+	/**
+	 * The model's assessment at creation time that this task is independent of
+	 * the others in its batch and may run in parallel (e.g. in a sub-agent).
+	 */
+	async?: boolean;
 	status: TaskStatus;
 	blocks: string[];
 	blockedBy: string[];
@@ -36,6 +43,7 @@ export interface TaskCreateInput {
 	description: string;
 	activeForm?: string;
 	owner?: string;
+	async?: boolean;
 }
 
 export interface TaskUpdateInput {
@@ -43,6 +51,7 @@ export interface TaskUpdateInput {
 	description?: string;
 	activeForm?: string;
 	owner?: string;
+	async?: boolean;
 	status?: TaskStatus | "deleted";
 	addBlocks?: string[];
 	addBlockedBy?: string[];
@@ -128,11 +137,16 @@ export class TaskStore {
 
 	private nextId(): string {
 		this.ensureDir();
+		// An empty list means a new bunch of tasks is starting, so the sequence
+		// restarts at 1; otherwise the high-water mark keeps ids unique across
+		// deletions within the batch.
 		let current = 0;
-		try {
-			current = Number.parseInt(fs.readFileSync(path.join(this.listDir, HIGHWATERMARK_FILE), "utf-8"), 10) || 0;
-		} catch {
-			/* no high-water mark yet */
+		if (fs.readdirSync(this.listDir).some((f) => f.endsWith(".json"))) {
+			try {
+				current = Number.parseInt(fs.readFileSync(path.join(this.listDir, HIGHWATERMARK_FILE), "utf-8"), 10) || 0;
+			} catch {
+				/* no high-water mark yet */
+			}
 		}
 		const next = current + 1;
 		const target = path.join(this.listDir, HIGHWATERMARK_FILE);
@@ -149,6 +163,7 @@ export class TaskStore {
 				description: input.description,
 				activeForm: input.activeForm,
 				owner: input.owner,
+				async: input.async,
 				status: "pending",
 				blocks: [],
 				blockedBy: [],
@@ -165,7 +180,7 @@ export class TaskStore {
 			if (!task) return { error: `Task #${id} not found` };
 
 			const updatedFields: string[] = [];
-			const setField = <K extends "subject" | "description" | "activeForm" | "owner">(
+			const setField = <K extends "subject" | "description" | "activeForm" | "owner" | "async">(
 				key: K,
 				value: Task[K] | undefined,
 			) => {
@@ -178,6 +193,7 @@ export class TaskStore {
 			setField("description", input.description);
 			setField("activeForm", input.activeForm);
 			setField("owner", input.owner);
+			setField("async", input.async);
 
 			if (input.status !== undefined) {
 				if (input.status === "deleted") {
@@ -222,8 +238,8 @@ export class TaskStore {
 	}
 
 	/**
-	 * Delete every task in the list, returning the number removed. The
-	 * high-water mark is kept, so ids stay monotonic across the wipe.
+	 * Delete every task in the list, returning the number removed. The next
+	 * create() starts a new bunch, so its id is 1 again (see nextId).
 	 */
 	clear(): Promise<number> {
 		return this.enqueue(async () => {
@@ -313,10 +329,11 @@ export class TaskStore {
 	}
 }
 
-/** One-line summary used in tool result text: `#3 [in_progress] Fix auth bug (alice) [blocked by #1]`. */
+/** One-line summary used in tool result text: `#3 [in_progress] Fix auth bug (alice) [async] [blocked by #1]`. */
 export function formatTaskLine(task: Omit<Task, "status"> & { status: string }): string {
 	const parts = [`#${task.id}`, `[${task.status}]`, task.subject];
 	if (task.owner) parts.push(`(${task.owner})`);
+	if (task.async) parts.push("[async]");
 	if (task.blockedBy.length > 0) parts.push(`[blocked by ${task.blockedBy.map((b) => `#${b}`).join(", ")}]`);
 	return parts.join(" ");
 }

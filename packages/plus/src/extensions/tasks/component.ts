@@ -71,6 +71,7 @@ export class TaskListComponent {
 				const text = task.status === "completed" ? th.fg("dim", label) : th.fg("text", label);
 				let line = `  ${icon} ${id} ${text}`;
 				if (task.owner) line += th.fg("muted", ` (${task.owner})`);
+				if (task.async) line += th.fg("dim", " [async]");
 				if (task.blockedBy.length > 0) {
 					line += th.fg("warning", ` [blocked by ${task.blockedBy.map((b) => `#${b}`).join(", ")}]`);
 				}

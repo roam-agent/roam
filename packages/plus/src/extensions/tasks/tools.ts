@@ -13,6 +13,13 @@ export const TaskCreateParams = Type.Object({
 		Type.String({ description: 'Subject in active form for progress display, e.g. "Fixing auth bug"' }),
 	),
 	owner: Type.Optional(Type.String({ description: "Owner name (e.g. a sub-agent)" })),
+	async: Type.Optional(
+		Type.Boolean({
+			description:
+				"True when this task is independent of the other tasks in the batch and can be executed in " +
+				"parallel (e.g. by a sub-agent). Decide this when creating the batch.",
+		}),
+	),
 });
 
 export const TaskUpdateParams = Type.Object({
@@ -30,6 +37,9 @@ export const TaskUpdateParams = Type.Object({
 	addBlocks: Type.Optional(Type.Array(Type.String(), { description: "Task ids this task blocks" })),
 	addBlockedBy: Type.Optional(Type.Array(Type.String(), { description: "Task ids blocking this task" })),
 	owner: Type.Optional(Type.String()),
+	async: Type.Optional(
+		Type.Boolean({ description: "Mark whether this task can be executed in parallel with the other tasks" }),
+	),
 });
 
 export const TaskListParams = Type.Object({});

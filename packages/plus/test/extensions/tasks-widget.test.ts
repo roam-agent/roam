@@ -75,6 +75,18 @@ describe("renderTasksWidgetLines", () => {
 		assert.match(lines[3], /○ #3 .*Ship it \(worker\) \[blocked by #1\]/);
 	});
 
+	it("marks async tasks with an [async] tag", () => {
+		const tasks = [
+			makeTask({ id: "1", subject: "Scout", async: true, owner: "scout" }),
+			makeTask({ id: "2", subject: "Explore", async: true }),
+			makeTask({ id: "3", subject: "Implement" }),
+		];
+		const lines = renderTasksWidgetLines(tasks, theme)!.map(stripAnsi);
+		assert.match(lines[1], /○ #1 .*Scout \(scout\) \[async\]/);
+		assert.match(lines[2], /○ #2 .*Explore \[async\]/);
+		assert.ok(!lines[3].includes("[async]"));
+	});
+
 	it("truncates to 10 lines with an … N more line", () => {
 		const tasks = Array.from({ length: 15 }, (_, i) => makeTask({ id: String(i + 1), subject: `Task ${i + 1}` }));
 		const lines = renderTasksWidgetLines(tasks, theme)!.map(stripAnsi);

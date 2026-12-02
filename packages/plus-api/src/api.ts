@@ -168,7 +168,10 @@ import {
 export function createPlusSdkExtensionFactories(agentDir?: string): InlineExtension[] {
 	return [
 		{ name: "roam-subagent", factory: (pi: ExtensionAPI) => registerSubagent(pi, { agentDir }), hidden: true },
-		{ name: "roam-tasks", factory: registerTasks, hidden: true },
+		// No TUI-only surface (shortcut, widget): SDK hosts render the task list
+		// natively via subscribeToTasks. `/tasks` stays registered and lists the
+		// tasks as a notification.
+		{ name: "roam-tasks", factory: (pi: ExtensionAPI) => registerTasks(pi, { tui: false }), hidden: true },
 		{ name: "roam-memory", factory: (pi: ExtensionAPI) => registerMemory(pi, { agentDir }), hidden: true },
 		{ name: "roam-plan", factory: registerPlan, hidden: true },
 		{ name: "roam-session-recap", factory: registerRecap, hidden: true },

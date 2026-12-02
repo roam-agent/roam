@@ -58,6 +58,7 @@ export function renderTasksWidgetLines(tasks: Task[], theme: Theme): string[] | 
 		const text = task.status === "completed" ? theme.fg("dim", label) : theme.fg("text", label);
 		let line = `${icon} ${id} ${text}`;
 		if (task.owner) line += theme.fg("muted", ` (${task.owner})`);
+		if (task.async) line += theme.fg("dim", " [async]");
 		if (task.blockedBy.length > 0) {
 			line += theme.fg("warning", ` [blocked by ${task.blockedBy.map((b) => `#${b}`).join(", ")}]`);
 		}

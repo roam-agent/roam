@@ -15,7 +15,7 @@ import { AskUserDialogComponent } from "./component.ts";
 import { askViaRpcDialogs } from "./fallback.ts";
 import type { AskUserAnswers } from "./schema.ts";
 import { AskUserParams } from "./schema.ts";
-import { formatAnswers, validateQuestions } from "./validate.ts";
+import { formatAnswers, normalizeYesNoOptions, validateQuestions } from "./validate.ts";
 
 const DESCRIPTION =
 	"Ask the user multiple choice questions to gather information, clarify ambiguity, understand " +
@@ -23,8 +23,9 @@ const DESCRIPTION =
 	"gather requirements, clarify ambiguous instructions, or get decisions on implementation choices. " +
 	'Users can always pick "Other" to type a custom answer. Use multiSelect: true to allow several ' +
 	'answers per question. If you recommend an option, list it first and add "(Recommended)" to its ' +
-	"label. In non-interactive mode this tool is unavailable — proceed with reasonable assumptions " +
-	"instead of asking.";
+	'label. For a yes/no question, use exactly the labels "Yes" and "No" and put any nuance in the ' +
+	"option description — the labels are rendered as buttons. In non-interactive mode this tool is " +
+	"unavailable — proceed with reasonable assumptions instead of asking.";
 
 const PROMPT_SNIPPET =
 	"ask_user: ask the user 1-4 multiple-choice questions (2-4 options each, optional multi-select, " +
@@ -46,23 +47,24 @@ export function registerAskUser(pi: ExtensionAPI): void {
 			if (!ctx.hasUI) {
 				throw new Error("ask_user is not available in non-interactive mode; proceed with reasonable assumptions");
 			}
+			// Yes/no questions get canonical Yes/No button labels in every host.
+			const questions = normalizeYesNoOptions(params.questions);
 
 			let answers: AskUserAnswers | undefined;
 			if (ctx.mode === "tui") {
 				answers = await ctx.ui.custom<AskUserAnswers | undefined>(
-					(_tui, theme, keybindings, done) =>
-						new AskUserDialogComponent(params.questions, theme, keybindings, done),
+					(_tui, theme, keybindings, done) => new AskUserDialogComponent(questions, theme, keybindings, done),
 					{ overlay: true, overlayOptions: { width: "80%", maxHeight: "80%" } },
 				);
 			} else {
-				answers = await askViaRpcDialogs(ctx, params.questions);
+				answers = await askViaRpcDialogs(ctx, questions);
 			}
 
 			signal?.throwIfAborted();
 			if (answers === undefined) throw new Error("User declined to answer the questions");
 			return {
-				content: [{ type: "text", text: formatAnswers(params.questions, answers) }],
-				details: { questions: params.questions, answers },
+				content: [{ type: "text", text: formatAnswers(questions, answers) }],
+				details: { questions, answers },
 			};
 		},
 

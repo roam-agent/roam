@@ -47,6 +47,13 @@ describe("create", () => {
 		const raw = JSON.parse(fs.readFileSync(path.join(dir, `${task.id}.json`), "utf-8"));
 		assert.equal(raw.subject, "A");
 	});
+
+	it("stores the async flag when set", async () => {
+		const task = await store.create({ subject: "A", description: "do A", async: true });
+		assert.equal(task.async, true);
+		const fetched = await store.get(task.id);
+		assert.equal(fetched?.async, true);
+	});
 });
 
 describe("update", () => {
@@ -86,6 +93,14 @@ describe("update", () => {
 		assert.deepEqual(result.updatedFields, []);
 	});
 
+	it("updates the async flag and tracks it in updated fields", async () => {
+		const task = await store.create({ subject: "A", description: "do A" });
+		const result = await store.update(task.id, { async: true });
+		assert.ok(!("error" in result));
+		assert.deepEqual(result.updatedFields, ["async"]);
+		assert.equal(result.task.async, true);
+	});
+
 	it("status deleted removes the task file", async () => {
 		const task = await store.create({ subject: "A", description: "do A" });
 		const result = await store.update(task.id, { status: "deleted" });
@@ -96,11 +111,12 @@ describe("update", () => {
 });
 
 describe("high-water mark", () => {
-	it("never reuses ids after delete", async () => {
+	it("does not reuse a deleted id while the batch still has tasks", async () => {
 		const a = await store.create({ subject: "A", description: "do A" });
+		await store.create({ subject: "B", description: "do B" });
 		await store.update(a.id, { status: "deleted" });
-		const b = await store.create({ subject: "B", description: "do B" });
-		assert.equal(b.id, "2");
+		const c = await store.create({ subject: "C", description: "do C" });
+		assert.equal(c.id, "3");
 	});
 });
 
@@ -155,12 +171,21 @@ describe("clear", () => {
 		assert.deepEqual(await store.list(), []);
 	});
 
-	it("keeps the high-water mark so ids stay monotonic across the wipe", async () => {
+	it("restarts ids at 1 after the wipe — a new bunch of tasks", async () => {
 		await store.create({ subject: "A", description: "a" });
 		await store.create({ subject: "B", description: "b" });
 		await store.clear();
 		const next = await store.create({ subject: "C", description: "c" });
-		assert.equal(next.id, "3");
+		assert.equal(next.id, "1");
+	});
+
+	it("restarts ids at 1 when every task was deleted individually", async () => {
+		const a = await store.create({ subject: "A", description: "a" });
+		const b = await store.create({ subject: "B", description: "b" });
+		await store.update(a.id, { status: "deleted" });
+		await store.update(b.id, { status: "deleted" });
+		const next = await store.create({ subject: "C", description: "c" });
+		assert.equal(next.id, "1");
 	});
 
 	it("is a no-op for a missing directory", async () => {
@@ -188,6 +213,17 @@ describe("formatTaskLine", () => {
 		assert.equal(
 			formatTaskLine(tasks.find((t) => t.id === b.id)!),
 			`#${b.id} [in_progress] Write tests (worker) [blocked by #${a.id}]`,
+		);
+	});
+
+	it("shows the async flag between owner and blockers", async () => {
+		const a = await store.create({ subject: "Scout", description: "d" });
+		const b = await store.create({ subject: "Explore", description: "d", async: true });
+		await store.update(b.id, { owner: "scout", addBlockedBy: [a.id] });
+		const tasks = await store.list();
+		assert.equal(
+			formatTaskLine(tasks.find((t) => t.id === b.id)!),
+			`#${b.id} [pending] Explore (scout) [async] [blocked by #${a.id}]`,
 		);
 	});
 });

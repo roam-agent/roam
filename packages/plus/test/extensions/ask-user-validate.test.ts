@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { AskUserQuestion } from "../../src/extensions/ask-user/schema.ts";
-import { formatAnswers, validateQuestions } from "../../src/extensions/ask-user/validate.ts";
+import { formatAnswers, normalizeYesNoOptions, validateQuestions } from "../../src/extensions/ask-user/validate.ts";
 
 function makeQuestion(overrides: Partial<AskUserQuestion> = {}): AskUserQuestion {
 	return {
@@ -88,6 +88,111 @@ describe("validateQuestions", () => {
 			],
 		});
 		assert.match(validateQuestions([question]) ?? "", /adds it automatically/);
+	});
+});
+
+describe("normalizeYesNoOptions", () => {
+	function makeYesNo(overrides: Partial<AskUserQuestion> = {}): AskUserQuestion {
+		return makeQuestion({
+			question: "Enable caching?",
+			header: "Caching",
+			options: [
+				{ label: "Yes, enable the cache layer", description: "" },
+				{ label: "No, keep it off", description: "" },
+			],
+			...overrides,
+		});
+	}
+
+	it("rewrites verbose yes/no labels to Yes/No and keeps the option order", () => {
+		const [q] = normalizeYesNoOptions([makeYesNo()]);
+		assert.deepEqual(
+			q.options.map((o) => o.label),
+			["Yes", "No"],
+		);
+	});
+
+	it("keeps the model's order when No comes first", () => {
+		const [q] = normalizeYesNoOptions([
+			makeYesNo({
+				options: [
+					{ label: "No", description: "Stay put" },
+					{ label: "Yes", description: "Go ahead" },
+				],
+			}),
+		]);
+		assert.deepEqual(
+			q.options.map((o) => o.label),
+			["No", "Yes"],
+		);
+	});
+
+	it("preserves a (Recommended) marker", () => {
+		const [q] = normalizeYesNoOptions([
+			makeYesNo({
+				options: [
+					{ label: "Yes, migrate now (recommended)", description: "" },
+					{ label: "No", description: "" },
+				],
+			}),
+		]);
+		assert.deepEqual(
+			q.options.map((o) => o.label),
+			["Yes (Recommended)", "No"],
+		);
+	});
+
+	it("moves the stripped nuance into an empty description", () => {
+		const [q] = normalizeYesNoOptions([makeYesNo()]);
+		assert.deepEqual(
+			q.options.map((o) => o.description),
+			["enable the cache layer", "keep it off"],
+		);
+	});
+
+	it("keeps an existing description over the stripped nuance", () => {
+		const [q] = normalizeYesNoOptions([
+			makeYesNo({
+				options: [
+					{ label: "Yes, enable it", description: "Adds a Redis layer" },
+					{ label: "No", description: "Nothing changes" },
+				],
+			}),
+		]);
+		assert.deepEqual(
+			q.options.map((o) => o.description),
+			["Adds a Redis layer", "Nothing changes"],
+		);
+	});
+
+	it("leaves non-yes/no questions untouched (same array)", () => {
+		const questions = [makeQuestion()];
+		assert.equal(normalizeYesNoOptions(questions), questions);
+	});
+
+	it("ignores three-option and multiSelect questions", () => {
+		const three = makeQuestion({
+			options: [
+				{ label: "Yes", description: "a" },
+				{ label: "No", description: "b" },
+				{ label: "Maybe", description: "c" },
+			],
+		});
+		const multi = makeYesNo({ multiSelect: true });
+		const questions = [three, multi];
+		assert.equal(normalizeYesNoOptions(questions), questions);
+	});
+
+	it("leaves questions alone that merely start with a yes/no prefix word", () => {
+		const questions = [
+			makeYesNo({
+				options: [
+					{ label: "Yesterday", description: "a" },
+					{ label: "North", description: "b" },
+				],
+			}),
+		];
+		assert.equal(normalizeYesNoOptions(questions), questions);
 	});
 });
 

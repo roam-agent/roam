@@ -38,16 +38,19 @@ export const TASKS_SECTION_NAME = "tasks";
 export function buildTasksSection(tasks: Task[]): string {
 	let section =
 		"Task tracking: for any non-trivial multi-step request, break the work into tasks " +
-		"with TaskCreate up front (typically 2-5 tasks covering the whole job). Mark a task " +
+		"with TaskCreate up front (typically 2-5 tasks covering the whole job). When creating a batch, decide " +
+		"which tasks are independent of each other and can run in parallel (e.g. fanned out to sub-agents) and " +
+		"mark those with async: true. Mark a task " +
 		"in_progress when you start it and completed immediately when it finishes. Use " +
 		"TaskUpdate for corrections and blocks/blockedBy when order matters; check state " +
 		"with TaskList. Do not create tasks for trivial single-step requests. Leftover tasks " +
 		"from earlier work are cleared automatically when a new request starts (unless one is " +
 		"still in progress), so start each new job with a fresh batch.\n" +
 		"Available tools:\n" +
-		"- TaskCreate({ subject, description, activeForm?, owner? }) — create a task; subject is a short " +
-		'imperative ("Fix auth bug"), activeForm is the progress display ("Fixing auth bug")\n' +
-		"- TaskUpdate({ taskId, status?, subject?, description?, activeForm?, addBlocks?, addBlockedBy?, owner? }) — " +
+		"- TaskCreate({ subject, description, activeForm?, owner?, async? }) — create a task; subject is a short " +
+		'imperative ("Fix auth bug"), activeForm is the progress display ("Fixing auth bug"), async marks a task ' +
+		"that can run in parallel with the others\n" +
+		"- TaskUpdate({ taskId, status?, subject?, description?, activeForm?, addBlocks?, addBlockedBy?, owner?, async? }) — " +
 		"status is pending | in_progress | completed | deleted (deleted removes); task ids are numeric strings\n" +
 		"- TaskList({}) — list all tasks with ids and statuses\n" +
 		"- TaskGet({ taskId }) — full details of one task";
@@ -85,18 +88,31 @@ function syncTasksWidget(ctx: ExtensionContext, tasks: Task[]): void {
 let widgetUnsubscribe: (() => void) | undefined;
 
 async function showTaskOverlay(ctx: ExtensionCommandContext | ExtensionContext): Promise<void> {
-	if (ctx.mode !== "tui") {
-		ctx.ui.notify("The task list requires interactive mode (or use the TaskList tool)", "warning");
-		return;
-	}
 	const store = storeFor(ctx);
 	const tasks = await store.list();
+	if (ctx.mode !== "tui") {
+		// Hosts without the TUI overlay (desktop, RPC) get the list as a notification —
+		// the same fallback /memory uses; hosts like Roam also render tasks natively.
+		ctx.ui.notify(tasks.length === 0 ? "No tasks." : tasks.map((t) => formatTaskLine(t)).join("\n"), "info");
+		return;
+	}
 	await ctx.ui.custom<void>((_tui, theme, _kb, done) => {
 		return new TaskListComponent(tasks, theme, () => done());
 	});
 }
 
-export function registerTasks(pi: ExtensionAPI): void {
+export interface RegisterTasksOptions {
+	/**
+	 * Register the TUI-only surface: the ctrl+shift+t shortcut and the pinned
+	 * widget. SDK hosts render the task list natively (subscribeToTasks) and
+	 * pass false. The `/tasks` command is registered either way — in non-TUI
+	 * hosts it lists the tasks as a notification. Defaults to true.
+	 */
+	tui?: boolean;
+}
+
+export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = {}): void {
+	const { tui = true } = options;
 	// Prompt nudge + current-list recall, mirroring the memory extension.
 	// Stale cleanup: a user-started run means the session was idle, so any
 	// leftover list belongs to finished or abandoned work — wipe it unless a
@@ -118,12 +134,14 @@ export function registerTasks(pi: ExtensionAPI): void {
 	// re-render on every mutation. The widget slot is cleared on session
 	// replacement, so this re-sets it on every session_start (/reload too);
 	// with no open tasks the widget renders nothing and the slot collapses.
-	pi.on("session_start", async (_event, ctx) => {
-		const store = storeFor(ctx);
-		widgetUnsubscribe?.();
-		syncTasksWidget(ctx, await store.list());
-		widgetUnsubscribe = store.subscribe((tasks) => syncTasksWidget(ctx, tasks));
-	});
+	if (tui) {
+		pi.on("session_start", async (_event, ctx) => {
+			const store = storeFor(ctx);
+			widgetUnsubscribe?.();
+			syncTasksWidget(ctx, await store.list());
+			widgetUnsubscribe = store.subscribe((tasks) => syncTasksWidget(ctx, tasks));
+		});
+	}
 
 	pi.registerTool({
 		name: "TaskCreate",
@@ -136,10 +154,11 @@ export function registerTasks(pi: ExtensionAPI): void {
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const store = storeFor(ctx);
 			const task = await store.create({
-				subject: params.subject,
-				description: params.description,
 				activeForm: params.activeForm,
+				async: params.async,
+				description: params.description,
 				owner: params.owner,
+				subject: params.subject,
 			});
 			return {
 				content: [{ type: "text", text: `Created ${formatTaskLine(task)}` }],
@@ -216,11 +235,12 @@ export function registerTasks(pi: ExtensionAPI): void {
 				],
 				details: {
 					tasks: tasks.map((t) => ({
-						id: t.id,
-						subject: t.subject,
-						status: t.status,
-						owner: t.owner,
+						async: t.async,
 						blockedBy: t.blockedBy,
+						id: t.id,
+						owner: t.owner,
+						status: t.status,
+						subject: t.subject,
 					})),
 				},
 			};
@@ -231,7 +251,9 @@ export function registerTasks(pi: ExtensionAPI): void {
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
-			const details = result.details as { tasks: { id: string; subject: string; status: string }[] } | undefined;
+			const details = result.details as
+				| { tasks: { async?: boolean; id: string; subject: string; status: string }[] }
+				| undefined;
 			const text = result.content[0];
 			if (!details || details.tasks.length === 0) {
 				return new Text(theme.fg("dim", text?.type === "text" ? text.text : "No tasks"), 0, 0);
@@ -246,6 +268,7 @@ export function registerTasks(pi: ExtensionAPI): void {
 							? theme.fg("warning", "◐")
 							: theme.fg("dim", "○");
 				listText += `\n${check} ${theme.fg("accent", `#${t.id}`)} ${t.status === "completed" ? theme.fg("dim", t.subject) : theme.fg("muted", t.subject)}`;
+				if (t.async) listText += theme.fg("dim", " [async]");
 			}
 			if (!expanded && details.tasks.length > 5) {
 				listText += `\n${theme.fg("dim", `... ${details.tasks.length - 5} more`)}`;
@@ -295,12 +318,14 @@ export function registerTasks(pi: ExtensionAPI): void {
 		},
 	});
 
-	// ctrl+t is taken (thinking toggle / tree filter) and ctrl+y is the editor's
-	// yank binding, so the task list gets ctrl+shift+t.
-	pi.registerShortcut("ctrl+shift+t", {
-		description: "Show the task list",
-		handler: async (ctx) => {
-			await showTaskOverlay(ctx);
-		},
-	});
+	if (tui) {
+		// ctrl+t is taken (thinking toggle / tree filter) and ctrl+y is the editor's
+		// yank binding, so the task list gets ctrl+shift+t.
+		pi.registerShortcut("ctrl+shift+t", {
+			description: "Show the task list",
+			handler: async (ctx) => {
+				await showTaskOverlay(ctx);
+			},
+		});
+	}
 }

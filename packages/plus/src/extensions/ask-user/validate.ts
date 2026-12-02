@@ -1,9 +1,9 @@
 /**
- * Guardrail validation and answer formatting for the ask_user tool.
- * Pure functions — no TUI or provider dependencies.
+ * Guardrail validation, boundary normalization and answer formatting for the
+ * ask_user tool. Pure functions — no TUI or provider dependencies.
  */
 
-import type { AskUserAnswers, AskUserQuestion } from "./schema.ts";
+import type { AskUserAnswers, AskUserOption, AskUserQuestion } from "./schema.ts";
 import { CHIP_MAX, MAX_OPTIONS, MAX_QUESTIONS, MIN_OPTIONS, OTHER_LABEL } from "./schema.ts";
 
 /**
@@ -36,6 +36,54 @@ export function validateQuestions(questions: AskUserQuestion[]): string | undefi
 		}
 	}
 	return undefined;
+}
+
+const YES_WORD_RE = /^\s*yes\b/i;
+const NO_WORD_RE = /^\s*no\b/i;
+const RECOMMENDED_RE = /\(\s*recommended\s*\)/i;
+
+/** Strips the leading yes/no word and its separator: "Yes — enable it" → "enable it". */
+function yesNoRemainder(label: string): string {
+	return label.replace(/^\s*(?:yes|no)\b[\s,;:.\-–—?!]*/i, "").trim();
+}
+
+/**
+ * Canonicalizes a two-option yes/no question so its option labels are exactly
+ * "Yes"/"No" (keeping a "(Recommended)" marker and the model's option order).
+ * Models tend to spell the choice out in the label ("Yes, enable caching"),
+ * and the label is what every host renders as the button; the stripped nuance
+ * fills the description when the model left it empty. Questions with other
+ * option counts, non-yes/no pairs, and multiSelect questions pass through
+ * untouched (the same array when nothing changed).
+ */
+export function normalizeYesNoOptions(questions: AskUserQuestion[]): AskUserQuestion[] {
+	let changed = false;
+	const normalized = questions.map((question) => {
+		if (question.multiSelect === true || question.options.length !== 2) return question;
+		const [first, second] = question.options;
+		const pair: ["Yes" | "No", AskUserOption][] | undefined =
+			YES_WORD_RE.test(first.label) && NO_WORD_RE.test(second.label)
+				? [
+						["Yes", first],
+						["No", second],
+					]
+				: NO_WORD_RE.test(first.label) && YES_WORD_RE.test(second.label)
+					? [
+							["No", first],
+							["Yes", second],
+						]
+					: undefined;
+		if (!pair) return question;
+		changed = true;
+		return {
+			...question,
+			options: pair.map(([word, option]) => ({
+				label: RECOMMENDED_RE.test(option.label) ? `${word} (Recommended)` : word,
+				description: option.description.trim() !== "" ? option.description : yesNoRemainder(option.label),
+			})),
+		};
+	});
+	return changed ? normalized : questions;
 }
 
 /** Serialize the answers into the tool-result text the model reads. */

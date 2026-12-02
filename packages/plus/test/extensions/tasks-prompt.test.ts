@@ -48,11 +48,22 @@ describe("buildTasksSection", () => {
 	it("spells out the tool signatures so models need not discover them blind", () => {
 		const section = buildTasksSection([]);
 		assert.ok(section.includes("Available tools:"));
-		assert.ok(section.includes("TaskCreate({ subject, description, activeForm?, owner? })"));
+		assert.ok(section.includes("TaskCreate({ subject, description, activeForm?, owner?, async? })"));
 		assert.ok(section.includes("TaskUpdate({ taskId, status?"));
 		assert.ok(section.includes("TaskList({})"));
 		assert.ok(section.includes("TaskGet({ taskId })"));
 		assert.ok(section.includes("pending | in_progress | completed | deleted"));
+	});
+
+	it("asks the model to decide parallelizability at creation time and mark async tasks", () => {
+		const section = buildTasksSection([]);
+		assert.ok(section.includes("decide which tasks are independent of each other and can run in parallel"));
+		assert.ok(section.includes("async: true"));
+	});
+
+	it("shows the async flag on current tasks", () => {
+		const section = buildTasksSection([task({ id: "1", subject: "Explore", async: true })]);
+		assert.ok(section.includes("#1 [pending] Explore [async]"));
 	});
 
 	it("omits the list when there are no tasks", () => {

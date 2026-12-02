@@ -113,7 +113,7 @@ describe("stale task cleanup on before_agent_start", () => {
 		assert.equal((await store.list()).length, 1);
 	});
 
-	it("assigns monotonic ids after a wipe", async () => {
+	it("restarts ids at 1 for the new bunch after a wipe", async () => {
 		const listId = `cleanup-${++sessionSeq}`;
 		const store = tasks.TaskStore.forList(listId);
 		await store.create({ subject: "Old 1", description: "1" });
@@ -123,6 +123,6 @@ describe("stale task cleanup on before_agent_start", () => {
 		await captureHandler()(event, makeCtx(listId));
 
 		const fresh: Task = await store.create({ subject: "New", description: "n" });
-		assert.equal(fresh.id, "3");
+		assert.equal(fresh.id, "1");
 	});
 });
