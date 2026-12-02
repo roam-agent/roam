@@ -1,4 +1,4 @@
-name: Publish roam packages
+name: Publish Roam packages
 
 # Publishes @roam-agent/roam (packages/plus-cli) and @roam-agent/roam-sdk
 # (packages/plus-api) to
