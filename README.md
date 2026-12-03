@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="roam logo" src="assets/roam-logo-pixel.png" width="400" />
+  <img alt="roam logo" src="assets/roam-logo.png" width="400" />
 </p>
 <p align="center">
   <a href="https://www.npmjs.com/package/roam"><img alt="npm" src="https://img.shields.io/npm/v/roam?style=flat-square" /></a>

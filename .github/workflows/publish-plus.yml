@@ -48,7 +48,7 @@ jobs:
       # never land in the repo or a tarball. NTFY_TOPIC is passed via step env;
       # an empty topic makes the notification a no-op. Best effort only: a
       # notification failure never fails a publish.
-      - name: Write notification helpers
+      - name: Write helper scripts
         run: |
           set -euo pipefail
 
@@ -97,7 +97,40 @@ jobs:
           done
           EOF
 
-          chmod +x "$RUNNER_TEMP/notify.sh" "$RUNNER_TEMP/wait-npm.sh"
+          cat > "$RUNNER_TEMP/publish-retry.sh" <<'EOF'
+          #!/usr/bin/env bash
+          # Usage: publish-retry.sh <package> <version> <npm publish args...>
+          # The provenance upload to the Sigstore transparency log can fail
+          # transiently after the entry was accepted server-side; npm's
+          # in-process retry then dies on TLOG_CREATE_ENTRY_ERROR (409,
+          # "an equivalent entry already exists"). A fresh npm process signs
+          # with a new ephemeral key, so retrying the whole publish clears it.
+          # Before each retry, check whether the version landed anyway, so a
+          # publish that only failed in the log step is not repeated.
+          set -uo pipefail
+          name="$1"
+          version="$2"
+          shift 2
+          attempt=1
+          while true; do
+            if npm publish "$@"; then
+              exit 0
+            fi
+            if npm view "${name}@${version}" version --registry https://registry.npmjs.org --prefer-online >/dev/null 2>&1; then
+              echo "${name}@${version} is already on npmjs despite the publish error — treating as published"
+              exit 0
+            fi
+            if (( attempt >= 3 )); then
+              echo "::error::npm publish ${name}@${version} failed after ${attempt} attempts" >&2
+              exit 1
+            fi
+            echo "::warning::npm publish ${name}@${version} failed (attempt ${attempt}); retrying in 15s"
+            attempt=$((attempt + 1))
+            sleep 15
+          done
+          EOF
+
+          chmod +x "$RUNNER_TEMP/notify.sh" "$RUNNER_TEMP/wait-npm.sh" "$RUNNER_TEMP/publish-retry.sh"
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -188,7 +221,7 @@ jobs:
           console.log(`tarball OK: ${files.length} files`);
           ' "$pack_json"
 
-          (cd packages/plus-cli/dist/npm && npm publish --access public --ignore-scripts --tag "${{ steps.versions.outputs.cli_tag }}")
+          (cd packages/plus-cli/dist/npm && "$RUNNER_TEMP/publish-retry.sh" '@roam-agent/roam' "${{ steps.versions.outputs.cli_next }}" --access public --ignore-scripts --tag "${{ steps.versions.outputs.cli_tag }}")
 
           "$RUNNER_TEMP/wait-npm.sh" '@roam-agent/roam' "${{ steps.versions.outputs.cli_next }}"
 
@@ -226,7 +259,7 @@ jobs:
           fi
           echo "Types dependency @earendil-works/pi-coding-agent@$types_pin is on the registry"
 
-          (cd packages/plus-api/dist/npm && npm publish --access public --ignore-scripts --tag "${{ steps.versions.outputs.sdk_tag }}")
+          (cd packages/plus-api/dist/npm && "$RUNNER_TEMP/publish-retry.sh" '@roam-agent/roam-sdk' "${{ steps.versions.outputs.sdk_next }}" --access public --ignore-scripts --tag "${{ steps.versions.outputs.sdk_tag }}")
 
       # Commit right after the second publish, before waiting for propagation:
       # once the registry accepted both versions, the bump must land even if
