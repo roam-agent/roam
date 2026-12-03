@@ -165,6 +165,20 @@ describe("steer during a running bash call (integration)", () => {
 			await waitFor(() => faux.state.callCount === 3, "the notification turn");
 			await session.waitForIdle();
 
+			// The completion is wrapped as a tool execution: hosts render the
+			// tool-shaped `details` as a card (see background-tasks.ts).
+			const completionMessage = session.agent.state.messages.find(
+				(message) => message.role === "custom" && message.customType === "roam.task-finished",
+			);
+			expect((completionMessage as { details?: unknown } | undefined)?.details).toEqual({
+				toolName: "background_task",
+				taskId: 1,
+				command: expect.any(String),
+				status: "completed",
+				exitCode: 0,
+				output: expect.any(String),
+			});
+
 			const texts = session.agent.state.messages.flatMap((message) => {
 				if (message.role === "custom" && message.customType === "roam.task-finished") {
 					return [typeof message.content === "string" ? message.content : ""];

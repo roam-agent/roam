@@ -77,16 +77,59 @@ export function formatTaskCompletionNotification(taskId: number, command: string
 	return outcome.outputText.length > 0 ? `${header}\n\n${outcome.outputText}` : header;
 }
 
+/**
+ * Tool identity of a background-task completion. The completion is delivered
+ * as a custom message (the provider-safe injection path — appending a real
+ * toolCall/toolResult pair mid-run would split an assistant call from its
+ * result), but it is WRAPPED as a tool execution: the message's `details`
+ * carry this tool-shaped payload so hosts can render the notice as a tool
+ * card instead of a raw text dump.
+ */
+export const BACKGROUND_TASK_TOOL_NAME = "background_task";
+
+/** Custom-message type used to deliver a background-task completion. */
+export const BACKGROUND_TASK_FINISHED_CUSTOM_TYPE = "roam.task-finished";
+
+/** Tool-shaped payload carried in the completion custom message's `details`. */
+export interface BackgroundTaskCompletionDetails {
+	toolName: typeof BACKGROUND_TASK_TOOL_NAME;
+	taskId: number;
+	command: string;
+	status: "completed" | "failed";
+	exitCode: number | null;
+	output: string;
+}
+
+/** Build the tool-shaped details (args + result in one) for a finished task. */
+export function formatTaskCompletionDetails(
+	taskId: number,
+	command: string,
+	outcome: TaskOutcome,
+): BackgroundTaskCompletionDetails {
+	return {
+		toolName: BACKGROUND_TASK_TOOL_NAME,
+		taskId,
+		command,
+		status: outcome.status,
+		exitCode: outcome.exitCode ?? null,
+		output: outcome.outputText,
+	};
+}
+
 export class BackgroundTaskRegistry {
 	private readonly executions = new Map<string, ExecutionRecord>();
 	private readonly tasks = new Map<number, TaskRecord>();
 	private readonly taskIdByToolCallId = new Map<string, number>();
 	private nextTaskId = 1;
-	private notifier: ((content: string) => void) | undefined;
+	private notifier: ((content: string, details: BackgroundTaskCompletionDetails) => void) | undefined;
 	private disposed = false;
 
-	/** Bind the completion delivery (the session's sendCustomMessage path); set after session construction. */
-	setNotifier(notifier: (content: string) => void): void {
+	/**
+	 * Bind the completion delivery (the session's sendCustomMessage path); set
+	 * after session construction. `content` is the LLM-facing text, `details`
+	 * the tool-shaped payload hosts render as a card.
+	 */
+	setNotifier(notifier: (content: string, details: BackgroundTaskCompletionDetails) => void): void {
 		this.notifier = notifier;
 	}
 
@@ -130,7 +173,10 @@ export class BackgroundTaskRegistry {
 				return;
 			}
 			if (record.placeholderReturned) {
-				this.notifier?.(formatTaskCompletionNotification(taskId, info.command, outcome));
+				this.notifier?.(
+					formatTaskCompletionNotification(taskId, info.command, outcome),
+					formatTaskCompletionDetails(taskId, info.command, outcome),
+				);
 			}
 		});
 		return { taskId, execution };

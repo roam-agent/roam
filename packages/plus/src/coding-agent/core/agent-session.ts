@@ -71,7 +71,11 @@ import { createAsyncSerializer } from "../../compaction/serialize.ts";
 import { traceCompactionCall } from "../../compaction/trace.ts";
 import { applyIdleMicroCompact } from "../../context/microcompact.ts";
 import { getContextUsagePlus } from "../../context/usage.ts";
-import { BackgroundTaskRegistry } from "./background-tasks.ts";
+import {
+	BACKGROUND_TASK_FINISHED_CUSTOM_TYPE,
+	type BackgroundTaskCompletionDetails,
+	BackgroundTaskRegistry,
+} from "./background-tasks.ts";
 import { InFlightToolTracker } from "./in-flight-tools.ts";
 import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
 import { createTaskWaitToolDefinition } from "./tools/task-wait.ts";
@@ -182,16 +186,19 @@ export class AgentSession extends UpstreamAgentSession {
 		this.runIdleMicroCompact();
 
 		// Completion delivery for detached tasks: a follow-up into a live run,
-		// a fresh run when idle (the sendCustomMessage delivery matrix).
-		taskRegistry.setNotifier((content) => {
+		// a fresh run when idle (the sendCustomMessage delivery matrix). The
+		// message carries the tool-shaped completion in `details` so hosts can
+		// render it as a tool card (see background-tasks.ts).
+		taskRegistry.setNotifier((content, details: BackgroundTaskCompletionDetails) => {
 			const delivery = this.isStreaming ? { deliverAs: "followUp" as const } : { triggerTurn: true };
-			void this.sendCustomMessage({ customType: "roam.task-finished", content, display: true }, delivery).catch(
-				(err: unknown) => {
-					console.error(
-						`roam: background task completion delivery failed: ${err instanceof Error ? err.message : String(err)}`,
-					);
-				},
-			);
+			void this.sendCustomMessage(
+				{ customType: BACKGROUND_TASK_FINISHED_CUSTOM_TYPE, content, display: true, details },
+				delivery,
+			).catch((err: unknown) => {
+				console.error(
+					`roam: background task completion delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			});
 		});
 
 		// Detach-on-steer: track in-flight tools and drain slash commands

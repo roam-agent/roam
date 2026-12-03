@@ -7,7 +7,9 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+	BACKGROUND_TASK_TOOL_NAME,
 	BackgroundTaskRegistry,
+	formatTaskCompletionDetails,
 	formatTaskCompletionNotification,
 	type TaskOutcome,
 } from "../../src/coding-agent/core/background-tasks.ts";
@@ -82,7 +84,19 @@ describe("BackgroundTaskRegistry completion notification", () => {
 		execution.settle();
 		done.resolve(completedOutcome);
 		await flush();
-		expect(notifier).toHaveBeenCalledWith(formatTaskCompletionNotification(1, "cmd-call-1", completedOutcome));
+		expect(notifier).toHaveBeenCalledWith(
+			formatTaskCompletionNotification(1, "cmd-call-1", completedOutcome),
+			formatTaskCompletionDetails(1, "cmd-call-1", completedOutcome),
+		);
+		// The tool-shaped payload hosts render as a card.
+		expect(formatTaskCompletionDetails(1, "cmd-call-1", completedOutcome)).toEqual({
+			toolName: BACKGROUND_TASK_TOOL_NAME,
+			taskId: 1,
+			command: "cmd-call-1",
+			status: "completed",
+			exitCode: 0,
+			output: "hello",
+		});
 	});
 
 	it("does not notify when the call completed normally (no placeholder)", async () => {
