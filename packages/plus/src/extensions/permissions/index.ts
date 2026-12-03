@@ -16,9 +16,12 @@
  *   session plan file; delegates to the roam-plan gate (safe bash
  *   allowlist, edit/write restricted to the plan file, custom tools blocked
  *   with a reason). Engaged from either side (/permissions, Shift+Tab, the
- *   plan extension's entry points, or a host writing the shared mode holder),
- *   the shared plan gate state is kept in sync with the mode
- *   (syncPlanGateState) so every entry point behaves identically.
+ *   plan extension's entry points, or a host writing the mode holder), the
+ *   runtime's plan gate state is kept in sync with the mode
+ *   (syncPlanGateState) so every entry point behaves identically. The two
+ *   extensions couple through a per-runtime link keyed by this runtime's
+ *   permission holder (../plan/link.ts), never through module globals, so
+ *   several runtimes in one process (desktop tabs) stay independent.
  *
  * The mode lives in a host-owned `PermissionModeState` holder so embedding
  * hosts (roam-desktop) can read and switch it natively (dropdown /
@@ -43,8 +46,10 @@
  * custom entries (one per change, latest wins), so resuming a legacy session
  * — `roam -r` at launch (session_start "startup" with pre-existing entries)
  * or an in-TUI session switch ("resume") — restores the mode it was left in
- * instead of silently resetting to bypass. SDK/desktop hosts keep per-tab
- * mode state in their own UI and don't register this extension.
+ * instead of silently resetting to bypass. Embedding hosts pass their own
+ * per-tab holder in `options.state` and get each change mirrored back through
+ * `onModeChange`; the interactive TUI registers without a holder, so the gate
+ * and the footer share the module default.
  */
 
 import type {
@@ -57,8 +62,9 @@ import type {
 import { isToolCallEventType } from "../../../../coding-agent/src/core/extensions/types.ts";
 import type { Theme } from "../../../../coding-agent/src/modes/interactive/theme/theme.ts";
 import { gateToolCall } from "../plan/gate.ts";
+import { planLinkFor, publishPlanLink } from "../plan/link.ts";
 import { planFilePathFor } from "../plan/plan-file.ts";
-import { sharedPlanGateState } from "../plan/state.ts";
+import type { PlanModeState } from "../plan/state.ts";
 import { autoModeWriteDenial, DenialTracker, isWithin, toolInputPaths } from "./auto-mode.ts";
 import { formatAutoModeRules, readAutoModeRules } from "./auto-rules.ts";
 import { type ActionClassifier, type ClassifierDecision, createModelClassifier } from "./classifier.ts";
@@ -144,58 +150,6 @@ export function permissionStatusText(mode: PermissionMode, theme: Theme): string
  */
 export const sharedPermissionState: PermissionModeState = { mode: "bypass" };
 
-/**
- * Holder the plan extension couples to. Embedding hosts (roam-desktop)
- * inject a per-tab state via createPermissionsExtension; plan-mode engage/exit
- * must read/write THAT holder, because the permissions gate re-syncs the
- * shared plan gate state from its own holder's mode on every tool call — if
- * the plan extension coupled to the module default while the gate held a
- * custom "bypass" holder, the first tool call would silently tear plan mode
- * down (ExitPlanMode then fails with "Plan mode is not active"). Registered
- * by the factory, last-write-wins: the CLI runs one interactive session per
- * process, and embedders register with each runtime so the newest wins.
- */
-let activePermissionState: PermissionModeState | undefined;
-let activeModeChangeNotifier: ((mode: PermissionMode) => void) | undefined;
-/** Recorder the factory registers to persist mode changes into the session file. */
-let activeModeRecorder: ((mode: PermissionMode) => void) | undefined;
-
-/** Register the holder (and optional change notifier) plan-mode coupling uses. Factory-time. */
-export function setActivePermissionState(
-	state: PermissionModeState,
-	onModeChange?: (mode: PermissionMode) => void,
-): void {
-	activePermissionState = state;
-	activeModeChangeNotifier = onModeChange;
-}
-
-/** Holder plan-mode coupling reads/writes; the module default until a factory registers one. */
-export function getActivePermissionState(): PermissionModeState {
-	return activePermissionState ?? sharedPermissionState;
-}
-
-/** Mirror a plan-side mode switch into the host UI (the registered onModeChange, if any). */
-export function notifyActivePermissionModeChange(mode: PermissionMode): void {
-	activeModeChangeNotifier?.(mode);
-}
-
-/**
- * Write the active permission mode from any plus component (plan engage/exit,
- * approve-and-run choices): updates the holder when the mode actually
- * changes, mirrors the switch into the host UI, and records it for
- * persistence into the session file. Plan-mode session-lifecycle resets
- * (new/resume/fork) intentionally do NOT go through here — they are not user
- * mode choices and must not append entries that would clobber a resume
- * restore.
- */
-export function setActivePermissionMode(mode: PermissionMode): void {
-	const holder = getActivePermissionState();
-	if (holder.mode === mode) return;
-	holder.mode = mode;
-	notifyActivePermissionModeChange(mode);
-	activeModeRecorder?.(mode);
-}
-
 /** Custom entry recording one permission-mode change; the latest entry wins on resume. */
 export const PERMISSION_MODE_ENTRY_TYPE = "roam-permissions";
 
@@ -269,30 +223,30 @@ function summarize(event: ToolCallEvent): string {
 }
 
 /**
- * Keep the shared plan gate state in sync with the permission mode, so mode
- * "plan" always means full plan mode (read-only with a writable plan file),
- * however the mode was switched — /permissions, Shift+Tab, the plan
- * extension's own activate/deactivate, or a host writing the shared holder
- * directly (embedding hosts switch the mode natively). Engaging sets the
- * session plan file path (created lazily); disengaging clears both. Idempotent.
+ * Keep the runtime's plan gate state in sync with the permission mode, so
+ * mode "plan" always means full plan mode (read-only with a writable plan
+ * file), however the mode was switched — /permissions, Shift+Tab, the plan
+ * extension's own activate/deactivate, or a host writing the holder directly
+ * (embedding hosts switch the mode natively). Engaging sets the session plan
+ * file path (created lazily); disengaging clears both. Idempotent.
  */
-function syncPlanGateState(mode: PermissionMode, ctx: ExtensionContext): void {
+function syncPlanGateState(mode: PermissionMode, ctx: ExtensionContext, planState: PlanModeState): void {
 	if (mode === "plan") {
-		sharedPlanGateState.enabled = true;
-		if (!sharedPlanGateState.planFilePath) {
+		planState.enabled = true;
+		if (!planState.planFilePath) {
 			let sessionId = "default";
 			try {
 				sessionId = ctx.sessionManager.getSessionId() || "default";
 			} catch {
 				// no session context; fall back to the default plan file
 			}
-			sharedPlanGateState.planFilePath = planFilePathFor(sessionId);
+			planState.planFilePath = planFilePathFor(sessionId);
 		}
 		return;
 	}
-	if (sharedPlanGateState.enabled) {
-		sharedPlanGateState.enabled = false;
-		sharedPlanGateState.planFilePath = undefined;
+	if (planState.enabled) {
+		planState.enabled = false;
+		planState.planFilePath = undefined;
 	}
 }
 
@@ -344,7 +298,7 @@ async function gateAutoModeToolCall(
 	ctx: ExtensionContext,
 	deps: PermissionGateDeps,
 ): Promise<ToolCallEventResult | undefined> {
-	const state = deps.state ?? getActivePermissionState();
+	const state = deps.state ?? sharedPermissionState;
 
 	// 1. Reads always run.
 	if (isReadOnlyTool(event)) return undefined;
@@ -464,17 +418,21 @@ export async function gatePermissionToolCall(
 	ctx: ExtensionContext,
 	deps: PermissionGateDeps = {},
 ): Promise<ToolCallEventResult | undefined> {
-	syncPlanGateState(mode, ctx);
+	// The plan gate state of this runtime (keyed by the mode holder the gate
+	// reads), so a host running several runtimes in one process keeps each
+	// runtime's plan state apart.
+	const planState = planLinkFor(deps.state ?? sharedPermissionState).planState;
+	syncPlanGateState(mode, ctx, planState);
 	if (mode === "bypass") return undefined;
 
 	if (mode === "plan") {
 		// Plan mode reuses the roam-plan read-only gate wholesale (its reason
 		// texts point at the plan file and ExitPlanMode, which the plan extension
-		// registers in every SDK/CLI host). The shared gate state was just synced,
-		// so the plan-file carve-out always applies — even when the mode was
-		// switched from the permissions side (Shift+Tab / /permissions / host UI)
-		// without the plan extension's own activation path.
-		return gateToolCall(event, sharedPlanGateState, ctx.cwd);
+		// registers in every SDK/CLI host). The runtime's plan gate state was
+		// just synced, so the plan-file carve-out always applies — even when the
+		// mode was switched from the permissions side (Shift+Tab / /permissions /
+		// host UI) without the plan extension's own activation path.
+		return gateToolCall(event, planState, ctx.cwd);
 	}
 
 	if (mode === "auto") {
@@ -509,7 +467,11 @@ export async function gatePermissionToolCall(
 /** Build the roam-permissions inline extension for a host. */
 export function createPermissionsExtension(options: PermissionsExtensionOptions = {}): InlineExtension {
 	const state: PermissionModeState = options.state ?? sharedPermissionState;
-	setActivePermissionState(state, options.onModeChange);
+	// The runtime's plan-permission link: the plan extension engages and
+	// disengages plan mode through this same holder and reads the plan state
+	// the "plan" gate syncs. Keyed by the holder, so a /reload (new factory,
+	// same holder) keeps the plan state.
+	const link = planLinkFor(state);
 	// Shift+Tab listener for the current session; replaced on every
 	// session_start (session replacement clears extension UI subscriptions,
 	// /reload included). Outside the TUI onTerminalInput is a no-op.
@@ -519,17 +481,20 @@ export function createPermissionsExtension(options: PermissionsExtensionOptions 
 		hidden: true,
 		factory: (pi: ExtensionAPI) => {
 			// Persist every mode change into the session file so a resumed legacy
-			// session can restore it (see the session_start handler below).
-			// Last-write-wins across runtimes, like setActivePermissionState; a
+			// session can restore it (see the session_start handler below); a
 			// stale ctx (session replaced between the change and the write) drops
 			// the entry — the replacement session restores from its own entries.
-			activeModeRecorder = (mode: PermissionMode) => {
+			link.recordModeChange = (mode: PermissionMode) => {
 				try {
 					pi.appendEntry(PERMISSION_MODE_ENTRY_TYPE, { mode } satisfies PermissionModeEntryData);
 				} catch {
 					// extension ctx is stale after a session replacement
 				}
 			};
+			link.notifyModeChange = (mode: PermissionMode) => options.onModeChange?.(mode);
+			// Hand the link to the runtime's plan extension: announced now and on
+			// query, so the extension load order does not matter.
+			publishPlanLink(pi, link);
 
 			const gateDeps: PermissionGateDeps = { classifier: options.classifier, state };
 
@@ -540,7 +505,7 @@ export function createPermissionsExtension(options: PermissionsExtensionOptions 
 				}
 				state.mode = mode;
 				options.onModeChange?.(mode);
-				activeModeRecorder?.(mode);
+				link.recordModeChange(mode);
 				ctx.ui.notify(`Permission mode: ${PERMISSION_MODE_LABELS[mode]}`, "info");
 			};
 
@@ -568,9 +533,9 @@ export function createPermissionsExtension(options: PermissionsExtensionOptions 
 				if (!restored || restored === state.mode) return;
 				state.mode = restored;
 				options.onModeChange?.(restored);
-				// Re-engage the shared plan gate (and plan-file path) when the
+				// Re-engage the runtime's plan gate (and plan-file path) when the
 				// restored mode is "plan", before the first agent run.
-				syncPlanGateState(restored, ctx);
+				syncPlanGateState(restored, ctx, link.planState);
 				ctx.ui.notify(`Permission mode restored: ${PERMISSION_MODE_LABELS[restored]}`, "info");
 			});
 

@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { describe, it } from "vitest";
+import { createEventBus } from "../../../coding-agent/src/core/event-bus.ts";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -19,7 +20,10 @@ import type {
 } from "../../../coding-agent/src/core/extensions/types.ts";
 import { sharedPermissionState } from "../../src/extensions/permissions/index.ts";
 import { type PlanReviewDialogChoice, registerPlan } from "../../src/extensions/plan/index.ts";
-import { sharedPlanGateState } from "../../src/extensions/plan/state.ts";
+import { planLinkFor, publishPlanLink } from "../../src/extensions/plan/link.ts";
+
+/** Plan gate state of the runtime link the harness publishes for the shared holder. */
+const planState = planLinkFor(sharedPermissionState).planState;
 
 interface Harness {
 	input: (text: string) => unknown;
@@ -33,8 +37,8 @@ interface Harness {
 
 function harness(): Harness {
 	sharedPermissionState.mode = "bypass";
-	sharedPlanGateState.enabled = false;
-	sharedPlanGateState.planFilePath = undefined;
+	planState.enabled = false;
+	planState.planFilePath = undefined;
 	const notifications: string[] = [];
 	const selectCalls: string[] = [];
 	const planReviewCalls: string[] = [];
@@ -63,7 +67,7 @@ function harness(): Harness {
 		sessionManager: { getSessionId: () => "session-1" },
 	} as unknown as ExtensionContext;
 
-	registerPlan({
+	const pi = {
 		registerFlag: () => {},
 		registerCommand: (name: string, options: Omit<RegisteredCommand, "name" | "sourceInfo">) => {
 			commands.set(name, options as RegisteredCommand);
@@ -77,7 +81,12 @@ function harness(): Harness {
 		on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => {
 			handlers.set(event, handler);
 		},
-	} as unknown as ExtensionAPI);
+		events: createEventBus(),
+	} as unknown as ExtensionAPI;
+	registerPlan(pi);
+	// Stand in for the permissions extension: publish the runtime's link so the
+	// plan extension couples to the shared holder.
+	publishPlanLink(pi, planLinkFor(sharedPermissionState));
 
 	const inputHandler = handlers.get("input");
 	assert.ok(inputHandler, "input handler must be registered");
@@ -110,8 +119,8 @@ function harness(): Harness {
 /** Enter plan mode and write a real plan file so ExitPlanMode passes its preconditions. */
 async function enterPlanModeWithPlan(h: Harness, plan = "# Plan\n\nDo the thing."): Promise<void> {
 	assert.deepEqual(await h.input("enter plan mode"), { action: "handled" });
-	assert.equal(sharedPlanGateState.enabled, true);
-	const planFilePath = sharedPlanGateState.planFilePath;
+	assert.equal(planState.enabled, true);
+	const planFilePath = planState.planFilePath;
 	assert.ok(planFilePath);
 	writeFileSync(planFilePath, plan, "utf-8");
 }
@@ -122,7 +131,7 @@ describe("ExitPlanMode with a host plan-review dialog", () => {
 		await enterPlanModeWithPlan(h);
 		h.nextPlanReview = "approveAcceptEdits";
 		const result = await h.exitPlanMode();
-		assert.equal(sharedPlanGateState.enabled, false);
+		assert.equal(planState.enabled, false);
 		assert.equal(sharedPermissionState.mode, "acceptEdits");
 		assert.ok(result.text.includes("acceptEdits"));
 	});
@@ -133,7 +142,7 @@ describe("ExitPlanMode with a host plan-review dialog", () => {
 		await enterPlanModeWithPlan(h);
 		h.nextPlanReview = "approveBypass";
 		const result = await h.exitPlanMode();
-		assert.equal(sharedPlanGateState.enabled, false);
+		assert.equal(planState.enabled, false);
 		assert.equal(sharedPermissionState.mode, "bypass");
 		assert.ok(result.text.includes("bypass permissions"));
 	});
@@ -143,12 +152,12 @@ describe("ExitPlanMode with a host plan-review dialog", () => {
 		await enterPlanModeWithPlan(h);
 		h.nextPlanReview = "stay";
 		const stay = await h.exitPlanMode();
-		assert.equal(sharedPlanGateState.enabled, true);
+		assert.equal(planState.enabled, true);
 		assert.ok(stay.text.includes("not ready to approve"));
 
 		h.nextPlanReview = undefined;
 		const dismissed = await h.exitPlanMode();
-		assert.equal(sharedPlanGateState.enabled, true);
+		assert.equal(planState.enabled, true);
 		assert.ok(dismissed.text.includes("not ready to approve"));
 	});
 
@@ -179,7 +188,7 @@ describe("ExitPlanMode without a host plan-review dialog", () => {
 		assert.deepEqual(h.planReviewCalls, []);
 		assert.equal(h.selectCalls.length, 1);
 		assert.ok(h.selectCalls[0].includes("Plan ready for review"));
-		assert.equal(sharedPlanGateState.enabled, true);
+		assert.equal(planState.enabled, true);
 		assert.ok(result.text.includes("not ready to approve"));
 	});
 });

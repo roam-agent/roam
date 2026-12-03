@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { createEventBus } from "../../../coding-agent/src/core/event-bus.ts";
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
@@ -20,7 +21,10 @@ import type {
 } from "../../../coding-agent/src/core/extensions/types.ts";
 import { sharedPermissionState } from "../../src/extensions/permissions/index.ts";
 import { registerPlan } from "../../src/extensions/plan/index.ts";
-import { sharedPlanGateState } from "../../src/extensions/plan/state.ts";
+import { planLinkFor, publishPlanLink } from "../../src/extensions/plan/link.ts";
+
+/** Plan gate state of the runtime link the harness publishes for the shared holder. */
+const planState = planLinkFor(sharedPermissionState).planState;
 
 interface Harness {
 	handlers: Map<string, (event: unknown, ctx: ExtensionContext) => unknown>;
@@ -34,8 +38,8 @@ interface Harness {
 
 function harness(): Harness {
 	sharedPermissionState.mode = "bypass";
-	sharedPlanGateState.enabled = false;
-	sharedPlanGateState.planFilePath = undefined;
+	planState.enabled = false;
+	planState.planFilePath = undefined;
 	const notifications: string[] = [];
 	const sentUserMessages: string[] = [];
 	const commands = new Map<string, RegisteredCommand>();
@@ -48,7 +52,7 @@ function harness(): Harness {
 		},
 		sessionManager: { getSessionId: () => "session-1" },
 	} as unknown as ExtensionContext;
-	registerPlan({
+	const pi = {
 		registerFlag: () => {},
 		registerCommand: (name: string, options: Omit<RegisteredCommand, "name" | "sourceInfo">) => {
 			commands.set(name, options as RegisteredCommand);
@@ -62,7 +66,12 @@ function harness(): Harness {
 		on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => {
 			handlers.set(event, handler);
 		},
-	} as unknown as ExtensionAPI);
+		events: createEventBus(),
+	} as unknown as ExtensionAPI;
+	registerPlan(pi);
+	// Stand in for the permissions extension: publish the runtime's link so the
+	// plan extension couples to the shared holder.
+	publishPlanLink(pi, planLinkFor(sharedPermissionState));
 	const inputHandler = handlers.get("input");
 	assert.ok(inputHandler, "input handler must be registered");
 	const sessionStartHandler = handlers.get("session_start");

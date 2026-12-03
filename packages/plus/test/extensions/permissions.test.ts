@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { beforeAll, describe, it } from "vitest";
+import { createEventBus } from "../../../coding-agent/src/core/event-bus.ts";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -35,7 +36,10 @@ import {
 	sharedPermissionState,
 	toolInputPaths,
 } from "../../src/extensions/permissions/index.ts";
-import { sharedPlanGateState } from "../../src/extensions/plan/state.ts";
+import { planLinkFor } from "../../src/extensions/plan/link.ts";
+
+/** Plan gate state of the shared default holder — the one the exported gate uses without a deps.state. */
+const planState = planLinkFor(sharedPermissionState).planState;
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 const baseCtx = {
@@ -116,6 +120,7 @@ function harness(options: PermissionsExtensionOptions = {}, extras: HarnessExtra
 			appended.push({ customType, data });
 		},
 		getFlag: (name: string) => (name === "plan" && extras.planFlag === true ? true : undefined),
+		events: createEventBus(),
 	} as unknown as ExtensionAPI);
 
 	const sessionStart = handlers.get("session_start");
@@ -254,8 +259,8 @@ describe("plan permission mode gate", () => {
 		// Regression: the permission "plan" gate used to run with no plan-file
 		// path, so with plan mode active both gates fired and this one blocked
 		// writes to the plan file itself.
-		sharedPlanGateState.enabled = true;
-		sharedPlanGateState.planFilePath = "/tmp/plans/session-1.md";
+		planState.enabled = true;
+		planState.planFilePath = "/tmp/plans/session-1.md";
 		try {
 			const write = {
 				type: "tool_call",
@@ -273,8 +278,8 @@ describe("plan permission mode gate", () => {
 			const blocked = await gatePermissionToolCall(other, "plan", baseCtx);
 			assert.ok(blocked?.block, "non-plan-file writes stay blocked");
 		} finally {
-			sharedPlanGateState.enabled = false;
-			sharedPlanGateState.planFilePath = undefined;
+			planState.enabled = false;
+			planState.planFilePath = undefined;
 		}
 	});
 
@@ -283,8 +288,8 @@ describe("plan permission mode gate", () => {
 		// engage a carve-out-less gate with no plan file, so the model could
 		// not write the plan file at all and every block reason lacked the
 		// plan-file path.
-		sharedPlanGateState.enabled = false;
-		sharedPlanGateState.planFilePath = undefined;
+		planState.enabled = false;
+		planState.planFilePath = undefined;
 		try {
 			const probe = {
 				type: "tool_call",
@@ -293,25 +298,25 @@ describe("plan permission mode gate", () => {
 				input: { command: "ls" },
 			} as ToolCallEvent;
 			assert.equal(await gatePermissionToolCall(probe, "plan", baseCtx), undefined);
-			assert.equal(sharedPlanGateState.enabled, true);
-			assert.ok(sharedPlanGateState.planFilePath, "plan mode must set a plan file path");
+			assert.equal(planState.enabled, true);
+			assert.ok(planState.planFilePath, "plan mode must set a plan file path");
 
 			const write = {
 				type: "tool_call",
 				toolCallId: "call-4",
 				toolName: "write",
-				input: { path: sharedPlanGateState.planFilePath, content: "x" },
+				input: { path: planState.planFilePath, content: "x" },
 			} as ToolCallEvent;
 			assert.equal(await gatePermissionToolCall(write, "plan", baseCtx), undefined);
 		} finally {
-			sharedPlanGateState.enabled = false;
-			sharedPlanGateState.planFilePath = undefined;
+			planState.enabled = false;
+			planState.planFilePath = undefined;
 		}
 	});
 
 	it("disengages the plan gate when the mode leaves plan", async () => {
-		sharedPlanGateState.enabled = true;
-		sharedPlanGateState.planFilePath = "/tmp/plans/session-1.md";
+		planState.enabled = true;
+		planState.planFilePath = "/tmp/plans/session-1.md";
 		const probe = {
 			type: "tool_call",
 			toolCallId: "call-5",
@@ -319,8 +324,8 @@ describe("plan permission mode gate", () => {
 			input: { command: "rm -rf /" },
 		} as ToolCallEvent;
 		assert.equal(await gatePermissionToolCall(probe, "bypass", baseCtx), undefined);
-		assert.equal(sharedPlanGateState.enabled, false);
-		assert.equal(sharedPlanGateState.planFilePath, undefined);
+		assert.equal(planState.enabled, false);
+		assert.equal(planState.planFilePath, undefined);
 	});
 });
 
@@ -363,17 +368,17 @@ describe("session-file persistence", () => {
 	});
 
 	it("restoring plan mode re-engages the shared plan gate with a plan file path", async () => {
-		sharedPlanGateState.enabled = false;
-		sharedPlanGateState.planFilePath = undefined;
+		planState.enabled = false;
+		planState.planFilePath = undefined;
 		try {
 			const h = harness({}, { entries: [modeEntry("plan")] });
 			await h.restartSession("resume");
 			assert.equal(h.state.mode, "plan");
-			assert.equal(sharedPlanGateState.enabled, true);
-			assert.ok(sharedPlanGateState.planFilePath, "restored plan mode must set a plan file path");
+			assert.equal(planState.enabled, true);
+			assert.ok(planState.planFilePath, "restored plan mode must set a plan file path");
 		} finally {
-			sharedPlanGateState.enabled = false;
-			sharedPlanGateState.planFilePath = undefined;
+			planState.enabled = false;
+			planState.planFilePath = undefined;
 		}
 	});
 

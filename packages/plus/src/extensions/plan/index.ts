@@ -20,33 +20,31 @@
  * new/resume/fork).
  *
  * Plan mode is coupled to the permissions extension: activating it switches
- * the shared permission mode to "plan" (so the footer indicator and the
+ * the runtime's permission mode to "plan" (so the footer indicator and the
  * permission gate follow), and deactivating restores the mode that was set
  * before plan mode engaged. The footer indicator is rendered solely by the
  * permissions layer (plus footer wrapper / host UI) — this extension does
- * not set its own status slot. The plan gate state itself lives in the
- * module-level {@link sharedPlanGateState} holder so the permission mode
- * "plan" gate applies the same plan-file carve-out instead of a second,
- * carve-out-less gate that would block writes to the plan file itself.
+ * not set its own status slot. The coupling rides the runtime's
+ * plan-permission link (link.ts): the plan gate state lives in the link, so
+ * the permission mode "plan" gate applies the same plan-file carve-out
+ * instead of a second, carve-out-less gate that would block writes to the
+ * plan file itself, and mode switches write the same permission holder the
+ * runtime's permissions gate reads.
  */
 
 import * as fs from "node:fs";
 import { Text } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext } from "../../../../coding-agent/src/core/extensions/types.ts";
-import {
-	getActivePermissionState,
-	notifyActivePermissionModeChange,
-	type PermissionMode,
-	setActivePermissionMode,
-} from "../permissions/index.ts";
+import type { PermissionMode, PermissionModeState } from "../permissions/index.ts";
 import { PLAN_REVIEW_CHOICES, type PlanReviewDialogChoice, PlanViewComponent } from "./component.ts";
 
 export type { PlanReviewDialogChoice };
 
 import { gateToolCall } from "./gate.ts";
+import { type PlanPermissionLink, subscribePlanLink } from "./link.ts";
 import { planFilePathFor, readPlan, writePlan } from "./plan-file.ts";
 import { buildPlanModeSection, PLAN_MODE_SECTION_NAME } from "./prompt.ts";
-import { type PlanModeState, sharedPlanGateState } from "./state.ts";
+import { createPlanState, type PlanModeState } from "./state.ts";
 import { EnterPlanModeParams, ExitPlanModeParams } from "./tools.ts";
 
 function sessionIdFor(ctx: ExtensionContext): string {
@@ -135,30 +133,53 @@ async function showPlanView(ctx: ExtensionContext, plan: string): Promise<void> 
 }
 
 export function registerPlan(pi: ExtensionAPI): void {
-	// The shared holder: the permissions extension's "plan" gate reads this
-	// same state so both gates agree on the plan-file carve-out.
-	const state: PlanModeState = sharedPlanGateState;
+	// The runtime's link arrives from the permissions extension during load,
+	// before any handler runs (the announce/query pair covers either load
+	// order). Without a permissions extension in the runtime, the plan
+	// extension runs on its own fallback holder and state.
+	const fallbackHolder: PermissionModeState = { mode: "bypass" };
+	const fallbackPlanState = createPlanState();
+	let link: PlanPermissionLink | undefined;
+	subscribePlanLink(pi, (published) => {
+		link = published;
+	});
+	const state = (): PlanModeState => link?.planState ?? fallbackPlanState;
+	const permissionHolder = (): PermissionModeState => link?.permission ?? fallbackHolder;
 	// Permission mode in effect before plan mode auto-switched it to "plan";
 	// restored on exit so the user lands back where they were.
 	let prePlanPermissionMode: PermissionMode | undefined;
 
+	/**
+	 * Write the runtime's permission mode from the plan side (engage, exit,
+	 * approve-and-run): the holder the runtime's permissions gate reads, the
+	 * host UI, and the session's persisted mode. Skips the write when the
+	 * mode already matches, so re-approvals record no duplicate entry.
+	 */
+	function writePermissionMode(mode: PermissionMode): void {
+		const holder = permissionHolder();
+		if (holder.mode === mode) return;
+		holder.mode = mode;
+		link?.notifyModeChange(mode);
+		link?.recordModeChange(mode);
+	}
+
 	function activate(ctx: ExtensionContext): void {
-		state.planFilePath = planFilePathFor(sessionIdFor(ctx));
-		state.enabled = true;
-		// Couple through the holder the permissions gate actually reads (a
-		// host-injected per-tab state in embedders), not the module default —
-		// otherwise the gate's per-tool-call sync tears plan mode straight back
-		// down on the first tool call. setActivePermissionMode also records the
-		// switch for the session file, so a resumed legacy session restores it.
-		if (getActivePermissionState().mode !== "plan") {
-			prePlanPermissionMode = getActivePermissionState().mode;
-			setActivePermissionMode("plan");
+		state().planFilePath = planFilePathFor(sessionIdFor(ctx));
+		state().enabled = true;
+		// Couple through the link: the switch lands in the same holder the
+		// runtime's permissions gate reads, so the gate's per-tool-call sync
+		// keeps plan mode instead of tearing it straight back down on the
+		// first tool call. The switch is also recorded for the session file,
+		// so a resumed legacy session restores it.
+		if (permissionHolder().mode !== "plan") {
+			prePlanPermissionMode = permissionHolder().mode;
+			writePermissionMode("plan");
 		}
 	}
 
 	function deactivate(restoreOverride?: PermissionMode): void {
-		state.enabled = false;
-		state.planFilePath = undefined;
+		state().enabled = false;
+		state().planFilePath = undefined;
 		// Land back on the pre-plan mode. When plan mode was engaged from the
 		// permissions side (Shift+Tab / /permissions / host UI) there is no
 		// recorded pre-plan mode — drop to "bypass" rather than staying in
@@ -169,36 +190,35 @@ export function registerPlan(pi: ExtensionAPI): void {
 		// into a restored "plan" mode exits to bypass.
 		const restore = restoreOverride ?? prePlanPermissionMode ?? "bypass";
 		prePlanPermissionMode = undefined;
-		if (restoreOverride !== undefined) {
-			setActivePermissionMode(restoreOverride);
-		} else if (getActivePermissionState().mode === "plan") {
-			setActivePermissionMode(restore);
+		if (restoreOverride !== undefined || permissionHolder().mode === "plan") {
+			writePermissionMode(restore);
 		}
 	}
 
 	function toggle(ctx: ExtensionContext): void {
-		if (state.enabled) {
+		if (state().enabled) {
 			deactivate();
 			ctx.ui.notify("Plan mode off — full tool access restored.", "info");
 		} else {
 			activate(ctx);
-			ctx.ui.notify(`Plan mode on — read-only. Plan file: ${state.planFilePath}`, "info");
+			ctx.ui.notify(`Plan mode on — read-only. Plan file: ${state().planFilePath}`, "info");
 		}
 	}
 
 	async function editPlan(ctx: ExtensionContext): Promise<void> {
-		if (!state.planFilePath) {
+		const planFile = state().planFilePath;
+		if (!planFile) {
 			ctx.ui.notify("Plan mode is not active.", "warning");
 			return;
 		}
-		const current = await readPlan(state.planFilePath);
+		const current = await readPlan(planFile);
 		const edited = await ctx.ui.editor("Edit the plan", current);
 		if (edited === undefined) {
 			ctx.ui.notify("Plan edit cancelled.", "info");
 			return;
 		}
-		await writePlan(state.planFilePath, edited);
-		ctx.ui.notify(`Plan saved to ${state.planFilePath}`, "info");
+		await writePlan(planFile, edited);
+		ctx.ui.notify(`Plan saved to ${planFile}`, "info");
 	}
 
 	pi.registerFlag("plan", {
@@ -217,13 +237,14 @@ export function registerPlan(pi: ExtensionAPI): void {
 				return;
 			}
 			if (arg === "show") {
-				if (!state.planFilePath) {
+				const planFile = state().planFilePath;
+				if (!planFile) {
 					ctx.ui.notify("Plan mode is not active.", "warning");
 					return;
 				}
-				const plan = await readPlan(state.planFilePath);
+				const plan = await readPlan(planFile);
 				if (plan.trim().length === 0) {
-					ctx.ui.notify(`Plan file is empty: ${state.planFilePath}`, "info");
+					ctx.ui.notify(`Plan file is empty: ${planFile}`, "info");
 					return;
 				}
 				await showPlanView(ctx, plan);
@@ -236,7 +257,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 			// Anything else is a task to plan: make sure plan mode is on, then
 			// forward the text to the model as a user message (queued as
 			// steering while the agent is streaming).
-			if (!state.enabled) toggle(ctx);
+			if (!state().enabled) toggle(ctx);
 			pi.sendUserMessage(arg, { deliverAs: "steer" });
 		},
 	});
@@ -257,8 +278,8 @@ export function registerPlan(pi: ExtensionAPI): void {
 		const text = event.text.trim().toLowerCase();
 		if (text === "enter plan mode" || text === "exit plan mode") {
 			const enabling = text === "enter plan mode";
-			if (enabling === state.enabled) {
-				ctx.ui.notify(`Plan mode is already ${state.enabled ? "on" : "off"}.`, "info");
+			if (enabling === state().enabled) {
+				ctx.ui.notify(`Plan mode is already ${state().enabled ? "on" : "off"}.`, "info");
 				return { action: "handled" };
 			}
 			toggle(ctx);
@@ -279,10 +300,10 @@ export function registerPlan(pi: ExtensionAPI): void {
 		executionMode: "sequential",
 
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-			if (state.enabled) {
+			if (state().enabled) {
 				return {
 					content: [
-						{ type: "text", text: `Plan mode is already active. The plan file is ${state.planFilePath}.` },
+						{ type: "text", text: `Plan mode is already active. The plan file is ${state().planFilePath}.` },
 					],
 					details: undefined,
 				};
@@ -310,7 +331,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 					{
 						type: "text",
 						text:
-							`Plan mode activated. Plan file: ${state.planFilePath}\n` +
+							`Plan mode activated. Plan file: ${state().planFilePath}\n` +
 							"Research the codebase read-only and write the plan to that file (it is the only file you may edit), " +
 							"then call ExitPlanMode when the plan is ready for approval.",
 					},
@@ -341,7 +362,8 @@ export function registerPlan(pi: ExtensionAPI): void {
 		executionMode: "sequential",
 
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-			if (!state.enabled || !state.planFilePath) {
+			const planFile = state().planFilePath;
+			if (!state().enabled || !planFile) {
 				throw new Error(
 					"Plan mode is not active. This tool is only for exiting plan mode after writing a plan. " +
 						"If your plan was already approved, continue with implementation.",
@@ -352,10 +374,10 @@ export function registerPlan(pi: ExtensionAPI): void {
 					"Plan approval requires the interactive TUI. Ask the user to run /plan to toggle plan mode off, then continue.",
 				);
 			}
-			const plan = await readPlan(state.planFilePath);
+			const plan = await readPlan(planFile);
 			if (plan.trim().length === 0) {
 				throw new Error(
-					`The plan file is empty. Write the plan to ${state.planFilePath} first, then call ExitPlanMode again.`,
+					`The plan file is empty. Write the plan to ${planFile} first, then call ExitPlanMode again.`,
 				);
 			}
 
@@ -411,23 +433,24 @@ export function registerPlan(pi: ExtensionAPI): void {
 
 	// Read-only gate: blocks mutating tool calls while plan mode is active.
 	pi.on("tool_call", async (event, ctx) => {
-		return gateToolCall(event, state, ctx.cwd);
+		return gateToolCall(event, state(), ctx.cwd);
 	});
 
 	// Drive the workflow via a system-prompt section while plan mode is active.
 	pi.on("before_agent_start", async (event) => {
-		if (!state.enabled || !state.planFilePath) return;
+		const planFile = state().planFilePath;
+		if (!state().enabled || !planFile) return;
 		event.systemPromptOptions.sections[PLAN_MODE_SECTION_NAME] = buildPlanModeSection({
-			planFilePath: state.planFilePath,
-			planExists: fs.existsSync(state.planFilePath),
+			planFilePath: planFile,
+			planExists: fs.existsSync(planFile),
 		});
 	});
 
 	// Per-session state lifecycle.
 	pi.on("session_start", async (event, ctx) => {
 		if (event.reason === "new" || event.reason === "resume" || event.reason === "fork") {
-			state.enabled = false;
-			state.planFilePath = undefined;
+			state().enabled = false;
+			state().planFilePath = undefined;
 			// Plan mode is off in the fresh session; undo the auto-switch so the
 			// permission footer/gate return to the pre-plan mode as well. With no
 			// recorded pre-plan mode (plan was engaged from the permissions
@@ -439,26 +462,26 @@ export function registerPlan(pi: ExtensionAPI): void {
 			// mode after this handler (it is registered later) and re-engages
 			// the gate via syncPlanGateState when that mode is "plan".
 			if (prePlanPermissionMode !== undefined) {
-				const permissionState = getActivePermissionState();
-				permissionState.mode = prePlanPermissionMode;
-				notifyActivePermissionModeChange(permissionState.mode);
+				const holder = permissionHolder();
+				holder.mode = prePlanPermissionMode;
+				link?.notifyModeChange(holder.mode);
 				prePlanPermissionMode = undefined;
-			} else if (getActivePermissionState().mode === "plan") {
-				getActivePermissionState().mode = "bypass";
-				notifyActivePermissionModeChange("bypass");
+			} else if (permissionHolder().mode === "plan") {
+				permissionHolder().mode = "bypass";
+				link?.notifyModeChange("bypass");
 			}
 		}
 		if (pi.getFlag("plan") === true && (event.reason === "startup" || event.reason === "new")) {
-			state.enabled = true;
-			if (getActivePermissionState().mode !== "plan") {
-				prePlanPermissionMode = getActivePermissionState().mode;
-				setActivePermissionMode("plan");
+			state().enabled = true;
+			if (permissionHolder().mode !== "plan") {
+				prePlanPermissionMode = permissionHolder().mode;
+				writePermissionMode("plan");
 			}
 		}
 		// Recompute the plan file path (also covers /reload, where the flag and
 		// enabled state survive but the session id context is fresh).
-		if (state.enabled && !state.planFilePath) {
-			state.planFilePath = planFilePathFor(sessionIdFor(ctx));
+		if (state().enabled && !state().planFilePath) {
+			state().planFilePath = planFilePathFor(sessionIdFor(ctx));
 		}
 	});
 }
