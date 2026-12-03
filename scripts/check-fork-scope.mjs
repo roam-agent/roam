@@ -20,6 +20,7 @@ const ALLOWED_PREFIXES = [
 	"packages/plus-cli/",
 	"packages/plus-api/",
 	"packages/plus-tui/",
+  "assets",
 	// Fork-owned p2 global plugins; apps/p2 itself is upstream-owned.
 	"apps/plus-p2/",
 	// Fork project dir (skills/prompts/extensions), renamed from .pi-plus.
@@ -30,7 +31,8 @@ const ALLOWED_PREFIXES = [
   "package.json",
   "package-lock.json",
   ".github/workflows",
-  "README.md"
+  "README.md",
+  "LICENSE"
 ];
 // The gate's own infrastructure, kept explicit: without these it could never
 // have been committed (scripts/ would cover them now, but the intent reads
