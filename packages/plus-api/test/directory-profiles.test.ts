@@ -14,10 +14,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-const agentDir = mkdtempSync(path.join(tmpdir(), "pi-hub-directory-agent-"));
+// PI_HUB_PI_DIR must be a DEDICATED temp root: profiles.json lives directly
+// under it, so path.dirname(agentDir) would share $TMPDIR's profiles.json
+// with every other run on the machine and leak state across runs.
+const root = mkdtempSync(path.join(tmpdir(), "pi-hub-directory-"));
+const agentDir = path.join(root, "agent");
 process.env.PI_CODING_AGENT_DIR = agentDir;
-process.env.PI_HUB_PI_DIR = path.dirname(agentDir);
-process.env.PI_HUB_DIR = path.join(agentDir, "pi-hub");
+process.env.PI_HUB_PI_DIR = root;
+process.env.PI_HUB_DIR = path.join(root, "pi-hub");
 
 const hub = await import("@roam-agent/roam-hub");
 const api = await import("../src/api.ts");
@@ -26,7 +30,7 @@ afterAll(() => {
 	delete process.env.PI_CODING_AGENT_DIR;
 	delete process.env.PI_HUB_PI_DIR;
 	delete process.env.PI_HUB_DIR;
-	rmSync(agentDir, { recursive: true, force: true });
+	rmSync(root, { recursive: true, force: true });
 });
 
 const tempDirs: string[] = [];
