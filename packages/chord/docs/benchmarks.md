@@ -2299,3 +2299,48 @@ The same probe found a second cost, not about binding: a page continuing within 
 key's rows before the cursor (one key of 3,000 rows in pages of 100: 49,500 rows visited for 3,000 read; a cursor SQLite
 seeks: 3,030). That is [ERNDL-1406 Chord: a paged read seeks to its cursor within a fixed key, not re-reading the
 key's rows on every page](https://linear.app/earendil/issue/ERNDL-1406).
+
+## Bounds SQLite seeks to (2026-12-02; ERNDL-1406)
+
+A page's cursor and a window's end are row values over the order's leading columns. SQLite tested them row by row in
+three cases, re-reading every row of the key before the cursor on every page: an order column fixed by the condition,
+a range of the condition on the bound's column, and a list on it. Design §10 says how the statements are written now.
+Counted with a SQLite facade that calls a counting function first in the `WHERE` of each own-table select, for every
+row its loop reaches (`test/sqlite/helpers.ts`' `visitCounting`; the tests in `test/store/read-plan.test.ts`,
+`test/store/table-handle.test.ts` and `test/store/window.test.ts`). "Before" is main's statement (cdb4803db) for the
+same rows and pages (100 rows a page, 101 fetched), counted the same way (`/tmp/rework/1406/main-shapes-probe.ts`,
+`main-list-probe.ts`, `through-probe.ts`):
+
+| Read | Rows | Rows visited before | After |
+| --- | --- | --- | --- |
+| one key, pages of 100 (`eq(workspace)`, key order), ascending or descending | 3,000 | 46,529 | 3,029 |
+| a window's run through its end within one key | 50 of 3,000 | 3,000 a run | 50 |
+| the World's restore (`eq(archivedAt)`, `prefix(pathText)`, ordered by `pathText`), pages of 100 | 3,000 | 46,529 | 3,058 |
+| a list of 1,000 keys × 3 rows plus one key of 3,000 rows, pages of 100, ascending / descending | 6,000 | 183,059 / 183,059 | 6,087 / 6,059 |
+
+A page reads one row more than it returns (whether more follow): about one visit a page more. A row value is sought by
+its first column and the rest tested, so where the cursor's first column is not unique the cursor's own row is reached
+again: about two a page. A cursor from another `where` lying before the condition's own range tests the rows between
+once (4,900 rows before a `prefix` range of 51 in the test).
+
+The arms bind each list once a statement, in materialized CTEs, one per list term: two lists (2 keys and 13 values)
+over 400 rows in pages of 100 bind 60 values, 15 a page (`test/store/table-handle.test.ts`), as ERNDL-1403 counts.
+
+**`test/bench/store.ts`**, (e) other costs: one key of 10,000 rows through `rows()` (100 pages), and a window's run
+through the key's 50th row; its times come from the first daily run on main.
+
+## A list read whole (2026-12-02; ERNDL-1411)
+
+A list read whole (`self.list(name, source)`, design §11 "Lists") is a window that never has an end: over an ordered
+member it holds a reference to every row of the source and every change reaches it; over a named query its first run
+reads every matching row and it keeps each one stored, keyed and decoded. Its costs per change are a list's (one flat
+copy of its rows per change that reached it, the splices' rows; for a SQL list one keyed statement per written row),
+but over every row of the source.
+
+**`test/bench/ordered-list.ts whole 10000 30`** and **`whole-sql 10000 30`**: 10,000 rows by name, 30 lists (one
+object each) read whole, each watched by a listener that takes every frame, on one host. Measured: each screen's first
+value (from `host.get` to its watch's value), a row put in and taken out in front of every list per affected screen
+(frame delivered), a row put in and taken out after the last row (every list takes it: until the last screen's frame,
+all 30), and the heap one more list object adds. Run from `packages/chord` through `heavy.sh bench`:
+`node --conditions=source --experimental-strip-types --expose-gc test/bench/ordered-list.ts whole 10000 30` (and
+`whole-sql`); its times come from the first daily run on main.

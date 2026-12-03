@@ -40,9 +40,8 @@ interface). Copy a recipe's files into `apps/p4/plugins/<name>/`, rename, and go
   (World views); per-person marks; a view tested in a browser on real data.
 - [ERNDL-1276 p4: sessions in lists: read marks, unread and status marks over World views](https://linear.app/earendil/issue/ERNDL-1276):
   marks that only rise, and a view reading marks it doesn't filter by.
-- [ERNDL-1248 p4: Lists with paging through the access index](https://linear.app/earendil/issue/ERNDL-1248): one per
-  workspace, the nearest wins (`useNearest`, `useHere`); a caller's things from server code (`thingsSourceOf`,
-  `nearestOf`, `hereOf`).
+- [ERNDL-1427 thingsSourceOf](https://linear.app/earendil/issue/ERNDL-1427): a caller's things from server code
+  (`thingsSourceOf`).
 - [ERNDL-1249 p4: fixed things, private creation and requires](https://linear.app/earendil/issue/ERNDL-1249): a private
   workspace; a fixed thing in a workspace; a make that needs another thing.
 - [ERNDL-1250 p4: The agent thing and SessionAgent](https://linear.app/earendil/issue/ERNDL-1250): the session's agent
@@ -50,7 +49,8 @@ interface). Copy a recipe's files into `apps/p4/plugins/<name>/`, rename, and go
 - [ERNDL-1267 p4: transcript reimplemented](https://linear.app/earendil/issue/ERNDL-1267): a tool card.
 - [ERNDL-1280 p4: Requests: thing_request and the inbox](https://linear.app/earendil/issue/ERNDL-1280): asking a person
   for a thing.
-- [ERNDL-1281 p4: Approvals: gates before a tool runs](https://linear.app/earendil/issue/ERNDL-1281): an approval gate.
+- [ERNDL-1360 p4: a kind's worker part gives Durable hooks](https://linear.app/earendil/issue/ERNDL-1360): a hook on a
+  kind's part (an approval gate, a policy).
 - [ERNDL-1283 p4: Preferences](https://linear.app/earendil/issue/ERNDL-1283): a preference.
 
 ---
@@ -307,7 +307,8 @@ makes the thing and prepares its contents (a throw makes nothing), `deleted` aft
 - `input` never holds a secret: a credential comes as a one-time attempt handle.
 - A kind whose input needs a form gives `thingPage` a `Make` part; without one a required input can't be made on the
   page.
-- `made` (after the commit) is retried until it succeeds: whatever it writes must be idempotent.
+- `made` (after the commit; a workspace kind's too, with no input) is retried until it succeeds: whatever it writes
+  must be idempotent.
 
 ```ts
 // tally/test/server.test.ts
@@ -435,7 +436,8 @@ describe("the message of the day", () => {
 });
 ```
 
-See: target [§3](target-api.md#3-things-definething), [§8](target-api.md#fixed-things) (its last paragraph).
+See: target [§3](target-api.md#3-things-definething), [§8](target-api.md#things-a-workspace-is-made-with) (its last
+paragraph).
 
 ### I want to tell holders something happened: events
 
@@ -665,15 +667,15 @@ export const Team = defineWorkspace("team.team", {
   });
 ```
 
-- `making` answers what is written in the make's commit: `input` (resolved), `showsThings`, `view` (`showsPeople`,
-  `without` and `requires` come with [ERNDL-1249 p4: fixed things, private creation and
-  requires](https://linear.app/earendil/issue/ERNDL-1249)). Don't make things in `made`: it is retried, and a retry
-  makes them again.
+- `making` answers what is written in the make's commit: `showsThings`, `showsPeople`, `view`, `without`, the things
+  it is made with (`things`, each `fixed` or a starter thing) and `requires`, rechecked in the commit. It resolves its
+  input inside itself and answers none; work after the commit is its `made`, retried until it succeeds.
 - `leaf: true` holds no workspaces (a session); `madeIn` lists the parent workspace kinds by name.
 - Its `views` ids are registered exactly by its `workspacePage`, in that order; the first is its own view.
 - Manage people and Manage ticks are never in `defaultTicks.agents`; the maker gets every workspace tick that fits.
-- Custom state goes into a fixed thing inside it, not onto the workspace (fixed things come with
-  [ERNDL-1249 p4: fixed things, private creation and requires](https://linear.app/earendil/issue/ERNDL-1249)).
+- Custom state goes into a fixed thing inside it (`making`'s `things` with `fixed: true`: made in the workspace's own
+  commit, never removed, moved or linked elsewhere; target §8, "Things a workspace is made with"), not onto the
+  workspace.
 
 ```ts
 // team/test/server.test.ts

@@ -1,16 +1,13 @@
 # 12 · An app: the coding app
 
 This chapter teaches the coding app as decided: no seeds, Coding's coding tools and subagents fixed things made in its
-own commit, everything else people make ([ERNDL-1249 p4: fixed things, private creation and
-requires](https://linear.app/earendil/issue/ERNDL-1249) and [ERNDL-1275 p4: Coding app: the coding and project workspace
-kinds and the app view](https://linear.app/earendil/issue/ERNDL-1275), planned); the rail over World views, with read
-marks and pins as marks and no shell rows ([ERNDL-1276 p4: sessions in lists: read marks, unread and status marks over
-World views](https://linear.app/earendil/issue/ERNDL-1276) and [ERNDL-1277 p4: Coding app: the
-rail](https://linear.app/earendil/issue/ERNDL-1277), planned; the World views themselves are on the branch of
-[ERNDL-1379 p4: the World: the things layer's in-memory world serving every
-list](https://linear.app/earendil/issue/ERNDL-1379)); and kinds that declare no view ids ([ERNDL-1404 p4: kinds declare
-no view ids; the page's registration is the one list](https://linear.app/earendil/issue/ERNDL-1404), planned). None of
-the coding app, its rail or the sessions plugin is built yet; target §8 and §20 hold the design.
+own commit (target §8, "Things a workspace is made with"), everything else people make ([ERNDL-1275 p4: Coding app: the
+coding and project workspace kinds and the app view](https://linear.app/earendil/issue/ERNDL-1275), planned); the rail
+over World views, with read marks and pins as marks and no shell rows ([ERNDL-1276 p4: sessions in lists: read marks,
+unread and status marks over World views](https://linear.app/earendil/issue/ERNDL-1276) and [ERNDL-1277 p4: Coding app:
+the rail](https://linear.app/earendil/issue/ERNDL-1277), planned); and kinds that declare no view ids ([ERNDL-1404 p4:
+kinds declare no view ids; the page's registration is the one list](https://linear.app/earendil/issue/ERNDL-1404),
+planned). None of the coding app, its rail or the sessions plugin is built yet; target §8 and §20 hold the design.
 
 ## The use case
 
@@ -30,8 +27,8 @@ fix she switches the skills from above off for that session only.
   View menu).
 - **The rail:** `useChildren`, World views registered by name (`defineWorldView`, `serveWorldViews`, `useWorldView`),
   `SessionMark`; and a third-party sidebar, "Active sessions", built from the same public API.
-- **Flat settings screens:** `SessionDefaultsKind`, reading with `useNearest` (met in chapter 11), writing to the one
-  here (`useHere`, chapter 11), "Override here" and "Use inherited"; the management listing (`useManagedThings`) for the
+- **Flat settings screens:** `SessionDefaultsKind`, reading the nearest, `useThings`' last row (met in chapter 11),
+  writing to the one here, "Override here" and "Use inherited"; the management listing (`useManagedThings`) for the
   Context switches.
 
 ## What Anna sees
@@ -142,13 +139,14 @@ classDef later fill:#ffffff,stroke:#9aa3ad,stroke-dasharray:4 3,color:#69707a;
 Defaults and Project rules. Making things after the workspace's commit needs a hook retried until it succeeds, with
 keys so a retry makes nothing twice and a thing people removed doesn't come back.
 
-**Rule.** A workspace kind makes nothing after its commit: it has no `made`. What a workspace must always have is a
-fixed thing its `making` names, made in its own commit: Coding's coding tools and subagents (made only by plugins, they
-are Coding's for good, linked there only, and every session below gets them from above unless it hides them), like a
-session's agent thing (chapter 11). What people may change or remove, they make themselves: Coding's Defaults, Base
-instructions and Skills, a project's Defaults and Project rules, in Settings ("Override here", Add). Starter things that
-aren't fixed, and work after a workspace's make, are a later item ([ERNDL-1408 p4: starter things an app's workspace
-comes with (not fixed), and work after a workspace's make](https://linear.app/earendil/issue/ERNDL-1408)).
+**Rule.** What a workspace comes with, its `making` names in `things`, made in its own commit, no retry needed. A
+thing with `fixed: true` is the workspace's for good: Coding's coding tools and subagents (made only by plugins, linked
+in Coding only, and every session below gets them from above unless it hides them), like a session's agent thing
+(chapter 11). A thing with `fixed: false` is a starter thing, an ordinary thing from then on: people may change,
+remove or move it (Coding's base instructions, a project's Project rules, if the app chooses to start them; else people
+make them in Settings, "Override here", Add). Work that must come after the commit is the workspace kind's `made`,
+retried until it succeeds as a thing kind's is ([ERNDL-1408 p4: starter things an app's workspace comes with (not
+fixed), and work after a workspace's make](https://linear.app/earendil/issue/ERNDL-1408)).
 
 ### The rail: who sees which session
 
@@ -221,9 +219,9 @@ Deploy fix only), makes pi-mono a new Defaults thing with every field (location 
 showed). In Deploy fix's Context list, Anna switches Skills off: that hides the skills thing in Deploy fix only.
 
 **Rule.** Each control on a level's screen maps to a thing:
-1. **Read the nearest** thing of that kind at or above, labelled by its `Origin` ("from Coding", or "from above").
-   When the nearest is one the person isn't let in on, say "set nearer by someone else" and offer nothing; never fall
-   back to a farther one.
+1. **Read the nearest** thing of that kind at or above, labelled by where it comes from ("from Coding"). A nearer one
+   the person isn't let in on doesn't show in `useThings`, so the screen shows the next one up (the server's own
+   resolution, a session make's defaults, is unaffected).
 2. **Write to the thing here.** With none here, "Override here" makes one, prefilled with the values from above.
    "Use inherited" unlinks the one here.
 3. **Session defaults are one whole thing:** model, location, shared and opensWith are all set; no per-field mixing.
@@ -240,13 +238,13 @@ sequenceDiagram
   participant P as Anna's page (pi-mono screen)
   participant W as Server: Workspace (pi-mono)
   participant S as Server: things store
-  P->>S: useNearest(SessionDefaultsKind, pi-mono)
-  S-->>P: found, from: above(Coding), defaults { gpt-5.5, ... }
+  P->>S: useThings(pi-mono, { of: SessionDefaultsKind })
+  S-->>P: rows: Coding's Defaults last, the nearest (from: Coding); defaults { gpt-5.5, ... }
   rect rgb(255,244,229)
   P->>W: makeIn(pi-mono, SessionDefaultsKind, { input: { defaults: { ...shown, model } } })
   W->>S: commit: pi-mono's Defaults (one per workspace)
   end
-  S-->>P: live update: nearest is pi-mono's own, from: here
+  S-->>P: live update: pi-mono's own comes last (from: null)
   P->>W: later, "Use inherited": unlinkThing({ thing })
 ```
 
@@ -343,9 +341,9 @@ import { ProjectSessions } from "./views.ts";
 export default defineFacet((host) => {
   workspaceServer(host, Coding, {
     /** Before Coding's commit: the things it comes with, made in that one commit and fixed in Coding for good. */
-    making: async () => ({ fixed: [
-      { kind: CodingToolsKind, name: "Coding tools", input: {} },
-      { kind: SubagentsKind, name: "Subagents", input: {} },
+    making: async () => ({ things: [
+      { kind: CodingToolsKind, name: "Coding tools", input: {}, fixed: true },
+      { kind: SubagentsKind, name: "Subagents", input: {}, fixed: true },
     ] }),
   });
   workspaceServer(host, Project, {});
@@ -371,9 +369,8 @@ export const ProjectSessions = defineWorldView("coding.project-sessions", {
   kind (a second plugin serving it fails to load), with its hooks or, as here, none.
 - **Fixed things, not seeds** (things-decisions 195): Coding's `making` names its coding tools and subagents, made in
   Coding's own commit and fixed there; nobody can remove, move or link them elsewhere, and a session hides them if it
-  must. People make the rest. Where the coding app asks for the first login (chapter 10) is open, designed with
-  [ERNDL-1275 p4: Coding app: the coding and project workspace kinds and the app
-  view](https://linear.app/earendil/issue/ERNDL-1275).
+  must. People make the rest, unless the app starts them as starter things (`fixed: false`). The first-login ask is
+  the page's (chapter 10, target §25).
 - **A World view is registered by name on the server,** and the page names it: a page never sends a spec. Pins would
   be another view, `where: { op: "mine", mark: "coding.pinned", value: true }` over the app's own mark.
 - **Instructions stack `all`, defaults `nearest`:** the agent of a session in p3 gets Coding's base instructions, then
@@ -519,7 +516,7 @@ flowchart TB
     direction TB
     Q["the address's view<br/><small>?view=</small>"]
     PREF["the remembered choice<br/><small>Anna's views preference</small>"]
-    SET["Opens with<br/><small>setView, Rename's</small>"]
+    SET["Opens with<br/><small>setWorkspaceView, Rename's</small>"]
     APP["the inherited app<br/><small>info.app, if the app shows the path</small>"]
     FIRST["its own view<br/><small>its workspace kind's first</small>"]
     GEN["Settings<br/><small>the generic view</small>"]
@@ -541,7 +538,7 @@ classDef later fill:#ffffff,stroke:#9aa3ad,stroke-dasharray:4 3,color:#69707a;
 
 - **the address's view:** a valid `?view=`;
 - **the remembered choice:** the person's own for this workspace (a preference, with chapter 14's preferences);
-- **Opens with:** the workspace's own `setView`, under Rename;
+- **Opens with:** the workspace's own, set by `setWorkspaceView` on its parent, under Rename;
 - **the inherited app:** the app named by `info.app`, but only if the app's registry shows this workspace kind and the
   workspace kind of every workspace between (a session inside a plain workspace inside Coding isn't the coding app's);
 - **its own view:** its workspace kind's first view;
@@ -723,7 +720,7 @@ entry goes with it; the frame never closes itself.
   this screen, and only a reader present in Coding reaches it (a project-only reader's links always name what they
   open).
 - **`useChildren(level, { kinds, archived: false })`** lists the workspaces right below whose workspace kind the
-  registry shows, for whoever is present in them: rows `{ workspace, kind, name, archived }`, paged.
+  registry shows, for whoever is present in them: rows `{ workspace, kind, name, sort }`, paged.
 - **`useWorldView(ProjectSessions, level)`** gives the level's sessions as World rows (`ViewRow`: `id`, `name`, the
   facts `touchedAt` and `attention`, the summary, the reader's marks), with the generic list answer (`moreAfter`,
   `more`). One per level, each with its own paging; a report moves its session in every view holding it.
@@ -735,9 +732,9 @@ entry goes with it; the frame never closes itself.
 - **Pins and Archive are left out to stay short:** the coding app keeps pins as its own mark (`coding.pinned`, set
   per person and session) and shows them in a view whose `where` reads it, paged whatever their age. Its Archive group
   lists the archived children of a level (`useChildren(level, { kinds: [SessionWorkspace.name], archived: true })`).
-- **`SessionMark { row }`** draws a row's status mark in priority: failed (red), waiting for approval (chapter 14),
-  unread (bold: the reader's `sessions.read-at` mark before the summary's newest answer), working, idle. Marks are for
-  real sessions only: a contributed workspace's row has none.
+- **`SessionMark { row }`** draws a row's status mark in priority: failed (red), unread (bold: the reader's
+  `sessions.read-at` mark before the summary's newest answer), working, idle. Marks are for real sessions only: a
+  contributed workspace's row has none.
 
 ### `coding/settings-screens.tsx`: one screen per level
 
@@ -748,7 +745,7 @@ entry goes with it; the frame never closes itself.
 import { useState } from "react";
 import { mayMake, ModelProviderV1, SessionDefaultsKind, withTicks } from "@earendil-works/p4/v1";
 import {
-  AddThing, FromLabel, ModelPicker, useAction, useHere, useMakeIn, useMessages, useNearest, useNewSessionModels, useWatch, useWorkspace,
+  AddThing, FromLabel, ModelPicker, useAction, useMakeIn, useMessages, useNewSessionModels, useThing, useThings, useWatch, useWorkspace,
 } from "@earendil-works/p4/v1/web";
 import { AskForLogin } from "./ask-for-login.tsx";
 import { messages } from "./messages.ts";
@@ -778,21 +775,20 @@ export function ProjectScreen({ project }: { project: string }) {
 /** The session defaults row: the nearest defaults' model, edited here, overridden here, or inherited. */
 function DefaultsRow({ level }: { level: string }) {
   const { t } = useMessages(messages);
-  const nearest = useNearest(SessionDefaultsKind, level);
-  const here = useHere(SessionDefaultsKind, level);
-  const found = nearest.kind === "found" ? nearest : undefined;
-  const defaults = useWatch(found && withTicks(found.ref, "read")?.defaults);
+  const listed = useThings(level, { of: SessionDefaultsKind });              // whole, live, nearest last
+  const found = (listed.kind === "ready" ? listed.rows : []).at(-1);         // the nearest
+  const own = found?.from === null ? found : undefined;                       // the one here
+  const nearest = useThing(SessionDefaultsKind, level, found?.id);
+  const defaults = useWatch(nearest.kind === "ready" ? withTicks(nearest.ref, "read")?.defaults : undefined);
   const held = useWorkspace(level);                 // loading | denied | ready { ref }
   const ws = held.kind === "ready" ? held.ref : undefined;
   const makes = useWatch(ws?.makes);
   const models = useNewSessionModels(level);
   const makeIn = useMakeIn();
   const action = useAction();
-  if (nearest.kind === "unavailable") return <p>{t("defaults")}: {t("setNearerBySomeoneElse")}</p>;   // rule 1
   if (found === undefined || defaults === undefined) return <p>{t("defaults")}: {t("noDefaults")}</p>;
-  const own = here.kind === "found" ? here : undefined;
-  const set = own && withTicks(own.ref, "edit");                                          // Edit on the one here
-  const override = here.kind === "none" && makes !== undefined && mayMake(makes, SessionDefaultsKind);   // Make here; not while loading
+  const set = own && nearest.kind === "ready" ? withTicks(nearest.ref, "edit") : undefined;  // Edit on the one here
+  const override = listed.kind === "ready" && own === undefined && makes !== undefined && mayMake(makes, SessionDefaultsKind);   // not while loading
   const unlink = own && ws && withTicks(ws, "link");                                      // Link here
   const write = (next: typeof defaults) =>
     action.run((ctx) =>
@@ -809,7 +805,7 @@ function DefaultsRow({ level }: { level: string }) {
         {t("sharedSessions")}
       </label>
       {override && <small>{t("overrideHint")}</small>}
-      {unlink && own && <button onClick={() => action.run((ctx) => unlink.unlinkThing({ thing: own.thing }, ctx))}>{t("useInherited")}</button>}
+      {unlink && own && <button onClick={() => action.run((ctx) => unlink.unlinkThing({ thing: own.id }, ctx))}>{t("useInherited")}</button>}
       {action.error && <p role="alert">{action.error}</p>}
     </section>
   );
@@ -834,10 +830,12 @@ function LoginsRow({ coding }: { coding: string }) {
 
 ```
 
-- **`useNearest(Kind, workspace)`** answers `found` (with `thing`, `from`, `ref`), `unavailable` (the nearest is one the
-  person isn't let in on: never fall back past it) or `none`.
-- **`useHere(Kind, workspace)`** (chapter 11) answers the one thing of a `stacking: "nearest"` kind linked here, or
-  `none` (or `loading`). Writing goes there; "Override here" makes it, offered only on `none`, never while loading.
+- **The nearest and the one here come from `useThings`:** its rows always come nearest last, ordered by the World (from
+  the top of the path down, the things linked here last, as the harness holds them; a page sorts them by name for
+  display), so the last row is the nearest; it is the one here when its `from` is `null` (ERNDL-1410's row shape: else
+  the id of the workspace above). A nearer thing the person isn't let in on doesn't show.
+- **The one here** is where writing goes; "Override here" makes it, offered only when the rows have loaded and none
+  is here.
   Because the kind allows one per workspace, two pages racing to override make one: the second make is refused in the
   store's commit.
 - **"Override here" copies every field:** `{ ...defaults, model }` takes location, shared and opensWith from what is
@@ -888,7 +886,7 @@ const shared = above.kind === "ready" ? above.rows.find((row) => row.thing === s
 ### A third-party sidebar: "Active sessions"
 
 **Problem.** The coding app's rail is one arrangement of the sessions; others want another. A plugin author wants one
-list of every session that is working, waiting for approval or failed, across all of Anna's projects, with nothing else
+list of every session that is working or failed, across all of Anna's projects, with nothing else
 in it. **Example.** A plugin `@acme/p4-active` adds a view "Active sessions" to every workspace. Opened on Coding it
 lists Deploy fix (working) and Hello world (failed) from both projects; clicking one shows its transcript beside the
 list. **Rule.** Everything the rail reads is public API: World views (`defineWorldView`, `serveWorldViews`,
@@ -922,11 +920,11 @@ the same session selected, and Back steps back through the selections.
 // acme-active/views.ts: the World view, shared by the server facet (which registers it) and the page (which names it).
 import { defineWorldView, ReadAt, SessionWorkspace } from "@earendil-works/p4/v1";
 
-/** Every session below the scope that is working, waiting for a person or failed, newest activity first. */
+/** Every session below the scope that is working or failed, newest activity first. */
 export const ActiveSessionsView = defineWorldView("acme.active-sessions", {
   of: { kind: "kinds", kinds: [SessionWorkspace.name] },
   depth: "below",
-  where: { op: "attention", values: ["working", "needs-you", "failed"] },
+  where: { op: "attention", values: ["working", "failed"] },
   sort: [{ by: "touchedAt", dir: "desc" }],
   marks: [ReadAt.name],                                   // a spec field 1276 adds
 });
@@ -955,7 +953,7 @@ export default defineFacet((_host, self) => {
 ```
 
 ```tsx
-// acme-active/active-sessions.tsx: the sessions below a workspace that are working, waiting or failed, beside the
+// acme-active/active-sessions.tsx: the sessions below a workspace that are working or failed, beside the
 // transcript of the one selected.
 import { MAIN_CONVERSATION } from "@earendil-works/p4/v1";
 import {
@@ -1007,7 +1005,7 @@ Its `messages.ts` holds `active: "Active sessions"` and `more: "More"`.
 - **The same rows as the rail:** World rows of the sessions below the workspace the reader is present in, with their
   facts (`touchedAt`, `attention`), their summary (`run`, `busy`, `answeredAt`) and the reader's read mark. A private
   session the reader isn't present in has no row.
-- **The filter runs on the server:** the view's `where` keeps only working, waiting and failed sessions, and a report
+- **The filter runs on the server:** the view's `where` keeps only working and failed sessions, and a report
   that changes a session's attention moves it in or out of the list, live; "More" loads the next page. No counts.
 - **Read marks:** the built-in `Transcript` sets the reader's `sessions.read-at` mark with the newest answer it shows,
   so opening a session here clears its unread mark everywhere. A sidebar that opens sessions without a transcript sets
@@ -1025,9 +1023,9 @@ Its `messages.ts` holds `active: "Active sessions"` and `more: "More"`.
 2. The same commit makes Coding's coding tools and subagents, fixed in Coding. Anna makes its Defaults, Base
    instructions and Skills from its settings screen and links her login; what comes from Pi (This device, the vault)
    reaches it from above.
-3. Anna presses "New project" in Coding: `ProjectMake` hands `{ folder: "~/p3-things", machine }`, which nothing reads
-   yet (open, above). The commit makes p3 with Project's default ticks. On p3's screen she presses "Override here" on
-   the defaults row (that folder, This device) and makes Project rules.
+3. Anna presses "New project" in Coding: `ProjectMake` hands `{ folder: "/home/anna/p3-things", machine }`, which
+   nothing reads yet (open, above). The commit makes p3 with Project's default ticks. On p3's screen she presses
+   "Override here" on the defaults row (that folder, This device) and makes Project rules.
 
 **Leo opens the coding app.** Anna put Leo into Coding by name (chapter 6), so he is present there. The view's
 `workspace` is Coding. His rail lists p3 and pi-mono; in p3 his sessions and Anna's shared ones, with marks, and Anna's
@@ -1058,7 +1056,7 @@ and its prompt section goes. Every other session keeps the skills.
 | API | What it does |
 |---|---|
 | `defineWorkspace(name, { leaf, madeIn, makers, input, defaultTicks, showsPeople, showsThings, app })` | a kind of workspace ([reference](16-reference.md)) |
-| `workspaceServer(host, WorkspaceKind, hooks)` | a workspace kind registered on the server, with its hooks (`making`, naming its fixed things), or none |
+| `workspaceServer(host, WorkspaceKind, hooks)` | a workspace kind registered on the server, with its hooks (`making`, naming the things it is made with; `made` after its commit), or none |
 | `app: "<viewId>"` on the workspace kind, `info.app` | its app view as data; the workspaces below inherit it |
 | `workspacePage`'s `views: [{ view, title, View, route?, shows? }]`, `WorkspaceViewProps` (`{ workspace, route }`) | a workspace kind's views; an app view names the registry of what it shows |
 | `AppRegistry<E>` of `AppEntry` entries with a `Pane`, `shows`, `host.serve(R, { compose: composeAppEntries })` | the workspaces an app shows, each drawn by its `Pane` with its piece; served by the app |
@@ -1071,7 +1069,7 @@ and its prompt section goes. Every other session keeps the skills.
 | `ReadAt`, `unread`, `SessionMark { row }` | the reader's read mark on a session, the unread condition, a session row's status mark |
 | `SessionDefaultsKind` | what a new session starts with; `stacking: "nearest"` |
 | `workspaceView(self, { view, title, View, route })` | a view on every workspace, of any workspace kind (a third-party sidebar) |
-| `useNearest(Kind, workspace)` | read the effective thing: `found`, `unavailable` or `none` |
+| `useThings(workspace, { of: Kind })` | its rows nearest last: the last is the one here (`from === null`), else the nearest above |
 | `useManagedThings(workspace, filter)` | the management listing: bare rows for Hide, Link and Manage ticks holders |
 
 Next: [13 · Super Admin](13-super-admin.md), one view on every workspace, and setup agents.

@@ -110,15 +110,15 @@ or none.
 |---|---|
 | `things.things` (new columns) | a thing's `name`, `view`, `fixed` (a workspace's fixed thing), its maker and `linkCount` (how many workspaces link it, kept in the commit that links or unlinks it); workspaces are not in it (their lines in `things.workspaces` hold their workspace kind, name and maker) |
 | `things.requests` | a request, its derived reply address and its `RequestOutcome` (chapter 10) |
-| `things.approvals` | an approval record (chapter 14) |
 | `things.secrets` | which secrets a vault holds; a make in progress reserves one with `reserved: true` |
 | `things.preferences` | one value per person and key |
 
 Deletion runs as the `things.retire` job (below). A make is two jobs, each only when a part has the hook:
-`things.making` from its first write until it commits (cut off by a crash, its finish clears what `making` may have
-prepared, unless the thing committed) and `things.made`, a thing kind's, started in the commit with the input, run again
-after a restart until `made` succeeded; a workspace kind has no `made`. (Main's workspace kinds still have `made` with
-their resolved input; it goes: [ERNDL-1249](https://linear.app/earendil/issue/ERNDL-1249), planned.)
+`things.making`, one per part with a `making` hook (a workspace and each thing it is made with), from that part's first
+write until the make commits (cut off by a crash, its finish clears what `making` may have prepared, unless the thing
+committed) and `things.made`, one per part with a `made` hook (a thing kind's with its input, a workspace kind's with
+none), started in the commit, run again after a restart until `made` succeeded. `things.things.fixed` marks a fixed
+thing, written in its workspace's make commit.
 
 ## One commit per write
 
@@ -224,8 +224,10 @@ settings and session defaults have no guard.
 
 The current choice (Mario, 2026-11-28: "fine for now") cleans up instead of preventing: it runs the kind's `deleted`
 hook again when the calls that were running beside it have ended. It is internal to the things layer; a kind's API
-doesn't change, and [ERNDL-1240 Things layer pass: deletion (late writes), performance at scale,
-simplification](https://linear.app/earendil/issue/ERNDL-1240) holds the known limits and the measured alternatives.
+doesn't change. The rerun after calls under way comes with [ERNDL-1251 Deleting a thing: option R in the things
+layer](https://linear.app/earendil/issue/ERNDL-1251) (planned; main runs the hook once per delete); the known limits and
+the measured alternatives are kept in [ERNDL-1286 Performance at scale: hundreds of people and
+agents](https://linear.app/earendil/issue/ERNDL-1286) ("Merged from ERNDL-1240").
 
 *A write that lands after the first clear is removed by a second run, started when the last call on the thing ends.*
 
@@ -303,7 +305,7 @@ report: ({ session, state }, ctx) =>
   }, ctx),
 ```
 
-**Known limits** (ERNDL-1240): an orphan lives until the call that wrote it settles, plus one run; a handler that
+**Known limits** (ERNDL-1286): an orphan lives until the call that wrote it settles, plus one run; a handler that
 never settles keeps it until the next restart; a write outside calls that breaks the second rule can leave an orphan
 forever. The measured alternatives: T (one owner-local gone table through a things helper), H (a mark plus an
 existence check per write), C (a Chord-level `ownedBy` declaration checked in the writer's commit).

@@ -5,8 +5,9 @@
 // `reportError`. Plugins import this module, never Chord: their builds leave it out and each process passes its own
 // instance in. Browser-safe: no Node module. The built-in plugins' promised declarations
 // (target-api.md §2): the things layer's shared names and kinds (`defineThing`, `defineInterface`, `defineWorkspace`,
-// `Workspace`, the shared types), every built-in kind (`NotesKind`) and the control plugin's `ControlPlugins`; later
-// items add theirs. Their files are base files.
+// `Workspace`, the shared types), every built-in kind and interface (`NotesKind`, the environments plugin's `MachineV1`,
+// `ThisDevice` and its picker `Machines`) and the control plugin's `ControlPlugins`; later items add theirs. Their files
+// are base files.
 // Those files import this module in turn: what they use of it at their top level is Chord's (a re-export, evaluated
 // first), never a name this module defines itself.
 
@@ -68,6 +69,8 @@ export { MySignIn, MySignIns } from "../../../plugins/sign-in/contract.ts";
 // one of them (`contract.ts`, `interface.ts`, `messages.ts`) before this module throws a `ReferenceError`; plugins
 // import only this module, the things plugin's tests import it first (testing.md). The built-in kinds come last (below).
 export {
+	ATTENTION,
+	type Attention,
 	Caller,
 	Origin,
 	Party,
@@ -87,7 +90,6 @@ export {
 export type { InterfaceGranted, InterfaceRef } from "../../../plugins/things/interface-ref.ts";
 export { defineThing, type ThingKind } from "../../../plugins/things/kind.ts";
 export {
-	ArchivedMark,
 	ChildRow,
 	ChildRowOrder,
 	ChildrenList,
@@ -106,11 +108,21 @@ export {
 	ThingListRow,
 	ThingRowOrder,
 	ThingsList,
+	ViewList,
 } from "../../../plugins/things/lists.ts";
 export { Locate, LocateAnswer } from "../../../plugins/things/locate.ts";
 export { MAKE_ANY, type Makes, makeTick, mayMake } from "../../../plugins/things/makes.ts";
+export { defineMark, type Mark, type MarkValue, MyMarks } from "../../../plugins/things/marks.ts";
+export { defineSummary, type SummaryDeclaration, type SummaryField } from "../../../plugins/things/summary.ts";
 export { Cell, CellValue, Column, Line, LineOrder, WhoMay } from "../../../plugins/things/who-may.ts";
 export { defineWorkspace, Pi, Plain, Workspace, type WorkspaceKind } from "../../../plugins/things/workspace.ts";
+export {
+	defineWorldView,
+	ViewRow,
+	ViewRowOrder,
+	type WorldView,
+	WorldViewSpec,
+} from "../../../plugins/things/world-view-spec.ts";
 export {
 	LINK_PROTOCOL,
 	P4Principal,
@@ -249,4 +261,24 @@ export {
 } from "../../../plugins/control/contract.ts";
 // The built-in kinds, last: their contracts call `defineThing` as they load, so the things layer's modules (re-exported
 // above) are evaluated first. A module's imports evaluate in the order they are written, wherever they stand.
+export {
+	MachineRow,
+	MachineStatus,
+	Machines,
+	MachineV1,
+	ThisDevice,
+} from "../../../plugins/environments/contract.ts";
 export { NotesKind } from "../../../plugins/notes/contract.ts";
+// The providers plugin's contract (target §7, §14): the model provider interface, its built-in kinds, a model's summary
+// and the model lists.
+export {
+	BUILT_IN_MODEL_PROVIDERS,
+	type BuiltInModelProvider,
+	ModelInfo,
+	ModelProviderInfo,
+	ModelProviderModels,
+	ModelProviderV1,
+	NewSessionModels,
+	ProviderRows,
+	SessionModels,
+} from "../../../plugins/providers/contract.ts";

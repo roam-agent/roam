@@ -1,9 +1,9 @@
 # 11 · Sessions: a workspace with agents in it
 
 This chapter teaches sessions as decided: the agent thing as [ERNDL-1250 p4: The agent thing and
-SessionAgent](https://linear.app/earendil/issue/ERNDL-1250) builds it, made through the fixed things of [ERNDL-1249 p4:
-fixed things, private creation and requires](https://linear.app/earendil/issue/ERNDL-1249) (both planned). None of it is
-built yet: main has no sessions plugin, agent kind or session workspace kind (target §9).
+SessionAgent](https://linear.app/earendil/issue/ERNDL-1250) builds it (planned), made as a fixed thing in the session's
+own make commit (target §8, "Things a workspace is made with"). None of the sessions part is built yet: main has no
+sessions plugin, agent kind or session workspace kind (target §9).
 
 ## The use case
 
@@ -22,10 +22,10 @@ coding app's list of sessions) lists Deploy fix but not Rotate keys, and reading
 - **The agent thing's ticks:** Read, Send (every message; includes Read), Stop, Configure (`configure`: `setModel`,
   `moveLocation`, `setCompaction`), Archive subagents; private sessions (`shared: false`).
 - **Starting a session:** `makeIn` with the session's make input, start locations, the model picker
-  (`useNewSessionModels`, `ModelPicker`), the nearest defaults shown but not sent (`useNearest`), and handing the new
-  session to the app, which opens it in its own route (chapter 12).
-- **Working in it:** `useHere(AgentKind, session)`, `useSessionModels`, `Transcript`, the agent's `location_move`, and a
-  tool card (`toolCard`).
+  (`useNewSessionModels`, `ModelPicker`), the nearest defaults shown but not sent (`useThings`' last row), and handing
+  the new session to the app, which opens it in its own route (chapter 12).
+- **Working in it:** the agent thing from `useThings(session, { of: AgentKind })`, `useSessionModels`, `Transcript`, the
+  agent's `location_move`, and a tool card (`toolCard`).
 
 ## What Anna sees
 
@@ -36,7 +36,7 @@ cards.*
 <div class="win">
   <div class="bar"><span class="crumbs">Pi › Coding › p3 › <b>Deploy fix</b></span><span class="who">Anna</span></div>
   <div class="body">
-    <div class="row"><span class="input">gpt-5.5 ▾</span> <span class="chip">This device: ~/p3-release</span> <span class="btn">Settings</span></div>
+    <div class="row"><span class="input">gpt-5.5 ▾</span> <span class="chip">This device: /home/anna/p3-release</span> <span class="btn">Settings</span></div>
     <div class="row"><b>Anna</b> Run the release build in ~/p3-release and tell me what fails.</div>
     <div class="row"><span class="badge k-machine">→</span> Moved to /home/anna/p3-release <span class="muted">· location_move</span></div>
     <div class="row"><span class="badge k-machine">$</span> npm run build <span class="muted">· bash · exit 1</span></div>
@@ -55,7 +55,7 @@ leaves alone aren't sent, so the server fills them from the same defaults.*
   <div class="sheet">
     <div class="h">New session in p3</div>
     <div class="row">Model <span class="input">gpt-5.5 ▾</span> <span class="muted">from p3's defaults</span></div>
-    <div class="row">Where <span class="input">This device ▾</span> <span class="input">~/p3-things</span> <span class="muted">from p3's defaults</span></div>
+    <div class="row">Where <span class="input">This device ▾</span> <span class="input">/home/anna/p3-things</span> <span class="muted">from p3's defaults</span></div>
     <div class="row">Who sees it <span class="input">Private ▾</span> <span class="muted">default: shared</span></div>
     <div class="row"><span class="btn primary">Start</span></div>
     <div class="note">Anna picked Private for "Rotate keys": only that field is sent. People from above don't see it at all.</div>
@@ -205,7 +205,7 @@ sequenceDiagram
   participant S as Server: things store
   P->>W: makeWorkspace({ kind: "sessions.session", input: { model } })
   W->>X: making: nearest defaults fill location, shared
-  X-->>W: { requires: [Use on This device, model offered], fixed: [Agent { model, location }] }
+  X-->>W: { requires: [Use on This device, model offered], things: [Agent { model, location }, fixed] }
   W->>X: A's making: its row, the session's folder
   W->>W: recheck requires
   rect rgb(255,244,229)
@@ -306,8 +306,8 @@ workspaceServer(host, SessionWorkspace, {
       requires: requirements(parent, resolved, by),
       ...(resolved.shared ? {} : { showsPeople: false }),
       ...(resolved.opensWith === null ? {} : { view: resolved.opensWith }),
-      fixed: [{ kind: AgentKind, name: "Agent", input: { model: resolved.model, location: resolved.location },
-        without: resolved.shared ? undefined : { everyone: ["read", "send"] } }],
+      things: [{ kind: AgentKind, name: "Agent", input: { model: resolved.model, location: resolved.location },
+        fixed: true, without: resolved.shared ? undefined : { everyone: ["read", "send"] } }],
     };
   },
 });
@@ -321,11 +321,15 @@ thingServer(host, AgentKind, {
 });
 ```
 
-- **`fixed`** in `making`'s answer names the things S comes with. Each one's input is checked against its kind's, its
-  kind's `making` runs, then one commit writes S, Anna's rows and A (marked fixed, linked in S only, its default ticks
-  but its `without`). No page, agent or `makeThing` call can make a fixed thing.
-- **A workspace kind has one `input`** and no `made`: what `making` resolved reaches A as A's input, never as an answer
-  of its own.
+- **`things`** in `making`'s answer names the things S comes with, A with `fixed: true`. Each one's input is checked
+  against its kind's, its kind's `making` runs, then one commit writes S, Anna's rows and A (marked fixed, linked in S
+  only, its default ticks but its `without`). No page, agent or `makeThing` call can make a fixed thing, and none can
+  link it elsewhere, remove or move it (`fixedHereOnly`, `fixedStays`). Its row shows a lock, and its Settings the line
+  the session's `workspacePage` words with `fixedLine` ("Part of this session: it can't be removed, moved or linked
+  elsewhere.").
+- **A workspace kind has one `input`**, and the make stores none: what `making` resolved reaches A as A's input, never
+  as an answer of its own. The session workspace kind has no `made`: nothing about a session must come after its
+  commit.
 - **`requires`** is checked again after `making`'s await and in the commit, so a Use taken away meanwhile refuses the
   make, and A's `deleted` cleans up after its `making`.
 
@@ -333,8 +337,8 @@ thingServer(host, AgentKind, {
 
 The coding app's form sends only what the person changed, and shows the rest as the server will fill it.
 `useNewSessionModels(workspace)` answers the models a new session's agents there would get (`undefined` while loading);
-`ModelPicker` draws them. `useNearest(SessionDefaultsKind, workspace)` reads the nearest session defaults (chapter 12
-explains reading the nearest thing of a kind). The location picker is chapter 9's.
+`ModelPicker` draws them. The nearest session defaults come from `useThings` (chapter 12 explains reading the nearest
+thing of a kind). The location picker is chapter 9's.
 
 ```tsx
 // coding/new-session.tsx: the new-session sheet of a project: model, where, shared. Untouched fields stay out of the
@@ -343,7 +347,7 @@ explains reading the nearest thing of a kind). The location picker is chapter 9'
 import { type ReactNode, useState } from "react";
 import { type Location, mayMake, type ModelChoice, SessionDefaultsKind, SessionWorkspace, withTicks } from "@earendil-works/p4/v1";
 import {
-  ModelPicker, useAction, useMessages, useNearest, useNewSessionModels, useWatch, useWorkspace,
+  ModelPicker, useAction, useMessages, useNewSessionModels, useThing, useThings, useWatch, useWorkspace,
 } from "@earendil-works/p4/v1/web";
 import { LocationPicker } from "./location-picker.tsx";
 import { messages } from "./messages.ts";
@@ -355,9 +359,12 @@ type Draft = { model?: ModelChoice | null; location?: Location | null; shared?: 
 export function NewSessionForm({ project, onMade }: { project: string; onMade: (session: string) => void }) {
   const { t } = useMessages(messages);
   const models = useNewSessionModels(project);
-  const nearest = useNearest(SessionDefaultsKind, project);
+  // The nearest defaults: the project's own, else the nearest above (chapter 12).
+  const listed = useThings(project, { of: SessionDefaultsKind });             // nearest last
+  const nearest = (listed.kind === "ready" ? listed.rows : []).at(-1);
+  const held = useThing(SessionDefaultsKind, project, nearest?.id);
   // The defaults the server will use, when the person may read them; undefined while loading or unreadable.
-  const defaults = useWatch(nearest.kind === "found" ? withTicks(nearest.ref, "read")?.defaults : undefined);
+  const defaults = useWatch(held.kind === "ready" ? withTicks(held.ref, "read")?.defaults : undefined);
   const projectWs = useWorkspace(project);
   // Make gives `makeWorkspace`; `makes` says whether a session may be made here (the server checks again on submit).
   const make = projectWs.kind === "ready" ? withTicks(projectWs.ref, "make") : undefined;
@@ -430,8 +437,9 @@ The coding plugin's `messages.ts` gains `workspaceDefault`, `defaultShared`, `de
 ### `coding/session-header.tsx`: the session's header
 
 The header sits above the session's transcript (chapter 12 puts it above the session view, `transcript.session`, which
-draws the transcript and the panes the person opens beside it). It finds A with `useHere(AgentKind, session)` (A is
-fixed, so it is "the one here") and reads what was chosen, not what last ran. Each control appears only with its tick.
+draws the transcript and the panes the person opens beside it). It finds A as the one row of `useThings(session, { of:
+AgentKind })` (A is fixed, the one thing of its kind there) and reads what was chosen, not what last ran. Each control
+appears only with its tick.
 
 ```tsx
 // coding/session-header.tsx: a session's header (model, location, settings) above its transcript.
@@ -440,15 +448,16 @@ fixed, so it is "the one here") and reads what was chosen, not what last ran. Ea
 import { useState } from "react";
 import { AgentKind, type Location, MAIN_CONVERSATION, withTicks } from "@earendil-works/p4/v1";
 import {
-  ModelPicker, SettingsButton, useAction, useHere, useMessages, useSessionModels, useWatch,
+  ModelPicker, SettingsButton, useAction, useMessages, useSessionModels, useThing, useThings, useWatch,
 } from "@earendil-works/p4/v1/web";
 import { LocationPicker } from "./location-picker.tsx";
 import { messages } from "./messages.ts";
 
 /** The session's header: model, location, settings, each with its tick (chapter 12 puts it in the app). */
 export function SessionHeader({ session }: { session: string }) {
-  const here = useHere(AgentKind, session);
-  const agent = here.kind === "found" ? here : undefined;
+  const agents = useThings(session, { of: AgentKind });
+  const held = useThing(AgentKind, session, agents.kind === "ready" ? agents.rows[0]?.id : undefined);
+  const agent = held.kind === "ready" ? held : undefined;
   const settings = useWatch(agent?.ref.settings);
   const sessionModel = useWatch(agent?.ref.model);
   const sessionLocation = useWatch(agent?.ref.location);
@@ -501,8 +510,7 @@ function LocationChip({ session, value, onMove }: { session: string; value: Loca
   (inside the session view, chapter 12). It asks the worker, which checks the viewer's Read, Send and Stop on A for
   each call: Kim gets the transcript without a composer; Leo gets the composer but no Stop button.
 - **No archive button here:** archiving a session is its parent's Archive, like any workspace's (the Settings view,
-  Super Admin: chapter 13). The worker's work ends with it; on ERNDL-1379's branch an archived session is unreadable
-  until restored.
+  Super Admin: chapter 13). The worker's work ends with it; an archived session is unreadable until restored.
 - **Move waits for a whole location:** `moveLocation` with `null` undoes a conversation's own move (it follows its
   owner again), so the chip never sends the `null` a cleared folder hands up.
 - **The server checks the move:** `moveLocation` checks the caller's Use (or the agents' Work) on the machine and the
@@ -510,8 +518,9 @@ function LocationChip({ session, value, onMove }: { session: string; value: Loca
 
 ### `environments/worker.ts`: add `location_move`
 
-The agent moves itself the same way, through A. Add this tool to the machine part from chapter 9 (return
-`tools: [locationMove(things, session)]` and a `namespace` beside `prompt` and `env`):
+The agent moves itself the same way, through A. Add this tool to the machine part from chapter 9 (it takes the
+`session` that `thingHarness` hands a part, and returns `tools: [locationMove(things, session)]` and a `namespace`
+beside `prompt` and `env`, while a machine is held):
 
 ```ts
 // excerpt: environments/worker.ts
@@ -589,10 +598,10 @@ toolCard(self, "location_move", {
 ## What happens when ...
 
 **Anna starts Deploy fix and Leo looks.**
-1. Anna presses "+" on p3. The sheet shows p3's defaults: gpt-5.5, This device, `~/p3-things`, shared. She changes
-   nothing and presses Start. The input is `{}`.
-2. `making` reads p3's nearest defaults as the server: gpt-5.5, location This device, `~/p3-things`, shared. Anna has
-   Use on This device, so the start is `at` that folder. `requires` names her Use and the model.
+1. Anna presses "+" on p3. The sheet shows p3's defaults: gpt-5.5, This device, `/home/anna/p3-things`, shared. She
+   changes nothing and presses Start. The input is `{}`.
+2. `making` reads p3's nearest defaults as the server: gpt-5.5, location This device, `/home/anna/p3-things`, shared.
+   Anna has Use on This device, so the start is `at` that folder. `requires` names her Use and the model.
 3. `making` names A with that model and location; A's `making` writes A's row. One commit writes S and A, puts Anna
    and S's agent party in, gives Anna every workspace tick in S, and A its defaults: Everyone here Read and Send,
    guests Read, the agents `configure` and `archive`, Anna every tick.
@@ -618,12 +627,12 @@ Everyone's Read and Send, in the same commit. Leo isn't present in S: it isn't i
 |---|---|
 | `sessions.session` (`SessionWorkspace`) | the session workspace kind: a leaf with `agent: true`; its one make input ([reference](16-reference.md)) |
 | `sessions.agent` (`AgentKind`) | the agent thing, owning the session's data: Read, Send (includes Read), Stop (includes Read), Configure (`setModel`, `moveLocation`, `setCompaction`), Archive subagents (`archiveAgent`) |
-| `fixed`, `requires`, `showsPeople` in `making`'s answer | the things S comes with, in its own commit; checks redone before the commit; a private session |
+| `things` (`fixed: true`), `requires`, `showsPeople` in `making`'s answer | the things S comes with, in its own commit; checks redone before the commit; a private session |
 | `makeIn(workspace, Kind, args, ctx)` from `useMakeIn()`; `Workspace.makeWorkspace({ kind, name, input })` | the page's make of a thing in any workspace; of a workspace right below one |
 | `useNewSessionModels(workspace)`, `useSessionModels(session)` | the models a new session would get, the models a session's agents get |
-| `useNearest(SessionDefaultsKind, workspace)` | the nearest session defaults, to show what an untouched field becomes (chapter 12) |
+| `useThings(workspace, { of: SessionDefaultsKind })` | the session defaults at and above, nearest last: the last shows what an untouched field becomes (chapter 12) |
 | `ModelPicker { models, value, onChange? }` | picks a `ModelChoice`; read-only without `onChange` |
-| `useHere(AgentKind, session)` | the session's agent thing (the one here) |
+| `useThings(session, { of: AgentKind })` | the session's agent thing (its one row) |
 | `MAIN_CONVERSATION`, `conversationKey(id)` | the main conversation's key; a Durable conversation id as the agent thing's key |
 | `Transcript { session, conversation }` | a conversation with its composer and tool cards, checked against the viewer's ticks on A |
 | `session.things(Kind)` | the agent's held things of another kind (its own agent thing) |

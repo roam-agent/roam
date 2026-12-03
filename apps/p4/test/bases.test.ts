@@ -31,15 +31,22 @@ function ownFiles(inputs: ReadonlyMap<string, string>): string[] {
 
 /**
  * The promised declarations `/v1` re-exports, which every base reads (ERNDL-1244, ERNDL-1265, ERNDL-1311, ERNDL-1312):
- * the things layer's shared names, kinds and lists (what they import of the things plugin with them; the install's
- * default home view, ERNDL-1254), the harness's shared names, the control plugin's contract, the sign-in plugin's page
- * object (ERNDL-1271), and the built-in kinds.
+ * the things layer's shared names, kinds, lists, marks, summaries and World views (what they import of the things plugin
+ * with them; the install's default home view, ERNDL-1254), the harness's shared names, the control plugin's contract,
+ * the sign-in plugin's page object (ERNDL-1271), the built-in kinds and interfaces (the machine interface and This
+ * device, ERNDL-1261, whose machine rule, worker registry and picker hook the other bases read), and the providers
+ * plugin's interface, kinds and model lists (ERNDL-1260).
  */
 const PROMISED = [
 	"plugins/control/contract.ts",
+	"plugins/environments/contract.ts",
+	"plugins/environments/messages.ts",
 	"plugins/harness/contract.ts",
 	"plugins/notes/contract.ts",
 	"plugins/notes/messages.ts",
+	"plugins/providers/contract.ts",
+	"plugins/providers/kinds.ts",
+	"plugins/providers/messages.ts",
 	"plugins/sign-in/contract.ts",
 	"plugins/things/contract.ts",
 	"plugins/things/declaration.ts",
@@ -51,9 +58,12 @@ const PROMISED = [
 	"plugins/things/lists.ts",
 	"plugins/things/locate.ts",
 	"plugins/things/makes.ts",
+	"plugins/things/marks.ts",
 	"plugins/things/messages.ts",
+	"plugins/things/summary.ts",
 	"plugins/things/who-may.ts",
 	"plugins/things/workspace.ts",
+	"plugins/things/world-view-spec.ts",
 ];
 
 /**
@@ -78,10 +88,12 @@ describe("the bases", () => {
 			[
 				...PROMISED,
 				"plugins/chrome/contract.web.ts",
+				"plugins/environments/contract.web.ts",
 				"plugins/layout/contract.web.ts",
 				"plugins/layout/grid-store.ts",
 				"plugins/layout/pane-drag.ts",
 				"plugins/layout/tree.ts",
+				"plugins/providers/contract.web.ts",
 				"plugins/things/app-address.ts",
 				"plugins/things/app-entries.ts",
 				"plugins/things/app-reading.ts",
@@ -136,13 +148,16 @@ describe("the bases", () => {
 			ownFiles(inputs),
 			[
 				...SHARED,
+				"plugins/environments/contract.worker.ts",
 				"plugins/harness/again-when.ts",
 				"plugins/harness/contract.worker.ts",
+				"plugins/providers/contract.worker.ts",
 				"plugins/things/collect.ts",
 				"plugins/things/contract.worker.ts",
 				"plugins/things/held-make.ts",
 				"plugins/things/thing-harness.ts",
 				"src/api/v1/chord-scope.ts",
+				"src/api/v1/providers.ts",
 				"src/api/v1/worker.ts",
 				"src/local-socket.ts",
 				"src/worker.ts",
@@ -157,17 +172,22 @@ describe("the bases", () => {
 			ownFiles(inputs),
 			[
 				...SHARED,
+				"plugins/environments/contract.server.ts",
+				"plugins/providers/contract.server.ts",
 				"plugins/sign-in/contract.server.ts",
 				"plugins/things/admission.ts",
 				"plugins/things/binding.ts",
 				"plugins/things/callers.ts",
 				"plugins/things/contract.server.ts",
+				"plugins/things/my-marks.ts",
 				"plugins/things/interface-accepts.ts",
 				"plugins/things/owner-access.ts",
 				"plugins/things/thing-as.ts",
 				"plugins/things/thing-interface.ts",
 				"plugins/things/thing-server.ts",
 				"plugins/things/things-object.ts",
+				"plugins/things/world-view-list.ts",
+				"src/api/v1/providers.ts",
 				"src/api/v1/server.ts",
 				"src/api/v1/session-agent.ts",
 				"src/apply-records.ts",

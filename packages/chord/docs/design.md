@@ -754,14 +754,15 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
   checked input (`Parameters<typeof remote<…, { show: D }>>[1]["ticks"]`, example in `test/contracts/declare.test.ts`
   "let a generic wrapper ..."), so the check reaches its callers.
 - **Followed state members** (ERNDL-1242; decisions 138, 141): `listOf(Row)` declares a list member (its value
-  `{ rows: Row[], moreAfter: boolean }`) and `whileFollowed(schema)` any other state member that is costly to keep
-  live; both mark the member *followed*: a holder has its value, and the provider runs the reads behind it, only while
-  something follows it (a watch, `self.on`, a hold that follows it, a derive someone follows; section 11, "Followed
-  members"). Unmarked members are followed by their object for as long as it lives, as before. The marks go on state
-  members of both kinds (remote `state`, local flat members), given by a tick too (`mine: listOf(Note)` that a tick
-  gives); elsewhere (methods, events, keyed members, nested in a schema) declaration refuses them. A version lists its followed
-  members (`VersionData.followed`); a followed member's node in the normal form is `{ state, followed: true }`, so a
-  contract without one keeps its fingerprint. **The list rule** (decision 138): a plain member may not read a list or
+  `{ rows: Row[], moreAfter: boolean }`; `moreAfter` stays false for a list read whole, section 11) and
+  `whileFollowed(schema)` any other state member that is costly to keep live; both mark the member *followed*: a holder
+  has its value, and the provider runs the reads behind it, only while something follows it (a watch, `self.on`, a hold
+  that follows it, a derive someone follows; section 11, "Followed members"). Unmarked members are followed by their
+  object for as long as it lives, as before. The marks go on state members of both kinds (remote `state`, local flat
+  members), given by a tick too (`mine: listOf(Note)` that a tick gives); elsewhere (methods, events, keyed members,
+  nested in a schema) declaration refuses them. A version lists its followed members (`VersionData.followed`); a
+  followed member's node in the normal form is `{ state, followed: true }`, so a contract without one keeps its
+  fingerprint. **The list rule** (decision 138): a plain member may not read a list or
   a followed member. A `self.list` value may back only a followed member, and a reference's followed member may feed
   only a followed member: a plain member whose value reaches a list or a reference's followed member (directly,
   through derives, through a reader's arguments) breaks the attempt naming both (`state member "count" reaches list
@@ -794,11 +795,11 @@ host.serve(Notes, ({ session }, principal, admitted, self) => ({
   are deferred with the `queries` members', [ERNDL-1318 Chord: evolve and accepts edits for ordered and queries
   members](https://linear.app/earendil/issue/ERNDL-1318)). The provider returns what `self.ordered(attach)`
   gave, or `self.ordered(over, attach)` over a changing input (section 11, "Lists over an ordered source"); a consumer
-  on the same host reads it only with `self.list(name, ref.rows, { first })`: the reference's member is a handle, no
-  watchable. **Limits** (decided with ordered members, ERNDL-1317): an ordered member is what the factory's own
-  `self.ordered` returned, so a facade re-exposing a reference's ordered member is refused at the member check; and a
-  list reads an ordered member through a reference, so `self.list` over the object's own `self.ordered` source is
-  refused (both also in a reload's staging). **`cached` members** (ERNDL-1354; `local`
+  on the same host reads it only with `self.list(name, ref.rows, { first })` (or whole, `self.list(name, ref.rows)`):
+  the reference's member is a handle, no watchable. **Limits** (decided with ordered members, ERNDL-1317): an ordered
+  member is what the factory's own `self.ordered` returned, so a facade re-exposing a reference's ordered member is
+  refused at the member check; and a list reads an ordered member through a reference, so `self.list` over the object's
+  own `self.ordered` source is refused (both also in a reload's staging). **`cached` members** (ERNDL-1354; `local`
   contracts only, refused in a remote one's state and events): `AccessFacts = cachedFacts({ lines: { row: LineRow, key:
   ["workspace"], indexes: { under: byPrefix("pathText") }, ordered: { … } }, members: { … } })` declares a record of
   named caches: each cache's row schema (a snapshot), its key, the rows it keeps (`where?`, ERNDL-1390: names and scalar
@@ -1579,6 +1580,11 @@ host.serve(DraftStore, (_, self) => {               // local, empty params: may 
     so a wrong shape is wrong at its first call; checking every call would cost one validation per created document
     and catch nothing more). A failing singleton `initial()` fails its object's activation (`broken`); a failing
     keyed one fails only the transaction that drafts the absent document, naming the definition (slice 1).
+- **The same fingerprint for an app's own shapes:** `schemaFingerprint(schema, name)` is that fingerprint of any
+  schema (its normal form: annotations left out, keys sorted; an Error naming `name` for a schema outside the
+  vocabulary). An app that stores values of a shape it declares outside documents (p4's per-kind row summaries) keeps
+  the shape's version and fingerprint and compares them at the next declaration, as documents do: the same shape
+  built anew by reloaded code has the same fingerprint, a changed one at the same version another.
 - Old code whose definition is older than the document throws on access. Without `migrate` the access is refused and
   the data kept. A changed meaning without a bump cannot be detected.
 - Singleton documents migrate during activation and after reload (hydration counts as access). A hydration or
@@ -1748,9 +1754,40 @@ host.serve(DraftStore, (_, self) => {               // local, empty params: may 
   visited 101; the read's total work is no worse). A caller wanting smaller pages reads `page(q, limit)`, which reads
   the limit it chose and binds the list per call (as a named query's `page`): a long list paged with a small limit
   pays n per page. A caller hands the whole list to one read (chunks of it would give up the query's order).
-  Separately, a page continuing within a key its condition fixes (`eq` or `inArray` on the order's leading column)
-  re-reads that key's rows before the cursor ([ERNDL-1406 Chord: a paged read seeks to its cursor within a fixed key,
-  not re-reading the key's rows on every page](https://linear.app/earendil/issue/ERNDL-1406)).
+  How each page's bound is written so SQLite seeks to it is the next bullet.
+- **A bound SQLite seeks to (ERNDL-1406):** a range's bounds (a page's cursor, a window's end) are row values over the
+  order's leading columns, `(c1, c2) > (?, ?)`. SQLite seeks a row value only where it is an index range after the
+  index's equalities, so three cases tested the bound row by row and re-read, on every page, every row of the key
+  before the cursor (one key of 3,000 rows in pages of 100: 46,529 rows visited; a window's run through its 50th row
+  read all 3,000). The statements are written so it seeks: within the condition's range, one visit a row and one or
+  two more a page. A bound from another `where` (rule 17 of slice 6a) that lies before the condition's own range is
+  SQLite's range too: the rows between it and that range are tested once, then the range is read.
+  1. **A column the condition fixes leaves the bound.** Where the condition fixes an order column to one value (a
+     top-level `eq`, or an `inArray` of one value) and the bound holds that value there, the column is left out of the
+     row value: over every row of the result it is equal, so the rest compares the same (`workspace = ? AND thing >
+     ?`). A bound from another `where` holding another value there keeps it, as before. A bound left with no column
+     matches no row (`after`) or every row (`through`). Only the first 30 positions are looked at: past them a bound
+     keeps every column, exact for an order of any width.
+  2. **The bounds come before the condition.** SQLite takes the first usable range term of an index column as its
+     range, so the cursor wins over the condition's own range on that column (the World's restore: `archivedAt = ?`,
+     a `prefix` on `pathText`, ordered by `pathText`).
+  3. **A page continuing within a listed key reads in arms.** Where the first order column not fixed to one value is
+     fixed by a list (a top-level `inArray`), a `select` whose bounds continue within it is one statement of arms
+     under the order and the limit, `WITH l0(value) AS MATERIALIZED (SELECT value FROM json_each(?)), … SELECT * FROM
+     (… UNION ALL …) ORDER BY … LIMIT +?`: the cursor's key past the cursor (`c = ? AND (rest) > (…)`, only when the
+     list names the key), the listed keys strictly between the bounds (`c IN (SELECT value FROM l0 WHERE value > ?)`),
+     and the end's key up to the end; each arm keeps to the other bound and carries the condition without its list
+     term. Every list of the condition is bound and parsed once a statement, in a materialized CTE the arms read, one
+     per list term in render order whatever arrays the terms hold (ERNDL-1403's count holds: n + rows values at most).
+     Plans of one named query share their statement texts only where they render alike: the condition's text, the
+     bounds' layout (a count has none), the listed lead, and the arms' rest and lists. SQLite reads the arms as the
+     limit takes rows (a list of 1,000 keys of 3 rows beside one key of 3,000, 6,000 rows: 183,059 visits before,
+     6,087 after).
+  Probes and a window's keyed lookups take 1 and 2 (they search by the written row's columns: no arms); counts have
+  no bound. A list's text values compare as stored text does, in reads and in a write's condition (`updateWhere`,
+  `deleteWhere`) alike: a lone surrogate is U+FFFD in its JSON (`json_each` reads an escape's code unit as it stands),
+  as in a bound `eq` value and in the store, so such a value matches rows stored with U+FFFD (before, it matched
+  nothing). A plugin's index still decides the rest: an order no index delivers sorts on every page.
 - **The outbox (owner, 2026-10-26):** optional, `openStore(backend, ctx, { outbox: true })` (an omitted option keeps the
   persisted setting; switching needs an explicit `true` or `false`), persisted in the store's
   metadata (turning it on starts sync from an archive at the current `lastSeq`); a table in the store's backend,
@@ -2166,9 +2203,9 @@ members.index("underFor").get("pi/family/", "person/ann");  // Ann's rows under 
 | named query | a store's records as others read them (slice 14) | `queries(Item, { name: argsSchema })`, `self.queries`; a facade re-exposes a reference's |
 | live query (named) | the first `n` rows of a named query, live | `self.liveQuery(namedQuery, args, { first })` |
 | count | the exact number of rows of a named query: every matching row read on each run | `self.count(namedQuery, args)` |
-| list | a named query a screen loads more of; backs a `listOf` member, runs only while followed | `self.list(name, [[namedQuery, args]], { first })` |
+| list | a named query a screen loads more of, or reads whole; backs a `listOf` member, runs only while followed | `self.list(name, [[namedQuery, args]], { first })`; whole: `self.list(name, [[namedQuery, args]])` |
 | ordered member | rows another runtime keeps in memory in a declared order (an access index), attached while a list reads them; over a changing input (a search), attached anew for each | `ordered(Row, { key, order })`, `self.ordered(attach)`, `self.ordered(over, attach)` |
-| list over an ordered member | the member's rows a screen loads more of, no store read | `self.list(name, ref.rows, { first })` |
+| list over an ordered member | the member's rows a screen loads more of, or reads whole; no store read | `self.list(name, ref.rows, { first })`; whole: `self.list(name, ref.rows)` |
 | cached table | a table's rows in memory, current after every adopted commit, in declared indexes, read synchronously (metadata, not content; section 10) | `self.cache(table, { columns?, indexes, ordered })` |
 | `cached` member | an owner's caches, read by other objects on the host inside step checks (sections 5, 6) | `cached(cachedFacts({ ... }))`; `tx.check((read) => read(ref.facts))` |
 | plugin database | derived data only: full-text search, caches (rebuilt, never synced) | a native opened by its owner |
@@ -2305,6 +2342,27 @@ range is in that commit's frame (no cap: what a commit reads follows what it wro
 - **The end** is set by the first run (with more than `first` rows: the `first`-th row's position; else none) and by
   `more` (the next `first` rows behind it, the end moved to the last of them, or gone when none follows); deleting or
   moving the row it was taken from changes nothing.
+- **A list read whole** (ERNDL-1411): `self.list(name, source)` without options, over a named query or an ordered member
+  (below), returns `WholeList<T>`, `{ value }`: a list that never has an end, so every row from its first value,
+  `moreAfter` always false, and no `more` (nothing lies behind it; the type has none, so nothing can ask for a page).
+  Written as a number (`{ first: Number.MAX_SAFE_INTEGER }`) the same list would carry a page size that means "no page",
+  and a SQL window's page arithmetic would leave the safe integers. Options given must hold `first`, a positive integer:
+  `{}` is refused naming both forms (`{ first: n } is a positive integer; omit the options for a whole list`), in a
+  reload's staging too. Everything else is a list's: its value is a `listOf` member's, it backs only a followed member,
+  runs only while followed, follows each commit by the rows it wrote, keeps its rows through a failure and heals, and
+  moves across restarts. Its object keeps no end for it, both ways, from its declaration (whatever follows: no value
+  yet, never followed, a failed first read): it always opens whole (an end kept by paged code before it, a reload from
+  `{ first }` to whole, is forgotten, since opening through it would show the rows through that end only), and a paged
+  successor (a reload to `{ first }`) opens a first page, not every row through "no end": a page size asked for is
+  shown. **Its cost over a named query** is a paged list's after `more` loaded every row, a state any list may reach:
+  its first run reads every matching row (`LIMIT -1`, as a run through an end does); a commit follows its written rows
+  by key (one keyed statement per written row, never the list's length); a write that names no row, or more written rows
+  in one step than the follow takes (`max(8, rows / 8)`, "One read, a window" below), runs it whole, as it runs any
+  window through its end. Its memory is every row it holds (stored, keyed and decoded): about 0.5 KiB a row of two or
+  three columns read (`benchmarks.md`, "Lists over an ordered source": 479.5 KiB a list at 1,000 rows, 106.8 KiB at 150
+  rows), more for wider rows; its named query has a plan test as every named query does (section 10). Over an ordered
+  member it holds references to the provider's rows (or, with `project`, its own projections). A live query keeps its
+  required `first`: it runs again whole on every commit that can change it, and the bound is what keeps that cheap.
 - **One read, a window** (`store/window.ts`): its first run reads `first + 1` rows. A commit that writes a table the
   query uses follows its written rows: per written row, the query's own statement restricted to the rows it pairs
   with (`ReadPlan.paired`: `t.key = ?`, or the joined columns, through the end, no order), applied to the rows the
@@ -2407,12 +2465,13 @@ range is in that commit's frame (no cap: what a commit reads follows what it wro
   and windows shared by readers of the same target (ERNDL-1176) are carry-over
   (`slices.md`).
 
-**Lists over an ordered source** (ERNDL-1317; D231, D232; `host/ordered-source.ts`, `ordered-member.ts`,
-`ordered-window.ts`, `ordered-list.ts`, `sorted-splices.ts`). Problem: rows that live in memory (the things layer's
-access index: who sees what, computed there) cannot be a named query, and paging them by SQL over the index's ids
-restarts every window at each change of the visible set (x-lists' bench: 150 loaded rows back to 50 after one Read
-granted; 30 SQL restarts for 30 screens), while a second implementation of lists in the index would copy every rule
-below. So Chord lists read an ordered member:
+**Lists over an ordered source** (ERNDL-1317; decisions.md "Lists over an ordered source"; `host/ordered-source.ts`,
+`ordered-member.ts`, `ordered-window.ts`, `ordered-list.ts`, `sorted-splices.ts`; read whole: ERNDL-1411). Problem:
+rows that live in memory (the things layer's access index: who sees what, computed there) cannot be a named query, and
+paging them by SQL over the index's ids restarts every window at each change of the visible set (x-lists' bench: 150
+loaded rows back to 50 after one Read granted; 30 SQL restarts for 30 screens), while a second implementation of lists
+in the index would copy every rule below. So Chord lists read an ordered member (paged, or whole:
+`self.list("things", rows)`):
 
 ```ts
 export const ThingRows = ordered(ThingRow, { key: ["thing"], order: ["hidden", "name"] });
@@ -2550,26 +2609,29 @@ host.serve(ThingsList, ({ workspace, view }, principal, _admitted, self) => {
   checks): a registry value's new value is mostly a new runtime of the same rows, which should keep a list's end rather
   than start it again. Example 96.
 - **The window** (one per list, `ordered-window.ts`): the source's rows from the start of the order through the end, a
-  position (the end row's values of the effective order, `OrderedEnd`), or all rows while it has none. The first value
-  is a first page (`first` rows, the end at the last of them when more rows follow) or, opening through a kept end, the
-  rows through it exactly (a binary search; the kept end is the window's end from the start, also while its first value
-  has not come or failed); then the pages of the requests carried over, all at once (the count through them, one slice:
-  one copy whatever the number of pages; each request served, also past the source's end). **A change:** the source's
-  splices are walked as far as the new rows, sorted, can still reach the window: the walk stops at an unchanged row
-  behind the window's rows that no splice took out (every later row sorts after it, past the end), or at a row put in
-  past the end once no later splice can take a window row out (a removal that crosses the end lets a splice where it
-  stopped still reach the window: `b, c` out of `a b | c d` and `aa` in where `c` was joins). Each splice is clipped to
-  the window (the rows it takes out before the window's length; the rows it puts in at or before the end, a sorted run,
-  so its front; a splice behind the window's rows puts them in at its length), and within a splice the rows of a key it
-  takes out and puts back that keep their order send their own diff at `["rows", i]` (the SQL list's rule,
-  `list-ops.ts`); the window's rows are one flat copy when a splice reached it (D70's one O(n) term), none otherwise: a
-  change outside the window walks no window row and costs at most two splice visits and at most one row comparison: none
-  for a no-op, one for a single run or a change wholly behind the window (two for a run at its length and another behind
-  it), copies nothing and sends nothing (at most `["s", ["moreAfter"], v]`). **`moreAfter` is exact:** rows follow the
-  window's rows in the source now. **`more`** takes `first` rows behind the end from the source's current rows at its
-  call, in a batch of its own (`batch.within`), the end moved to the last of them or gone when none follows (also with
-  no row behind it: rows arriving later then join); there is no load, so its place among the commits is its call (D77)
-  by construction, and two calls in one turn are two pages.
+  position (the end row's values of the effective order, `OrderedEnd`), or all rows while it has none. A whole list's
+  window (`self.list(name, ref.rows)`, "Lists" above) is the latter from its first value: its first page is every row
+  the source has, it never sets an end, and every splice reaches it, so rows join in front, between and behind; it is
+  asked for no page. Otherwise the first value is a first page (`first` rows, the end at the last of them when more rows
+  follow) or, opening through a kept end, the rows through it exactly (a binary search; the kept end is the window's end
+  from the start, also while its first value has not come or failed); then the pages of the requests carried over, all
+  at once (the count through them, one slice: one copy whatever the number of pages; each request served, also past the
+  source's end). **A change:** the source's splices are walked as far as the new rows, sorted, can still reach the
+  window: the walk stops at an unchanged row behind the window's rows that no splice took out (every later row sorts
+  after it, past the end), or at a row put in past the end once no later splice can take a window row out (a removal
+  that crosses the end lets a splice where it stopped still reach the window: `b, c` out of `a b | c d` and `aa` in
+  where `c` was joins). Each splice is clipped to the window (the rows it takes out before the window's length; the rows
+  it puts in at or before the end, a sorted run, so its front; a splice behind the window's rows puts them in at its
+  length), and within a splice the rows of a key it takes out and puts back that keep their order send their own diff at
+  `["rows", i]` (the SQL list's rule, `list-ops.ts`); the window's rows are one flat copy when a splice reached it (the
+  one O(n) term, "Lists" above), none otherwise: a change outside the window walks no window row and costs at most two
+  splice visits and at most one row comparison: none for a no-op, one for a single run or a change wholly behind the
+  window (two for a run at its length and another behind it), copies nothing and sends nothing (at most `["s",
+  ["moreAfter"], v]`). **`moreAfter` is exact:** rows follow the window's rows in the source now. **`more`** takes
+  `first` rows behind the end from the source's current rows at its call, in a batch of its own (`batch.within`), the
+  end moved to the last of them or gone when none follows (also with no row behind it: rows arriving later then join);
+  there is no load, so its place among the commits is its call (as for a SQL list's `more`, "Lists" above) by
+  construction, and two calls in one turn are two pages.
 - **The list** (`ordered-list.ts`) is read as a reader reads (`query-reader.ts`'s `Reader`, generic over what it reads:
   `GivenQuery` for a named query, `GivenOrdered` for an ordered member, no arguments): wanted at activation when
   something follows it, armed, paused and resumed as a named query's list, closed at its attempt's end. Its reference's
@@ -2599,9 +2661,11 @@ host.serve(ThingsList, ({ workspace, view }, principal, _admitted, self) => {
   for a change outside it, at most two splice visits and at most one row comparison: none for a no-op, one for a single
   run or a change wholly behind the window; per `more` one copy of the window's rows and a slice of the source's; per
   open list its window's rows (references to the source's rows, shared with the provider; over the owner's values, the
-  projections of its rows, its own) and its end. With `project`, a projection per value entering a window, per
-  comparison with an end (the first past it at a splice reaching past the window's last row) and per probe of a search
-  through a kept end. No store, no SQL, no index of keys. Measured: `benchmarks.md`, "Lists over an ordered source".
+  projections of its rows, its own) and its end. A whole list's window holds every row of the source, and every change
+  reaches it: one flat copy of its rows per change of the source's rows (the one O(n) term, "Lists" above, about 3 to
+  4.5 µs per 1,000 rows). With `project`, a projection per value entering a window, per comparison with an end (the
+  first past it at a splice reaching past the window's last row) and per probe of a search through a kept end. No store,
+  no SQL, no index of keys. Measured: `benchmarks.md`, "Lists over an ordered source".
 
 ### Followed members and demand (ERNDL-1242; decisions 138, 141; ERNDL-1180's option C)
 

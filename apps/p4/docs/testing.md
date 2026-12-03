@@ -8,10 +8,10 @@ its cause is known.
 
 p4 needs Node 26.3.1 or newer, tests included. On slayer the default `node` is 24:
 `export PATH=/home/badlogic/node-v26.11.1-linux-x64/bin:$PATH`. p4's base has no terminals yet: they come with the
-environments and terminals items ([ERNDL-1261 p4: environments
-reimplemented](https://linear.app/earendil/issue/ERNDL-1261), [ERNDL-1263 p4: terminals
-reimplemented](https://linear.app/earendil/issue/ERNDL-1263)), with pi-env's daemon. p3 builds that daemon today, and
-p4 will once those items bring it: a checkout builds it with Rust (`cargo`, on the `PATH` or in rustup's
+terminals item ([ERNDL-1263 p4: terminals reimplemented](https://linear.app/earendil/issue/ERNDL-1263)), with the
+machine's terminal host and pi-env's daemon (moved there from [ERNDL-1261 p4: environments
+reimplemented](https://linear.app/earendil/issue/ERNDL-1261)). p3 builds that daemon today, and
+p4 will once that item brings it: a checkout builds it with Rust (`cargo`, on the `PATH` or in rustup's
 `~/.cargo/bin`; https://rustup.rs), in `apps/p3` with `npm run build:daemon`, which p3's `npm test` runs first (a single
 test file run by hand needs it built once, and again after a change of `packages/env/daemon`). On slayer `cc` is a zig
 shim, whose linker warning ("ignoring deprecated linker optimization setting") each build prints:
@@ -157,9 +157,11 @@ and restarts nothing. Never edit the checkout's own base files in a test.
 6. **Counted work:** Chord counts its work as metrics (`chord.query.runs`, `chord.query.probes`, `chord.link.*`);
    assert them per common action through the in-memory telemetry adapter (the topology's `count`). Model
    (`test/topology.test.ts`): what a hold of a session's worker costs; p3's `apps/p3/test/topology.test.ts` has more
-   ("a rename runs only the reads that show the renamed session"). The things layer's access index counts its reads
-   (`things.access.reads`, pages) and their rows (`things.access.rows`): a cost that grows with the tree, not with the
-   change, shows in rows (`plugins/things/test/group-object.test.ts`, "what a group view costs").
+   ("a rename runs only the reads that show the renamed session"). The things layer's World counts its work: the views
+   it asks (`things.world.asks`), the answers and lists it computes (`things.world.computes`, `things.world.lists`), the
+   facts it patches by key (`things.world.patches`), the archived folds it reads (`things.world.archived`) and the
+   picker's reads (`things.picker.reads`): a cost that grows with the tree, not with the change, shows there
+   (`plugins/things/test/group-object.test.ts`, "what a group view costs").
 7. **GC:** every cache is a `WeakMap`, and nothing holds what it was keyed by; drop its owner, collect, assert the
    entry is gone (`collected` of `test/until.ts`):
 
@@ -213,7 +215,11 @@ real harness (its tools in a conversation, a model's answer, a restart) is teste
 `harnessWorld` (`plugins/harness/test/world.ts`: a worker host on a SQLite store with the things and harness plugins'
 worker facets, a fixture holding and session settings the test sets, a faux model-provider kind, `stop` and `at` for a
 worker restart), until [ERNDL-1331 p4: testHarness in /v1/testing for third-party plugins' harness
-parts](https://linear.app/earendil/issue/ERNDL-1331) brings `testHarness` to `/v1/testing`.
+parts](https://linear.app/earendil/issue/ERNDL-1331) brings `testHarness` to `/v1/testing`. A test that needs a model
+provider (a session's models, the model picker, a make's `model` requirement) makes one with
+`testModelProvider(server, { workspace, by, script? }, context)` (`/v1/testing`): a thing of the test kind
+`test-models.faux`, no sign-in, its two faux models (`faux-1`, `faux-thinking`) answering the script in turn; its plugin
+`TEST_MODEL_PROVIDER` is loaded with `testServer`'s `plugins` (`plugins/providers/test/testing.test.ts`).
 
 | Helper | What it is | Where |
 | --- | --- | --- |
@@ -301,6 +307,8 @@ names here the test files that cover it:
 | `plugins/layout/pane-chips.tsx`, `pane-splits.tsx`, `tab-bar.tsx`, `pane-drag.ts`, `contract.web.ts`, `web.tsx` | `plugins/layout/test/pane-layout.test.ts` (outside drags included); `messages.ts`: `messages.test.ts` |
 | `plugins/chrome/error-line.tsx`, `sign-out.ts` | `account-menu.test.ts`, `corner-button.test.ts`, `me-page.test.ts`, `page-sheets.test.ts` |
 | `plugins/chrome/contract.web.ts`, `web.tsx` | every chrome test (`chrome-page.ts`); `messages.ts`: `messages.test.ts` |
+| `plugins/environments/contract.worker.ts`, `worker.ts` | `plugins/environments/test/worker.test.ts` (`MachineEnvs` composed by kind, the machine part over real references) |
+| `plugins/environments/contract.web.ts`, `web.tsx` | `plugins/environments/test/web.test.ts` (This device's look, `useMachines` on the probe `test/plugins/machines-probe/`) |
 | `plugins/sign-in/contract.ts` | `plugins/sign-in/test/mine.test.ts`, `sign-out.test.ts` |
 | `plugins/sign-in/web.ts` | `plugins/chrome/test/me-page.test.ts` (the providers' titles on `/me`, in the reader's language) |
 | `src/api/v1/page-history.ts`, `route.ts`'s `startPageHistory` | `test/page-history.test.ts` (the owner) and `test/sheet.test.ts` (the stack of sheets in one entry); `sheet.test.ts`'s `startHistoryOf` case (the page's start keying the entry it settles on); in a browser `plugins/chrome/test/history-moves.test.ts` (every chrome flow's calls, end to end, made when asked); `test/release/release.test.ts` (one copy of the history's and the sheets' modules in the installed page) |
@@ -316,7 +324,7 @@ exist yet. `/v1/testing` brings the driver, so every plugin's page tests stand a
 ```ts
 // a plugin's page test: its own server, a browser signed in as Anna, one page at the phone's viewport
 const page = await openPage(
-	{ plugins: ["test/plugins/things-fixtures"], as: ANNA, viewport: PHONE, colorScheme: "dark" },
+	{ plugins: ["test/plugins/things-probe"], as: ANNA, viewport: PHONE, colorScheme: "dark" },
 	context,
 );
 try {
@@ -344,13 +352,12 @@ try {
   leaves the chrome out (`leaveOut: ["chrome"]`, on `openPage` as on `testServer`: built-in plugins left out by their
   directory's name, also from a `builtIn` root of the test's own; a name that is no directory discovery finds a plugin
   in is refused), since the page has one page root; the chrome's own tests load it.
-- **Lists in a page test:** until the things layer's World serves the lists ([ERNDL-1379 p4: the World: the things
-  layer's in-memory world serving every list](https://linear.app/earendil/issue/ERNDL-1379)), the test plugin
-  `test/plugins/things-fixtures/` serves every list object of `/v1` (`ThingsList`, ..., `PickerList`), `Locate` and
-  `WhoMay` from what a test writes through its `Fixtures` object (`server.host.root`), per list, params (`view` left
-  out) and caller (`callerKey`): `admit` (denied while unset), `rows` (sorted in the list's declared order, a change
-  spliced live), `locate`, `ticks`. The list hooks' own test, `plugins/things/test/lists-page.test.ts`, shows the
-  pattern.
+- **Lists in a page test:** a page test writes real data through the real things store and reads the lists, `Locate`
+  and `WhoMay` the things layer's World serves for them, as a Pi does: the shared page worlds build it
+  (`plugins/things/test/page-world.ts`'s `StoreWrites`: `thing`, `person`, `group`, `workspace`, `putIn`, `takeOut`,
+  `hide`, `tick`, `rename`; `test-app-page.ts` plants the test app's tree and its persons; `hooks-world.ts` for the
+  hooks probe), never per test and never a stand-in of a list: every list (the children and roots too, archived ones
+  included) is the World's. The list hooks' own test, `plugins/things/test/lists-page.test.ts`, shows the pattern.
 - **A plugin applied while the page is open** (a kind's page facet loading, a facet removed and restored): the test
   writes it into the server's user root (`server.userRoot`), waits until `server.plugins` marks it, then `apply`s,
   as `p4 apply` does. A user-root plugin imports nothing outside itself, so a directory plugin is copied there from
@@ -391,7 +398,7 @@ try {
   element, since the owner's Plugins chip arrives with its hold and moves the bar under a click at a measured point.
 - **A page hook's world:** `hooksWorld()` (`plugins/things/test/hooks-world.ts`) opens a page on the hooks probe
   (`test/plugins/hooks-probe/`: a kind with a state, a method and an event, and one hook per `?probe=`) with the
-  things fixtures and the recorder; it drops the page's links as a revoke would (`dropLinks`), so a reference loads
+  frames recorder; it drops the page's links as a revoke would (`dropLinks`), so a reference loads
   again after it was live, and with `scheduleLongTimers` holds the page's timers of 10 s and more for the test to see
   and fire (a lingering reference's release: its delay and the moment it is armed, never a wait of its length).
 - **Every case** looks at the phone's viewport (`PHONE`, 390x844, touch emulated) and the desktop's (`DESKTOP`,
