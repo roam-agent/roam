@@ -1,6 +1,6 @@
 {
 	"name": "@roam-agent/plus-cli",
-	"version": "0.2.59",
+	"version": "0.2.60",
 	"private": true,
 	"type": "module",
 	"description": "roam CLI surface: hub profile dispatch, shell completion, usage print, and TUI-only extensions (banner, vim, tab title, plain tool blocks, /cd) on top of the shared core in @roam-agent/plus. Builds the published roam npm artifact (roam bin).",
