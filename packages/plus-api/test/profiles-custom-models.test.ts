@@ -54,9 +54,21 @@ describe("materializeProfile auto custom-model classification", () => {
 			models: ["citauto-deepseek-v4.1-flash", "citauto-qwen3.8-flash", "glm-5.2"],
 		});
 		const models = readModelsJson("cit-llm").providers["qwen-token-plan-cn"].models;
+		// Unknown ids default to multimodal + reasoning (de90112b5; a profile's
+		// model-input.json overrides per model).
 		expect(models).toEqual([
-			{ id: "citauto-deepseek-v4.1-flash", name: "citauto-deepseek-v4.1-flash" },
-			{ id: "citauto-qwen3.8-flash", name: "citauto-qwen3.8-flash" },
+			{
+				id: "citauto-deepseek-v4.1-flash",
+				name: "citauto-deepseek-v4.1-flash",
+				input: ["text", "image"],
+				reasoning: true,
+			},
+			{
+				id: "citauto-qwen3.8-flash",
+				name: "citauto-qwen3.8-flash",
+				input: ["text", "image"],
+				reasoning: true,
+			},
 		]);
 		// The catalogue-known id must not be duplicated as a custom model.
 		expect(models.some((m: any) => m.id === "glm-5.2")).toBe(false);
@@ -73,7 +85,15 @@ describe("materializeProfile auto custom-model classification", () => {
 			models: ["my-model"],
 		});
 		const models = readModelsJson("cold").providers["my-custom"].models;
-		expect(models).toEqual([{ id: "my-model", name: "my-model", api: "openai-completions" }]);
+		expect(models).toEqual([
+			{
+				id: "my-model",
+				name: "my-model",
+				api: "openai-completions",
+				input: ["text", "image"],
+				reasoning: true,
+			},
+		]);
 	});
 
 	it("keeps builtin provider ids plain and only classifies unknown ones", () => {
@@ -87,7 +107,9 @@ describe("materializeProfile auto custom-model classification", () => {
 		const models = readModelsJson("builtin").providers.anthropic.models;
 		// Only the unknown id gets a definition; the builtin one stays out of
 		// models.json so pi's built-in entry (with full metadata) wins.
-		expect(models).toEqual([{ id: "claude-future-9", name: "claude-future-9" }]);
+		expect(models).toEqual([
+			{ id: "claude-future-9", name: "claude-future-9", input: ["text", "image"], reasoning: true },
+		]);
 	});
 
 	it("passes custom model entries through unchanged", () => {
@@ -105,9 +127,17 @@ describe("materializeProfile auto custom-model classification", () => {
 			models: ["glm-5.2", custom],
 		});
 		const models = readModelsJson("passthrough").providers["qwen-token-plan-cn"].models;
-		// Custom model entries are written verbatim.
+		// Declared fields pass through verbatim; input/reasoning defaults are
+		// filled in (de90112b5).
 		expect(models).toEqual([
-			{ id: "my-weird-model", name: "My Weird Model", api: "anthropic-messages", contextWindow: 12345 },
+			{
+				id: "my-weird-model",
+				name: "My Weird Model",
+				api: "anthropic-messages",
+				contextWindow: 12345,
+				input: ["text", "image"],
+				reasoning: true,
+			},
 		]);
 	});
 

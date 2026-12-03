@@ -20,6 +20,7 @@ import {
 	findProfile,
 	HUB_SUBCOMMANDS,
 	materializeProfile,
+	recordDirectoryProfile,
 	resolveLaunch,
 } from "@roam-agent/roam-hub";
 import { ENV_AGENT_DIR, getAgentDir } from "../../../coding-agent/src/config.ts";
@@ -141,6 +142,9 @@ export async function main(args: string[], options?: MainOptions) {
 			// registers them and pi can resolve them at run time.
 			const profileDir = materializeProfile(plan.name, withAutoCustomModels(profile, plan.name));
 			process.env[ENV_AGENT_DIR] = profileDir;
+			// Remember the profile for this directory: the next `roam` launch from
+			// here resolves to it ahead of the stored default (see resolveLaunch).
+			recordDirectoryProfile(process.cwd(), plan.name);
 		}
 	}
 

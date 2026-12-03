@@ -73,6 +73,10 @@ export interface Profile {
 export interface ProfilesData {
 	profiles: Record<string, Profile>;
 	default?: string;
+	/** Per-directory profile memory: absolute cwd -> the profile the last
+	 *  session launched from that directory used. Beats `default` at launch;
+	 *  entries naming a removed profile are ignored. */
+	directories?: Record<string, string>;
 }
 
 export interface AgentSettingsData {

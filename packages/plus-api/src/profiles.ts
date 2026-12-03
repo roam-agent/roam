@@ -6,8 +6,10 @@
  * bundling it here means an embedding host (e.g. a desktop app) delegates
  * profile management to roam-sdk instead of reimplementing the contract.
  *
- * Deliberately narrow: profiles.json CRUD, materialization, and the shared
- * constants. The materializer's write*File helpers stay internal
+ * Deliberately narrow: profiles.json CRUD, the per-directory profile memory
+ * (getDirectoryProfile/recordDirectoryProfile/resolveProfileForDirectory —
+ * the SDK form of the CLI's resolveLaunch precedence), materialization, and
+ * the shared constants. The materializer's write*File helpers stay internal
  * (materializeProfile is the unit), and hub's CLI command layer
  * (commands.ts/launch.ts) is not part of this surface.
  */
@@ -20,10 +22,12 @@ export {
 	clearDefaultProfile,
 	findProfile,
 	getDefaultProfileName,
+	getDirectoryProfile,
 	loadProfiles,
 	materializeProfile as hubMaterializeProfile,
 	modelId,
 	profileDirFor,
+	recordDirectoryProfile,
 	refreshSharedLinks,
 	removeProfile,
 	removeProfileDir,
@@ -36,7 +40,15 @@ export {
 	updateProfile,
 } from "@roam-agent/roam-hub";
 
-import { materializeProfile as hubMaterializeProfile, type Profile } from "@roam-agent/roam-hub";
+import * as path from "node:path";
+import {
+	getDefaultProfileName,
+	getDirectoryProfile,
+	materializeProfile as hubMaterializeProfile,
+	loadProfiles,
+	type Profile,
+	profileDirFor,
+} from "@roam-agent/roam-hub";
 import { withAutoCustomModels } from "../../plus/src/hub/custom-models.ts";
 
 // Unknown plain model ids are classified into custom model definitions at
@@ -44,4 +56,24 @@ import { withAutoCustomModels } from "../../plus/src/hub/custom-models.ts";
 // packages/plus/src/hub/custom-models.ts for why.
 export function materializeProfile(name: string, profile: Profile): string {
 	return hubMaterializeProfile(name, withAutoCustomModels(profile, name));
+}
+
+/** The profile a session started from `cwd` should run under: the directory's
+ *  remembered profile (the one its last session used), else the stored
+ *  default, else undefined (plain pi) — resolveLaunch's precedence without
+ *  the CLI's `--as` flag, for hosts picking a profile themselves. */
+export function resolveProfileForDirectory(cwd: string): string | undefined {
+	return getDirectoryProfile(cwd) ?? getDefaultProfileName();
+}
+
+/** The stored profile whose materialized dir is `agentDir`, or undefined when
+ *  agentDir is not a profile dir (a custom or the plain agent dir). Lets
+ *  session creation record the directory memory for the profile it runs
+ *  under without the host passing the name twice. */
+export function profileNameForAgentDir(agentDir: string): string | undefined {
+	const resolved = path.resolve(agentDir);
+	for (const name of Object.keys(loadProfiles().profiles)) {
+		if (path.resolve(profileDirFor(name)) === resolved) return name;
+	}
+	return undefined;
 }

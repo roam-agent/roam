@@ -42,6 +42,7 @@ import {
 	getContextFloorTokens,
 	getContextWindowCapTokens,
 	getDefaultProfileName,
+	getDirectoryProfile,
 	getMcpConfigPaths,
 	installPackage,
 	listMcpCredentials,
@@ -55,12 +56,15 @@ import {
 	materializeProfile,
 	plusSdkExtensionFactories,
 	profileDirFor,
+	profileNameForAgentDir,
 	readRoamSettings,
+	recordDirectoryProfile,
 	removeMcpServer,
 	removePackage,
 	removeProfile,
 	removeProfileDir,
 	renameProfile,
+	resolveProfileForDirectory,
 	SettingsManager,
 	setAutoCompactThresholdPercent,
 	setContextFloorTokens,
@@ -221,6 +225,11 @@ describe("profile management surface", () => {
 		]) {
 			expect(typeof fn).toBe("function");
 		}
+		// Directory memory: behavior covered by test/directory-profiles.test.ts.
+		expect(typeof getDirectoryProfile).toBe("function");
+		expect(typeof recordDirectoryProfile).toBe("function");
+		expect(typeof resolveProfileForDirectory).toBe("function");
+		expect(typeof profileNameForAgentDir).toBe("function");
 		expect(typeof AGENT_DIR).toBe("string");
 		expect(THINKING_LEVELS).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 	});

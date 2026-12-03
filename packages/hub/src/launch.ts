@@ -1,4 +1,4 @@
-import { getDefaultProfileName, loadProfiles } from "./profiles.ts";
+import { getDefaultProfileName, getDirectoryProfile, loadProfiles } from "./profiles.ts";
 
 /** How the CLI should launch: under a materialized profile dir, or plain pi. */
 export type LaunchPlan =
@@ -15,12 +15,15 @@ function unknownProfile(name: string): Error {
  * Resolve how a pi invocation should launch:
  * - `--as <name>` / `--as=<name>` selects a profile (flag is stripped
  *   from the args passed through to pi)
+ * - otherwise the profile remembered for `cwd` applies (the one the last
+ *   session launched from that directory used), when it still exists
  * - otherwise the stored default profile applies, when set
  * - otherwise the invocation runs as plain pi
  *
- * Throws when the requested/default profile does not exist.
+ * Throws when the requested `--as`/default profile does not exist; a stale
+ * directory memory falls through instead.
  */
-export function resolveLaunch(args: string[]): LaunchPlan {
+export function resolveLaunch(args: string[], cwd: string = process.cwd()): LaunchPlan {
 	let name: string | undefined;
 	const remaining: string[] = [];
 	for (let i = 0; i < args.length; i++) {
@@ -42,6 +45,9 @@ export function resolveLaunch(args: string[]): LaunchPlan {
 		}
 	}
 
+	if (name === undefined) {
+		name = getDirectoryProfile(cwd);
+	}
 	if (name === undefined) {
 		name = getDefaultProfileName(); // undefined when unset (plain pi)
 	}

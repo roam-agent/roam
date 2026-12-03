@@ -151,6 +151,7 @@ import {
 	registerUserHooks,
 	registerWebSearch,
 } from "../../plus/src/extensions/index.ts";
+import { profileNameForAgentDir, recordDirectoryProfile } from "./profiles.ts";
 
 /**
  * Hidden roam extension factories for non-TUI (SDK) hosts: the same
@@ -292,6 +293,17 @@ export interface CreatePlusAgentSessionOptions extends CreateAgentSessionOptions
 	onError?: (error: ExtensionError) => void;
 }
 
+// Per-directory profile memory, same contract as the roam CLI launch
+// (packages/plus-cli/src/coding-agent/main.ts): a session created under a
+// materialized profile dir records cwd -> profile, so the next session
+// started from that directory resolves back to it (resolveProfileForDirectory).
+// Session replacements (/cd, /new) do not re-record, mirroring the CLI,
+// which records at launch only.
+function recordDirectorySession(cwd: string, agentDir: string): void {
+	const profileName = profileNameForAgentDir(agentDir);
+	if (profileName) recordDirectoryProfile(cwd, profileName);
+}
+
 /**
  * Create an AgentSession with the roam layer and extensions, for hosts
  * that embed pi in-process instead of running the `roam` CLI.
@@ -313,6 +325,7 @@ export async function createPlusAgentSession(
 	setDefaultSessionInteractive(interactive ?? ui !== undefined);
 	const cwd = options.cwd ?? process.cwd();
 	const agentDir = options.agentDir ?? getAgentDir();
+	recordDirectorySession(cwd, agentDir);
 	const settingsManager = options.settingsManager ?? SettingsManager.create(cwd, agentDir);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd,
@@ -446,6 +459,7 @@ export async function createPlusAgentSessionRuntime(
 
 	const cwd = options.cwd ?? process.cwd();
 	const agentDir = options.agentDir ?? getAgentDir();
+	recordDirectorySession(cwd, agentDir);
 	const sessionInteractive = options.interactive ?? options.ui !== undefined;
 	// Process-wide default first: the runtime creates further SessionManagers on
 	// `/new`, `/cd`, fork and clone that no option of ours reaches.

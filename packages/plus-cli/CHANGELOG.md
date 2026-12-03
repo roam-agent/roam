@@ -4,6 +4,8 @@
 
 ### Added
 
+- Launches under a profile are recorded per working directory (`recordDirectoryProfile` at the point `PI_CODING_AGENT_DIR` is set), so the next plain `roam` from that directory reuses the profile its last session there ran under — resolution precedence is `--as` > directory memory > stored default > plain pi (see `@roam-agent/roam-hub`).
+
 - Hub profile commands classify `-m` model ids against pi's built-in catalog (`createHubUnknownModelChecker` in `src/coding-agent/hub-model-checker.ts`, built from `@earendil-works/pi-ai/providers/all` and injected into `dispatchHubCommand` for the `roam`/hub/profile aliases): unknown ids are stored as custom model definitions and materialized into the profile's `models.json` instead of failing at pi run time.
 
 - The diagram extension (`roam-diagram`, shared core `packages/plus/src/extensions/diagram/`) is registered in the `roam` CLI: `draw_diagram` renders node-edge graphs as box-drawing ASCII inline in the terminal (structured JSON spec, dependency-free layered layout, cycle-safe), and writes a standalone HTML/SVG file when given a `file` parameter.

@@ -366,6 +366,31 @@ describe("dispatchHubCommand", () => {
 		expect(fs.existsSync(hub.profileDirFor("new"))).toBe(true);
 	});
 
+	it("profile remove prunes directory memories of the profile", async () => {
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "add", "work", "-m", "m1"]);
+			hub.dispatchHubCommand(["profile", "add", "other", "-m", "m2"]);
+		});
+		hub.recordDirectoryProfile("/work/a", "work");
+		hub.recordDirectoryProfile("/work/b", "work");
+		hub.recordDirectoryProfile("/work/c", "other");
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "remove", "work"]);
+		});
+		expect(hub.loadProfiles().directories).toEqual({ "/work/c": "other" });
+	});
+
+	it("profile rename remaps directory memories to the new name", async () => {
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "add", "old", "-m", "m1"]);
+		});
+		hub.recordDirectoryProfile("/work/a", "old");
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "rename", "old", "new"]);
+		});
+		expect(hub.loadProfiles().directories).toEqual({ "/work/a": "new" });
+	});
+
 	it("profile default --built-in is now an unknown option (built-in profile removed)", () => {
 		expect(() => hub.dispatchHubCommand(["profile", "default", "--built-in"])).toThrow("unknown option '--built-in'");
 	});
@@ -652,5 +677,61 @@ describe("resolveLaunch", () => {
 		// Simulate the profile being deleted without clearing the default
 		fs.writeFileSync(process.env.PI_HUB_PROFILES_FILE as string, JSON.stringify({ profiles: {}, default: "work" }));
 		expect(() => hub.resolveLaunch([])).toThrow("Profile 'work' not found");
+	});
+
+	it("uses the directory's remembered profile over the default", async () => {
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "add", "a", "-m", "m1"]);
+			hub.dispatchHubCommand(["profile", "add", "b", "-m", "m2"]);
+			hub.dispatchHubCommand(["use", "a"]);
+		});
+		hub.recordDirectoryProfile("/work/x", "b");
+		expect(hub.resolveLaunch(["--version"], "/work/x")).toEqual({
+			kind: "profile",
+			name: "b",
+			remainingArgs: ["--version"],
+		});
+	});
+
+	it("remembers profiles per exact directory", async () => {
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "add", "work", "-m", "m1"]);
+		});
+		hub.recordDirectoryProfile("/work/x", "work");
+		expect(hub.resolveLaunch([], "/work/y")).toEqual({ kind: "plain", remainingArgs: [] });
+		expect(hub.resolveLaunch([], "/work/x/sub")).toEqual({ kind: "plain", remainingArgs: [] });
+	});
+
+	it("an explicit --as overrides the directory memory", async () => {
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "add", "a", "-m", "m1"]);
+			hub.dispatchHubCommand(["profile", "add", "b", "-m", "m2"]);
+		});
+		hub.recordDirectoryProfile("/work/x", "b");
+		expect(hub.resolveLaunch(["--as", "a"], "/work/x")).toEqual({
+			kind: "profile",
+			name: "a",
+			remainingArgs: [],
+		});
+	});
+
+	it("falls back to the default when the remembered profile no longer exists", async () => {
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "add", "work", "-m", "m1"]);
+			hub.dispatchHubCommand(["use", "work"]);
+		});
+		hub.recordDirectoryProfile("/work/x", "ghost");
+		expect(hub.resolveLaunch([], "/work/x")).toEqual({ kind: "profile", name: "work", remainingArgs: [] });
+	});
+
+	it("recordDirectoryProfile stores the cwd -> profile mapping once", async () => {
+		await capture(() => {
+			hub.dispatchHubCommand(["profile", "add", "work", "-m", "m1"]);
+		});
+		hub.recordDirectoryProfile("/work/x", "work");
+		hub.recordDirectoryProfile("/work/x", "work");
+		expect(hub.getDirectoryProfile("/work/x")).toBe("work");
+		expect(hub.getDirectoryProfile("/work/y")).toBeUndefined();
+		expect(hub.loadProfiles().directories).toEqual({ "/work/x": "work" });
 	});
 });

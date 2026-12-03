@@ -39,6 +39,14 @@ await session.prompt("Review this repository");
   `materializeProfile/removeProfileDir/profileDirFor/AGENT_DIR/
   syncProfilePackagesToSource` for the per-profile agent dirs. Hosts get the
   exact contract the `roam` CLI dispatches instead of reimplementing it.
+  The per-directory profile memory acts the same as the CLI launch: a host
+  resolves the profile for a new session with
+  `resolveProfileForDirectory(cwd)` (directory memory > stored default >
+  plain pi, i.e. `resolveLaunch` without `--as`), and `createPlusAgentSession`
+  / `createPlusAgentSessionRuntime` record `cwd -> profile` automatically
+  when their `agentDir` is a materialized profile dir
+  (`getDirectoryProfile/recordDirectoryProfile/profileNameForAgentDir` are
+  exported for hosts managing the memory themselves).
 - The roam context settings ship as a library: `readRoamSettings/updateRoamSettings`
   and the `get/setAutoCompactThresholdPercent`, `get/setContextFloorTokens`,
   `get/setContextWindowCapTokens` helpers (plus formatters/parsers) manage the

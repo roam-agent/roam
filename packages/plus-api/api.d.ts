@@ -668,6 +668,10 @@ export interface Profile {
 export interface ProfilesData {
 	profiles: Record<string, Profile>;
 	default?: string;
+	/** Per-directory profile memory: absolute cwd -> the profile the last
+	 *  session launched from that directory used. Beats `default` at launch;
+	 *  entries naming a removed profile are ignored. */
+	directories?: Record<string, string>;
 }
 
 export interface AgentSettingsData {
@@ -709,6 +713,20 @@ export declare function removeProfile(name: string): void;
 export declare function removeProfileModel(name: string, model: string): string;
 export declare function renameProfile(oldName: string, newName: string): void;
 export declare function profileDirFor(name: string): string;
+/** The profile remembered for a working directory (the one the last session
+ *  launched from it used), or undefined when none was recorded or the
+ *  remembered profile no longer exists. */
+export declare function getDirectoryProfile(cwd: string): string | undefined;
+/** Remember `name` as the profile for `cwd`. Session creation calls this
+ *  automatically when its agentDir is a materialized profile dir; hosts only
+ *  need it to record choices made outside session creation. */
+export declare function recordDirectoryProfile(cwd: string, name: string): void;
+/** The profile a session started from `cwd` should run under: the directory's
+ *  remembered profile, else the stored default, else undefined (plain pi). */
+export declare function resolveProfileForDirectory(cwd: string): string | undefined;
+/** The stored profile whose materialized dir is `agentDir`, or undefined when
+ *  agentDir is not a profile dir. */
+export declare function profileNameForAgentDir(agentDir: string): string | undefined;
 export declare function materializeProfile(name: string, profile: Profile): string;
 /** Re-create the shared source→profile links (sessions, extensions, …) for an
  *  already-materialized profile dir. Link-only repair: unlike materializeProfile

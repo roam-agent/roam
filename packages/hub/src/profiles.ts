@@ -106,6 +106,29 @@ export function clearDefaultProfile(): void {
 	logger.debug(`clearDefaultProfile: wrote ${PROFILES_FILE}`);
 }
 
+/** The profile remembered for a working directory (the one the last session
+ *  launched from it used), or undefined when none was recorded or the
+ *  remembered profile no longer exists. Stale entries are ignored rather than
+ *  pruned here: this is a read path, and a re-added profile of the same name
+ *  revives the memory. */
+export function getDirectoryProfile(cwd: string): string | undefined {
+	const data = loadProfiles();
+	const name = data.directories?.[cwd];
+	if (!name || !data.profiles[name]) return undefined;
+	return name;
+}
+
+/** Remember `name` as the profile for `cwd`, so the next launch from that
+ *  directory resolves to it (see resolveLaunch). No-op when already recorded. */
+export function recordDirectoryProfile(cwd: string, name: string): void {
+	const data = loadProfiles();
+	if (data.directories?.[cwd] === name) return;
+	data.directories = data.directories || {};
+	data.directories[cwd] = name;
+	saveProfiles(data);
+	logger.debug(`recordDirectoryProfile: ${cwd} -> '${name}'`);
+}
+
 export function addProfile(name: string, profile: Profile): void {
 	const data = loadProfiles();
 	data.profiles[name] = profile;
@@ -132,6 +155,12 @@ export function removeProfile(name: string): void {
 	if (data.default === name) {
 		delete data.default;
 	}
+	if (data.directories) {
+		for (const [cwd, profileName] of Object.entries(data.directories)) {
+			if (profileName === name) delete data.directories[cwd];
+		}
+		if (Object.keys(data.directories).length === 0) delete data.directories;
+	}
 	saveProfiles(data);
 	logger.debug(`removeProfile: wrote ${PROFILES_FILE}`);
 }
@@ -148,6 +177,11 @@ export function renameProfile(oldName: string, newName: string): void {
 	delete data.profiles[oldName];
 	if (data.default === oldName) {
 		data.default = newName;
+	}
+	if (data.directories) {
+		for (const [cwd, profileName] of Object.entries(data.directories)) {
+			if (profileName === oldName) data.directories[cwd] = newName;
+		}
 	}
 	saveProfiles(data);
 }
