@@ -34,6 +34,12 @@
  *    EMPTY bracketed paste. On macOS that empty paste makes the editor read
  *    the clipboard itself (paths, image, text) — Claude Code's mechanism —
  *    via the image-paste-markers module's handleInput patch.
+ *
+ * 5. The startup header is roam's banner instead of pi's logo. Upstream paints
+ *    its own header before awaiting the managed rg/fd download and the session
+ *    rebind that finally lets an extension call setHeader, so the first launch
+ *    after an install or upgrade shows a pi-branded screen for as long as that
+ *    download takes. See ./startup-header.ts.
  */
 export * from "../../../../../coding-agent/src/modes/interactive/interactive-mode.ts";
 
@@ -50,6 +56,7 @@ import {
 	readClipboardImage,
 } from "../../../../../coding-agent/src/utils/clipboard-image.ts";
 import { registerImageMarker, transformImagePaths } from "./image-paste-markers.ts";
+import { getStartupHeader, type StartupHeaderFactory } from "./startup-header.ts";
 
 // Structural view of the private members the patch calls; the original method
 // is TS-private, so there is no public type to reference here.
@@ -57,9 +64,16 @@ interface StatusDisplaying {
 	showStatus(message: string): void;
 }
 
+// Structural view of the private members the startup-header patch uses; both
+// exist upstream but are TS-private.
+interface HeaderSetting {
+	shouldShowStartupHeader(): boolean;
+	setExtensionHeader(factory: StartupHeaderFactory | undefined): void;
+}
+
 const interactiveModePrototype = InteractiveMode.prototype as unknown as {
 	handleLoginCommand(this: StatusDisplaying, providerRef?: string): Promise<void>;
-};
+} & HeaderSetting;
 
 interactiveModePrototype.handleLoginCommand = async function handleLoginCommand(
 	this: StatusDisplaying,
@@ -68,6 +82,29 @@ interactiveModePrototype.handleLoginCommand = async function handleLoginCommand(
 	this.showStatus(
 		"Provider login moved: use 'roam profile add <name> -p <provider>' (or 'roam profile update <name> -t <key>').",
 	);
+};
+
+const originalShouldShowStartupHeader = interactiveModePrototype.shouldShowStartupHeader;
+
+/**
+ * Show roam's banner instead of pi's startup header, and show it before the
+ * first frame is drawn: upstream renders its header, then awaits the managed
+ * rg/fd download and the session rebind that lets the banner extension call
+ * setHeader, so a fresh install or upgrade paints pi for as long as that
+ * download takes (see ./startup-header.ts). Answering false here makes upstream
+ * take its own silenced branch, an empty Text in the header slot, and the next
+ * tick then fills that slot with the registered banner; the extension's
+ * session_start header replaces it the usual way.
+ */
+interactiveModePrototype.shouldShowStartupHeader = function shouldShowStartupHeader(this: HeaderSetting): boolean {
+	if (!originalShouldShowStartupHeader.call(this)) return false;
+	const factory = getStartupHeader();
+	if (!factory) return true;
+	// Runs after the current stack unwinds, i.e. after upstream assigned
+	// builtInHeader and queued requestRender's own next tick, which is later than
+	// this one: the banner is in place before anything renders.
+	process.nextTick(() => this.setExtensionHeader(factory));
+	return false;
 };
 
 // Structural view of what the handleClipboardPaste replacement reads from the

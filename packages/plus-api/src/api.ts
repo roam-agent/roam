@@ -466,6 +466,9 @@ export async function createPlusAgentSessionRuntime(
 	setDefaultSessionInteractive(sessionInteractive);
 	const initialSessionManager =
 		options.sessionManager ??
+		// The roam session overlay maps a profile-side directory onto the shared
+		// store (packages/plus/src/coding-agent/core/session-manager.ts), so this
+		// stays correct whether the host passes a profile dir or its own.
 		SessionManager.create(cwd, getDefaultSessionDir(cwd, agentDir), { interactive: sessionInteractive });
 
 	// Mirrors the CLI factory (coding-agent src/main.ts) trimmed to embedding

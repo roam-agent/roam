@@ -22,6 +22,12 @@ const KEY = {
 
 type RedoSnapshot = { text: string; cursor: Position };
 
+/** The editor's paste-marker registry, as it looks at runtime (`private` in TypeScript only). */
+interface PasteRegistry {
+	pastes: Map<number, string>;
+	pasteCounter: number;
+}
+
 export class VimEditor extends CustomEditor {
 	private modal = createModalState("insert");
 	private redoStack: RedoSnapshot[] = [];
@@ -159,9 +165,28 @@ export class VimEditor extends CustomEditor {
 	}
 
 	private applyEdit(text: string, cursor: Position): void {
-		this.setText(text);
+		this.setTextKeepingPastes(text);
 		this.restoreCursor(cursor);
 		this.tui.requestRender();
+	}
+
+	/**
+	 * Set the buffer text without dropping the paste markers it still holds.
+	 *
+	 * Every vim edit round-trips the buffer through setText(), and setText clears the
+	 * editor's paste registry (marker id -> pasted content) because it assumes the new
+	 * text brings its own markers. Markers left in the buffer then had nothing to expand
+	 * against, so a submitted prompt carried the literal placeholder instead of the pasted
+	 * text. The counter is restored too so a later paste cannot reuse an id an older marker
+	 * still points at.
+	 */
+	private setTextKeepingPastes(text: string): void {
+		const registry = this as unknown as PasteRegistry;
+		const pastes = new Map(registry.pastes);
+		const pasteCounter = registry.pasteCounter;
+		this.setText(text);
+		registry.pastes = pastes;
+		registry.pasteCounter = pasteCounter;
 	}
 
 	private redoSnapshot(): RedoSnapshot {

@@ -22,7 +22,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { CONFIG_DIR_NAME, ENV_AGENT_DIR, getAgentDir } from "../../../../coding-agent/src/config.ts";
+import { CONFIG_DIR_NAME, ENV_AGENT_DIR, ENV_SESSION_DIR, getAgentDir } from "../../../../coding-agent/src/config.ts";
 import { resolvePath } from "../../../../coding-agent/src/utils/paths.ts";
 import { stripBom } from "../../../../coding-agent/src/utils/text.ts";
 
@@ -107,6 +107,34 @@ export function getBaseAgentDir(agentDir?: string): string | undefined {
 export function getBaseSettingsPath(agentDir?: string): string | undefined {
 	const baseDir = getBaseAgentDir(agentDir);
 	return baseDir ? join(baseDir, "settings.json") : undefined;
+}
+
+/**
+ * The agent dir whose `sessions` child is this process's session store: the hub
+ * base agent dir when running under a materialized profile, else the process's
+ * own agent dir. Sessions are shared storage — a profile holds settings,
+ * credentials and package checkouts, never its own history — so the
+ * `--<cwd>--` partition tree lives here and every profile reads and writes the
+ * same one. The `getDefaultSessionDir` export of ./session-manager.ts resolves
+ * partitions from here, so callers (plus-api, `/cd`) need no agent-dir argument
+ * to land on the shared store.
+ */
+export function getSessionsAgentDir(): string {
+	return getBaseAgentDir() ?? getAgentDir();
+}
+
+/**
+ * Root of the session store. Precedence, stated once: an explicit session dir
+ * wins (`--session-dir` reaches the session APIs as an argument, so here only
+ * the process-wide environment form is read); otherwise the store is
+ * `<sessions agent dir>/sessions`. Never a symlink: hub used to link `sessions`
+ * into every profile dir, and re-linking it raced with already-running agents
+ * (ENOENT on their append-only writes).
+ */
+export function getSessionsRootDir(): string {
+	const explicit = process.env[ENV_SESSION_DIR]?.trim();
+	if (explicit) return resolvePath(explicit);
+	return join(getSessionsAgentDir(), "sessions");
 }
 
 function isMergeableObject(value: unknown): value is Record<string, unknown> {

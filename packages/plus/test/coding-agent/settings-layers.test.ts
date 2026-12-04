@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let fakeHome: string;
 
@@ -59,6 +59,14 @@ function readJson(file: string): Record<string, unknown> {
 }
 
 const asBoolean = (value: unknown) => (typeof value === "boolean" ? value : undefined);
+
+// A hub launch pins these, and the base-dir marker decides whether the plain
+// install's settings join the layers: clear them before every case so the suite
+// reads the same whether or not it runs inside a profiled session.
+beforeEach(() => {
+	delete process.env[ENV_AGENT_DIR];
+	delete process.env[ENV_BASE_AGENT_DIR];
+});
 
 afterEach(() => {
 	delete process.env[ENV_AGENT_DIR];

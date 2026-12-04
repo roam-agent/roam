@@ -59,7 +59,7 @@ describe("registerUserHooks wiring", () => {
 		fireCalls.length = 0;
 		const { fire } = harness();
 		fire({ type: "agent_settled" }, { mode: "rpc" } as ExtensionContext);
-		assert.deepEqual(fireCalls, [{ event: "Stop", fields: { mode: "rpc", cwd: undefined } }]);
+		assert.deepEqual(fireCalls, [{ event: "Stop", fields: { mode: "rpc", cwd: undefined, aborted: undefined } }]);
 		fire({ type: "tool_execution_start", toolCallId: "c1", toolName: "ask_user", args: {} }, {
 			mode: "tui",
 		} as ExtensionContext);
@@ -73,7 +73,9 @@ describe("registerUserHooks wiring", () => {
 		fireCalls.length = 0;
 		const { fire } = harness();
 		fire({ type: "agent_settled" }, { mode: "rpc", cwd: "/tmp/project" } as ExtensionContext);
-		assert.deepEqual(fireCalls, [{ event: "Stop", fields: { mode: "rpc", cwd: "/tmp/project" } }]);
+		assert.deepEqual(fireCalls, [
+			{ event: "Stop", fields: { mode: "rpc", cwd: "/tmp/project", aborted: undefined } },
+		]);
 	});
 
 	it("tool_execution_start fires PreToolUse with tool_name and toolName", () => {
@@ -92,6 +94,13 @@ describe("registerUserHooks wiring", () => {
 		fireCalls.length = 0;
 		const { fire } = harness();
 		fire({ type: "agent_settled" });
-		assert.deepEqual(fireCalls, [{ event: "Stop", fields: { mode: undefined, cwd: undefined } }]);
+		assert.deepEqual(fireCalls, [{ event: "Stop", fields: { mode: undefined, cwd: undefined, aborted: undefined } }]);
+	});
+
+	it("reports on Stop whether the run was aborted", () => {
+		fireCalls.length = 0;
+		const { fire } = harness();
+		fire({ type: "agent_settled", aborted: true });
+		assert.deepEqual(fireCalls, [{ event: "Stop", fields: { mode: undefined, cwd: undefined, aborted: true } }]);
 	});
 });

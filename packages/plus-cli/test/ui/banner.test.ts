@@ -1,6 +1,7 @@
 /**
  * Tests for plus/src/coding-agent/ui/banner.ts — the ROAM welcome banner tiers,
- * path truncation, extension naming, and the render cache.
+ * path truncation, extension naming, the render cache, and the pre-extension
+ * startup header.
  */
 
 import assert from "node:assert/strict";
@@ -9,7 +10,13 @@ import { describe, it } from "vitest";
 import { VERSION } from "../../../coding-agent/src/config.ts";
 import type { Theme } from "../../../coding-agent/src/modes/interactive/theme/theme.ts";
 import type { BannerInfo } from "../../src/coding-agent/ui/banner.ts";
-import { BannerComponent, extensionDisplayName, PLUS_VERSION, truncatePath } from "../../src/coding-agent/ui/banner.ts";
+import {
+	BannerComponent,
+	createStartupHeader,
+	extensionDisplayName,
+	PLUS_VERSION,
+	truncatePath,
+} from "../../src/coding-agent/ui/banner.ts";
 
 /** Identity-passing theme: render output stays plain text for easy assertions. */
 const fakeTheme = {
@@ -228,5 +235,33 @@ describe("render cache", () => {
 		const first = component.render(80, fakeTheme);
 		component.invalidate();
 		assert.notEqual(component.render(80, fakeTheme), first);
+	});
+});
+
+describe("startup header (before extensions load)", () => {
+	it("renders the roam banner with no pi startup header", () => {
+		const lines = createStartupHeader()(undefined as never, fakeTheme)
+			.render(100)
+			.map((l) => stripTerminalSequences(l));
+
+		assert.ok(lines.some((l) => l.includes(`roam agent v${PLUS_VERSION}`)));
+		assert.ok(lines.some((l) => l.includes("|_|")));
+		assert.ok(lines.some((l) => l.includes("Welcome back!")));
+		// pi's own header is the whole point: none of its text may reach the screen.
+		for (const pi of ["Welcome to pi", "Pi can explain", `pi v${VERSION}`]) {
+			assert.ok(!lines.some((l) => l.includes(pi)), `startup banner must not show "${pi}"`);
+		}
+	});
+
+	it("has no model line, which needs a session", () => {
+		const header = createStartupHeader()(undefined as never, fakeTheme);
+		assert.ok(
+			!header
+				.render(100)
+				.map((l) => stripTerminalSequences(l))
+				.some((l) => l.includes("test-model")),
+		);
+		header.invalidate();
+		assert.ok(header.render(40).length > 0, "narrow terminals still get a banner");
 	});
 });

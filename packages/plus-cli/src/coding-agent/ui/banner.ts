@@ -18,7 +18,9 @@
  *
  * Registered as a hidden inline extension from the plus main wrapper
  * (MainOptions.extensionFactories); setHeader replaces pi's built-in startup
- * header, so no settings changes are needed.
+ * header, so no settings changes are needed. `createStartupHeader` below is the
+ * same banner for the window before extensions load, where pi's own header would
+ * otherwise show.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -32,6 +34,7 @@ import type {
 	SessionStartEvent,
 } from "../../../../coding-agent/src/core/extensions/types.ts";
 import type { Theme } from "../../../../coding-agent/src/modes/interactive/theme/theme.ts";
+import type { StartupHeaderFactory } from "../../../../plus/src/coding-agent/modes/interactive/startup-header.ts";
 
 const SKILLS_MAX_ROWS = 6;
 /** Below this render width the banner degrades to the centered compact box. */
@@ -601,4 +604,38 @@ export function registerBanner(pi: ExtensionAPI): void {
 			},
 		}));
 	});
+}
+
+/**
+ * The banner roam mounts before extensions load, through plus's startup-header
+ * seam (packages/plus/src/coding-agent/modes/interactive/startup-header.ts).
+ * Without it the first launch after an install or upgrade shows pi's own startup
+ * header while interactive mode awaits the managed rg/fd download. Same box as
+ * the session_start banner, built from what is knowable without a session: the
+ * working directory, the skills and extensions found on disk, the version line.
+ * Discovery runs when the header is built, so non-interactive commands pay
+ * nothing. The model and `resumed` lines arrive with the extension's header,
+ * which replaces this one.
+ */
+export function createStartupHeader(): StartupHeaderFactory {
+	return (_tui, theme) => {
+		const cwd = process.cwd();
+		const banner = new BannerComponent({
+			model: () => undefined,
+			cwd: tildeHome(cwd),
+			resumed: undefined,
+			title: () => undefined,
+			skills: discoverSkills(cwd),
+			extensions: discoverExtensions(cwd),
+			full: true,
+		});
+		return {
+			render(width: number): string[] {
+				return banner.render(width, theme);
+			},
+			invalidate() {
+				banner.invalidate();
+			},
+		};
+	};
 }

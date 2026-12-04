@@ -8,6 +8,10 @@
  * ".pi", PI_-prefixed env vars, debug log path), so plus shares pi's config
  * and session layout.
  *
+ * Also shadows getSessionsDir: session transcripts are shared storage, so the
+ * store is the base agent dir's `sessions` tree (see ./profile-settings.ts
+ * getSessionsRootDir), never a link inside the profile dir.
+ *
  * Also shadows the package-asset directory getters: the compiled roam bundles
  * (packages/plus-cli/dist/npm/, packages/plus-api/dist/npm/) ship their assets
  * directly in the package root (modes/, core/) rather than in a src/ or dist/
@@ -24,9 +28,21 @@ import {
 	getInteractiveAssetsDir as upstreamGetInteractiveAssetsDir,
 	getThemesDir as upstreamGetThemesDir,
 } from "../../../../coding-agent/src/config.ts";
+import { getSessionsRootDir } from "./profile-settings.ts";
 
 export const APP_NAME: string = "roam";
 export const APP_TITLE: string = "roam";
+
+/**
+ * Session store root, shadowing upstream's `<agent dir>/sessions`. Upstream
+ * uses this for its no-argument session listing, so a profile run sees the
+ * shared history instead of the (now never created) profile-side copy. Every
+ * other session path is routed by ./session-manager.ts, which also honours a
+ * per-call `--session-dir`; this getter cannot know about those.
+ */
+export function getSessionsDir(): string {
+	return getSessionsRootDir();
+}
 
 /** True when running from the staged bundle, whose package root has neither src/ nor dist/. */
 function isStagedBundle(): boolean {

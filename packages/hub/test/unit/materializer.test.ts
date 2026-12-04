@@ -6,11 +6,16 @@ import type { Profile } from "../../src/types.ts";
 
 let tmpDir: string;
 let agentDir: string;
+let savedBaseAgentDir: string | undefined;
 let mat: typeof import("../../src/materializer.ts");
 
 function setup() {
 	vi.resetModules();
 	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-hub-mat-test-"));
+	// A profiled developer session exports the install's agent dir; without this a
+	// sessions relocation would land there instead of in the test's agent dir.
+	savedBaseAgentDir = process.env.ROAM_BASE_AGENT_DIR;
+	delete process.env.ROAM_BASE_AGENT_DIR;
 	process.env.PI_HUB_PI_DIR = tmpDir;
 	process.env.PI_HUB_PROFILES_FILE = path.join(tmpDir, "profiles.json");
 	process.env.PI_HUB_DIR = path.join(tmpDir, "pi-hub");
@@ -29,6 +34,8 @@ function teardown() {
 	delete process.env.PI_HUB_PROFILES_FILE;
 	delete process.env.PI_HUB_DIR;
 	delete process.env.PI_CODING_AGENT_DIR;
+	if (savedBaseAgentDir === undefined) delete process.env.ROAM_BASE_AGENT_DIR;
+	else process.env.ROAM_BASE_AGENT_DIR = savedBaseAgentDir;
 }
 
 const baseProfile: Profile = {
@@ -501,74 +508,162 @@ describe("materializeProfile", () => {
 
 	it("symlinks shared agent dirs and files into the profile dir", () => {
 		fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
+		fs.mkdirSync(path.join(agentDir, "npm"), { recursive: true });
 		fs.mkdirSync(path.join(agentDir, "sessions"), { recursive: true });
 		fs.writeFileSync(path.join(agentDir, "AGENTS.md"), "# agents");
 		const dir = mat.materializeProfile("work", baseProfile);
 
-		for (const name of ["extensions", "sessions", "AGENTS.md"]) {
+		for (const name of ["extensions", "npm", "AGENTS.md"]) {
 			const link = path.join(dir, name);
 			expect(fs.existsSync(link)).toBe(true);
 			expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
 			expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, name)));
 		}
+		// Sessions are not profile state: no link, no dir. The plus layer resolves
+		// them straight to the source agent dir; a link would be a path every
+		// launch rewrites while other agents may have it open.
+		expect(fs.existsSync(path.join(dir, "sessions"))).toBe(false);
+	});
+
+	it("unlinks a sessions link left by an earlier version", () => {
+		fs.mkdirSync(path.join(agentDir, "sessions"), { recursive: true });
+		fs.writeFileSync(path.join(agentDir, "sessions", "s.jsonl"), "{}\n");
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.symlinkSync(path.join(agentDir, "sessions"), path.join(dir, "sessions"), "junction");
+
+		mat.materializeProfile("work", baseProfile);
+
+		expect(fs.existsSync(path.join(dir, "sessions"))).toBe(false);
+		// The transcripts themselves belong to the source and must survive.
+		expect(fs.readFileSync(path.join(agentDir, "sessions", "s.jsonl"), "utf-8")).toBe("{}\n");
+	});
+
+	it("unlinks a sessions chain through another profile", () => {
+		// Chain profiles linked at their parent's `sessions` link. Dropping only the
+		// parent's would leave the child dangling, so both go; the transcripts stay.
+		fs.mkdirSync(path.join(agentDir, "sessions"), { recursive: true });
+		fs.writeFileSync(path.join(agentDir, "sessions", "s.jsonl"), "{}\n");
+		const profiles = path.join(tmpDir, "pi-hub", "profiles");
+		const parent = path.join(profiles, "parent");
+		const child = path.join(profiles, "child");
+		fs.mkdirSync(parent, { recursive: true });
+		fs.mkdirSync(child, { recursive: true });
+		fs.symlinkSync(path.join(agentDir, "sessions"), path.join(parent, "sessions"), "junction");
+		fs.symlinkSync(path.join(parent, "sessions"), path.join(child, "sessions"), "junction");
+
+		// Parent first: by the time the child is visited its link resolves to nothing.
+		mat.refreshSharedLinks(parent);
+		mat.refreshSharedLinks(child);
+
+		expect(fs.existsSync(path.join(parent, "sessions"))).toBe(false);
+		expect(fs.existsSync(path.join(child, "sessions"))).toBe(false);
+		expect(fs.existsSync(path.join(agentDir, "sessions", "s.jsonl"))).toBe(true);
+	});
+
+	it("relocates sessions to the install a nested launch belongs to", () => {
+		// `pi --as active -- hub run other`: hub's source agent dir is the active
+		// profile, while the transcripts of the install live where plus-cli left its
+		// marker. The adopted history follows the store, not the driving profile.
+		const install = fs.mkdtempSync(path.join(tmpDir, "install-"));
+		process.env.ROAM_BASE_AGENT_DIR = install;
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "other");
+		fs.mkdirSync(path.join(dir, "sessions", "--proj--"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "sessions", "--proj--", "s.jsonl"), "{}\n");
+
+		mat.refreshSharedLinks(dir);
+
+		expect(fs.existsSync(path.join(dir, "sessions"))).toBe(false);
+		expect(fs.existsSync(path.join(install, "sessions", "--proj--", "s.jsonl"))).toBe(true);
+		expect(fs.existsSync(path.join(agentDir, "sessions"))).toBe(false);
 	});
 
 	it("refreshes stale symlinks on re-materialization", () => {
-		fs.mkdirSync(path.join(agentDir, "sessions"), { recursive: true });
+		fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
 		const dir = mat.materializeProfile("work", baseProfile);
 		// Simulate a stale symlink pointing at a moved location
-		const sessionsLink = path.join(dir, "sessions");
-		fs.rmSync(sessionsLink);
-		fs.symlinkSync("/nonexistent-old-path", sessionsLink, "junction");
+		const extensionsLink = path.join(dir, "extensions");
+		fs.rmSync(extensionsLink);
+		fs.symlinkSync("/nonexistent-old-path", extensionsLink, "junction");
 
 		mat.refreshSharedLinks(dir);
-		expect(fs.realpathSync(sessionsLink)).toBe(fs.realpathSync(path.join(agentDir, "sessions")));
+		expect(fs.realpathSync(extensionsLink)).toBe(fs.realpathSync(path.join(agentDir, "extensions")));
 	});
 
 	it("replaces a stale copied dir with a symlink on re-materialization", () => {
-		fs.mkdirSync(path.join(agentDir, "sessions"), { recursive: true });
-		fs.writeFileSync(path.join(agentDir, "sessions", "shared.jsonl"), "{}");
+		fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
+		fs.writeFileSync(path.join(agentDir, "extensions", "shared.ts"), "// shared");
 		const dir = mat.materializeProfile("work", baseProfile);
 		// Simulate a leftover from a copy fallback: a real dir instead of a link
-		fs.rmSync(path.join(dir, "sessions"));
-		fs.mkdirSync(path.join(dir, "sessions"));
-		fs.writeFileSync(path.join(dir, "sessions", "stale-copy.jsonl"), "{}");
+		fs.rmSync(path.join(dir, "extensions"));
+		fs.mkdirSync(path.join(dir, "extensions"));
+		fs.writeFileSync(path.join(dir, "extensions", "stale-copy.ts"), "// stale");
 
 		mat.refreshSharedLinks(dir);
-		const link = path.join(dir, "sessions");
+		const link = path.join(dir, "extensions");
 		expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
-		expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, "sessions")));
-		expect(fs.existsSync(path.join(link, "shared.jsonl"))).toBe(true);
-		expect(fs.existsSync(path.join(link, "stale-copy.jsonl"))).toBe(false);
+		expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, "extensions")));
+		expect(fs.existsSync(path.join(link, "shared.ts"))).toBe(true);
+		expect(fs.existsSync(path.join(link, "stale-copy.ts"))).toBe(false);
 	});
 
 	it("links shared dirs even when the source dir does not exist yet (fresh machine)", () => {
-		// No ~/.pi/agent/sessions at materialization time: the link must still be
+		// No ~/.pi/agent/extensions at materialization time: the link must still be
 		// created, otherwise the first profile session diverges into a private
-		// profile dir the source-side SessionManager.listAll() never lists.
+		// profile dir the source-side loader never sees.
 		const dir = mat.materializeProfile("work", baseProfile);
-		const link = path.join(dir, "sessions");
+		const link = path.join(dir, "extensions");
 		expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
-		expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, "sessions")));
+		expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, "extensions")));
 		// Writes through the link must land in the shared source dir.
-		fs.mkdirSync(path.join(link, "--proj--"), { recursive: true });
-		fs.writeFileSync(path.join(link, "--proj--", "s.jsonl"), "{}");
-		expect(fs.existsSync(path.join(agentDir, "sessions", "--proj--", "s.jsonl"))).toBe(true);
+		fs.mkdirSync(path.join(link, "sub"), { recursive: true });
+		fs.writeFileSync(path.join(link, "sub", "e.ts"), "// e");
+		expect(fs.existsSync(path.join(agentDir, "extensions", "sub", "e.ts"))).toBe(true);
 	});
 
 	it("adopts a profile-private sessions dir into the source instead of deleting it", () => {
-		// Layout produced by the fresh-machine bug: the profile accumulated a
-		// real sessions dir while the source dir never existed. Re-materializing
-		// must move that content into the source and link, not rm -r it.
+		// Layout produced by the versions that linked (or copied) sessions, and by
+		// the fresh-machine bug where the profile accumulated a real sessions dir
+		// while the source never existed. Re-materializing must move that history
+		// into the source and leave no profile-side path behind.
 		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
 		fs.mkdirSync(path.join(dir, "sessions", "--proj--"), { recursive: true });
 		fs.writeFileSync(path.join(dir, "sessions", "--proj--", "only-copy.jsonl"), "{}");
 
 		mat.materializeProfile("work", baseProfile);
-		const link = path.join(dir, "sessions");
-		expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+
 		expect(fs.existsSync(path.join(agentDir, "sessions", "--proj--", "only-copy.jsonl"))).toBe(true);
-		expect(fs.existsSync(path.join(link, "--proj--", "only-copy.jsonl"))).toBe(true);
+		expect(fs.existsSync(path.join(dir, "sessions"))).toBe(false);
+	});
+
+	it("keeps a profile sessions copy when the source already holds that name", () => {
+		// Adoption must never overwrite a transcript: on a name conflict the
+		// profile copy stays (and the dir stays with it) for the user to merge.
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(path.join(dir, "sessions", "--proj--"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "sessions", "--proj--", "same.jsonl"), '{"profile":true}');
+		fs.mkdirSync(path.join(agentDir, "sessions", "--proj--"), { recursive: true });
+		fs.writeFileSync(path.join(agentDir, "sessions", "--proj--", "same.jsonl"), '{"source":true}');
+
+		mat.materializeProfile("work", baseProfile);
+
+		expect(fs.readFileSync(path.join(agentDir, "sessions", "--proj--", "same.jsonl"), "utf-8")).toBe(
+			'{"source":true}',
+		);
+		expect(fs.readFileSync(path.join(dir, "sessions", "--proj--", "same.jsonl"), "utf-8")).toBe('{"profile":true}');
+	});
+
+	it("leaves a sessions link that points outside the source alone", () => {
+		// A link the user made deliberately (a custom store) is not hub's to clear.
+		const custom = path.join(tmpDir, "my-sessions");
+		fs.mkdirSync(custom, { recursive: true });
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.symlinkSync(custom, path.join(dir, "sessions"), "junction");
+
+		mat.materializeProfile("work", baseProfile);
+
+		expect(fs.readlinkSync(path.join(dir, "sessions"))).toBe(custom);
 	});
 
 	it("shares mcp.json and mcp-auth.json from the source agent dir", () => {
@@ -606,6 +701,86 @@ describe("materializeProfile", () => {
 		} finally {
 			symlinkSpy.mockRestore();
 		}
+	});
+
+	/** Record every path a refresh removes, without changing behaviour. */
+	function spyOnRemovals(removed: string[]): () => void {
+		const realUnlink = fs.unlinkSync.bind(fs);
+		const realRm = fs.rmSync.bind(fs);
+		vi.spyOn(fs, "unlinkSync").mockImplementation((p) => {
+			removed.push(path.resolve(String(p)));
+			return realUnlink(p);
+		});
+		vi.spyOn(fs, "rmSync").mockImplementation((p, options) => {
+			removed.push(path.resolve(String(p)));
+			return realRm(p, options);
+		});
+		return () => vi.restoreAllMocks();
+	}
+
+	it("never unlinks a shared link path during refresh (concurrent pi keeps resolving it)", () => {
+		// The race: a profile launch refreshes links while another process (e.g. a
+		// desktop pi run) is writing through them. Removing the stale link before
+		// creating the new one made that path absent for a moment and surfaced as
+		// ENOENT opening a file under <profile>/extensions/....
+		fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
+		const dir = mat.materializeProfile("work", baseProfile);
+		const link = path.join(dir, "extensions");
+		fs.rmSync(link);
+		fs.symlinkSync(path.join(agentDir, "old-extensions"), link, "junction"); // stale target
+
+		const removed: string[] = [];
+		const restore = spyOnRemovals(removed);
+		try {
+			mat.refreshSharedLinks(dir);
+		} finally {
+			restore();
+		}
+
+		expect(removed).not.toContain(link);
+		expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, "extensions")));
+		// The new link was created under a temp name and renamed onto the final
+		// path, so nothing is left behind in the profile dir.
+		expect(fs.readdirSync(dir).filter((name) => name.includes(".link-"))).toEqual([]);
+	});
+
+	it("does not touch an already-correct link on re-materialization", () => {
+		// Materialization runs on every launch; the common case must be a no-op for
+		// the links, not a remove-and-recreate of a path others are using.
+		fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
+		fs.writeFileSync(path.join(agentDir, "extensions", "e.ts"), "// e\n");
+		const dir = mat.materializeProfile("work", baseProfile);
+		const link = path.join(dir, "extensions");
+
+		const removed: string[] = [];
+		const restore = spyOnRemovals(removed);
+		try {
+			mat.refreshSharedLinks(dir);
+			mat.refreshSharedLinks(dir);
+		} finally {
+			restore();
+		}
+
+		expect(removed).not.toContain(link);
+		expect(fs.readFileSync(path.join(link, "e.ts"), "utf-8")).toBe("// e\n");
+	});
+
+	it("flattens a link chained through another profile onto the source", () => {
+		// Nested launches make a profile's shared dirs point at the parent
+		// profile's dir; such a chain dangles once that profile is removed. A
+		// top-level refresh repoints it at the agent dir (under a nested launch
+		// the source is the parent dir, so the chain just built stays).
+		fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
+		const parent = mat.materializeProfile("parent", baseProfile);
+		const dir = mat.materializeProfile("chain", baseProfile);
+		const link = path.join(dir, "extensions");
+		fs.rmSync(link);
+		fs.symlinkSync(path.join(parent, "extensions"), link, "junction");
+
+		mat.refreshSharedLinks(dir);
+
+		expect(fs.readlinkSync(link)).toBe(path.join(agentDir, "extensions"));
+		expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, "extensions")));
 	});
 
 	it("adopts a profile-only mcp.json into the source instead of deleting it", () => {
@@ -652,18 +827,23 @@ describe("refreshSharedLinks self-link guard", () => {
 	it("is a no-op when AGENT_DIR equals the profile dir (nested launch)", async () => {
 		// Simulate a nested launch under a materialized profile: the child pi
 		// process inherits PI_CODING_AGENT_DIR=<profile dir>, so AGENT_DIR ===
-		// the dir being refreshed. Without the guard, removeStaleLink would
-		// delete the profile's real sessions dir mid-parent-run.
+		// the dir being refreshed. Without the guard, removeStaleContent would
+		// delete the profile's real extensions dir mid-parent-run, and the sessions
+		// relocation would treat the real store as a stale path to adopt.
 		const dir = path.join(tmpDir, "pi-hub", "profiles", "kimi");
-		fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
-		fs.writeFileSync(path.join(dir, "sessions", "parent-session.jsonl"), "{}");
+		fs.mkdirSync(path.join(dir, "extensions"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "extensions", "parent-ext.ts"), "// parent");
+		fs.mkdirSync(path.join(dir, "sessions", "--proj--"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "sessions", "--proj--", "parent-session.jsonl"), "{}");
 		process.env.PI_CODING_AGENT_DIR = dir;
 		await load();
 
 		mat.refreshSharedLinks(dir);
 
+		expect(fs.lstatSync(path.join(dir, "extensions")).isDirectory()).toBe(true);
+		expect(fs.existsSync(path.join(dir, "extensions", "parent-ext.ts"))).toBe(true);
 		expect(fs.lstatSync(path.join(dir, "sessions")).isDirectory()).toBe(true);
-		expect(fs.existsSync(path.join(dir, "sessions", "parent-session.jsonl"))).toBe(true);
+		expect(fs.existsSync(path.join(dir, "sessions", "--proj--", "parent-session.jsonl"))).toBe(true);
 	});
 });
 
@@ -734,13 +914,26 @@ describe("removeProfileDir", () => {
 	afterEach(teardown);
 
 	it("removes the profile dir without following symlinks", () => {
-		fs.mkdirSync(path.join(agentDir, "sessions"), { recursive: true });
+		fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
 		const dir = mat.materializeProfile("work", baseProfile);
-		expect(fs.existsSync(path.join(agentDir, "sessions"))).toBe(true);
+		expect(fs.existsSync(path.join(agentDir, "extensions"))).toBe(true);
 
 		mat.removeProfileDir("work");
 		expect(fs.existsSync(dir)).toBe(false);
-		expect(fs.existsSync(path.join(agentDir, "sessions"))).toBe(true);
+		expect(fs.existsSync(path.join(agentDir, "extensions"))).toBe(true);
+	});
+
+	it("adopts profile sessions before deleting the profile dir", () => {
+		// A profile dir still holding real transcripts (an un-migrated layout) must
+		// not take the history with it: the delete relocates them into the source.
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(path.join(dir, "sessions", "--proj--"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "sessions", "--proj--", "orphan.jsonl"), "{}");
+
+		mat.removeProfileDir("work");
+
+		expect(fs.existsSync(dir)).toBe(false);
+		expect(fs.existsSync(path.join(agentDir, "sessions", "--proj--", "orphan.jsonl"))).toBe(true);
 	});
 
 	it("is a no-op for a missing profile dir", () => {

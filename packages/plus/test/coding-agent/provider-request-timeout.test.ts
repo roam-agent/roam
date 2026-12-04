@@ -29,6 +29,9 @@ const MIN_REQUEST_CEILING_MS = ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS;
 const createdDirs: string[] = [];
 
 function managerWith(settings: Record<string, unknown>): SettingsManager {
+	// A hub launch exports this and the base agent dir it names then joins the
+	// settings layers, so the run would read the developer's own settings.
+	delete process.env.ROAM_BASE_AGENT_DIR;
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-request-timeout-"));
 	createdDirs.push(root);
 	const cwd = path.join(root, "project");

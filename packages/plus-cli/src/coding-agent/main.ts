@@ -10,7 +10,8 @@
  *   materialized isolated agent dir; PI_CODING_AGENT_DIR is set in-process
  *   before delegating (getAgentDir() is read lazily, so this is safe)
  * - anything else passes through untouched, with the roam welcome banner
- *   registered as a hidden built-in extension (TUI startup header)
+ *   registered as a hidden built-in extension (TUI startup header) and, before
+ *   extensions load, as the startup header itself (see ui/banner.ts)
  */
 export * from "../../../coding-agent/src/main.ts";
 
@@ -29,6 +30,7 @@ import { main as upstreamMain } from "../../../coding-agent/src/main.ts";
 import { createTerminalAuthInteraction, loginProvider } from "../../../plus/src/auth/login.ts";
 import { ENV_BASE_AGENT_DIR } from "../../../plus/src/coding-agent/core/profile-settings.ts";
 import { setDefaultSessionInteractive } from "../../../plus/src/coding-agent/core/session-manager.ts";
+import { setStartupHeader } from "../../../plus/src/coding-agent/modes/interactive/startup-header.ts";
 import {
 	createPermissionsExtension,
 	registerAskUser,
@@ -50,7 +52,7 @@ import { dispatchCompletion } from "../completion/index.ts";
 import { registerChanges, registerFancyDiff, registerPlainTools, registerTabTitle } from "../extensions/index.ts";
 import { parseArgs } from "./cli/args.ts";
 import { createHubUnknownModelChecker } from "./hub-model-checker.ts";
-import { registerBanner } from "./ui/banner.ts";
+import { createStartupHeader, registerBanner } from "./ui/banner.ts";
 // Side-effect import: installs the interactive TUI's rolling auto-fold
 // prototype patches (addMessageToChat folds previous turns on a new user
 // message; handleEvent folds completed steps as the agent starts the next
@@ -68,6 +70,11 @@ function isPackageListCommand(args: string[]): boolean {
 }
 
 export async function main(args: string[], options?: MainOptions) {
+	// Roam's banner takes the startup header slot before the first frame is drawn,
+	// so the pi header upstream mounts there never shows while the managed rg/fd
+	// download and the extension init run on a cold start (ui/banner.ts, plus's
+	// startup-header seam). Only the interactive route renders it.
+	setStartupHeader(createStartupHeader());
 	// Plus-owned: completes the whole roam CLI (hub + native pi commands).
 	if (args[0] === "completion") {
 		try {

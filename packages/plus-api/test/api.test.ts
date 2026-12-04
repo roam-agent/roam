@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,6 +81,14 @@ import {
 
 const tempDirs: string[] = [];
 
+// Session transcripts resolve through the base agent dir a hub launch exports
+// (packages/plus/src/coding-agent/core/session-manager.ts), so running this suite
+// from inside a profiled session would otherwise write into the developer's real
+// store, which the header rule says it must not. Tests that want the hub shape set
+// the marker themselves and restore it.
+const savedBaseAgentDir = process.env.ROAM_BASE_AGENT_DIR;
+delete process.env.ROAM_BASE_AGENT_DIR;
+
 function makeTempDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "roam-api-test-"));
 	tempDirs.push(dir);
@@ -88,6 +96,8 @@ function makeTempDir(): string {
 }
 
 afterAll(() => {
+	if (savedBaseAgentDir === undefined) delete process.env.ROAM_BASE_AGENT_DIR;
+	else process.env.ROAM_BASE_AGENT_DIR = savedBaseAgentDir;
 	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -855,6 +865,56 @@ describe("createPlusAgentSessionRuntime", () => {
 			runtime.abortBash();
 		} finally {
 			await runtime.dispose();
+			faux.unregister();
+		}
+	}, 30000);
+
+	it("stores sessions in the shared store of a hub profile", async () => {
+		// The hub shape: the process runs with a profile as its agent dir, and the
+		// install's base agent dir owns the transcripts. Hub links no `sessions`
+		// path into a profile, so profiles of one install read and write the same
+		// store and no launch rewrites a path another agent has open.
+		const cwd = makeTempDir();
+		const hubPiDir = makeTempDir();
+		const baseDir = join(hubPiDir, "agent");
+		const profileDir = join(hubPiDir, "pi-hub", "profiles", "work");
+		mkdirSync(baseDir, { recursive: true });
+		mkdirSync(profileDir, { recursive: true });
+		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+		const previousBase = process.env.ROAM_BASE_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = profileDir;
+		process.env.ROAM_BASE_AGENT_DIR = baseDir;
+		const { faux, model, modelRuntime } = await createFauxHarness();
+		let runtime: Awaited<ReturnType<typeof createPlusAgentSessionRuntime>> | undefined;
+
+		try {
+			faux.setResponses([fauxAssistantMessage("Hello.")]);
+			runtime = await createPlusAgentSessionRuntime({
+				cwd,
+				agentDir: profileDir,
+				model,
+				modelRuntime,
+				interactive: true,
+			});
+			await runtime.session.prompt("Hi");
+
+			const sessionManager = runtime.session.sessionManager;
+			const slug = `--${cwd.replace(/^\//, "").replace(/[/\\:]/g, "-")}--`;
+			const partition = join(baseDir, "sessions", slug);
+			expect(sessionManager.getSessionDir()).toBe(partition);
+			// The shared partition is the default store, not a custom directory the
+			// resume hint has to carry a --session-dir for.
+			expect(sessionManager.usesDefaultSessionDir()).toBe(true);
+			expect(dirname(sessionManager.getSessionFile()!)).toBe(partition);
+			expect(existsSync(sessionManager.getSessionFile()!)).toBe(true);
+			// Nothing of the store ends up in the profile dir, linked or real.
+			expect(existsSync(join(profileDir, "sessions"))).toBe(false);
+		} finally {
+			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+			if (previousBase === undefined) delete process.env.ROAM_BASE_AGENT_DIR;
+			else process.env.ROAM_BASE_AGENT_DIR = previousBase;
+			await runtime?.dispose();
 			faux.unregister();
 		}
 	}, 30000);

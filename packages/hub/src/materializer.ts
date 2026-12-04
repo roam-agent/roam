@@ -14,12 +14,15 @@ import {
 } from "./types.ts";
 
 // Directories/files shared from the source agent dir into every profile dir.
-// Dirs are symlinked so user edits (extensions, skills, sessions) stay live.
+// Dirs are symlinked so user edits (extensions, skills) stay live.
 // Files are shared the same way; mcp.json/mcp-auth.json are shared so every
 // profile sees the same MCP servers and OAuth credentials (a profile-local
 // copy would make /mcp and `pi mcp` show different servers depending on which
 // profile launched).
-const SHARED_DIR_LINKS = ["extensions", "skills", "npm", "sessions"];
+// `sessions` is deliberately absent: transcripts belong to the source agent dir,
+// and a link is a path that every profile launch rewrites and that can
+// momentarily not exist (see relocateProfileSessions).
+const SHARED_DIR_LINKS = ["extensions", "skills", "npm"];
 const SHARED_FILE_LINKS = ["AGENTS.md", "models-store.json", "mcp.json", "mcp-auth.json"];
 
 // Per-profile record of the `packages` array last written into the profile's
@@ -252,11 +255,73 @@ export function writeModelsFile(dir: string, profile: Profile): void {
 	logger.debug(`writeModelsFile: wrote ${file}`);
 }
 
-function removeStaleLink(linkPath: string, target: string): void {
+/** Whether `p` exists and is a symlink (or Windows junction) rather than real content. */
+function isLinkEntry(p: string): boolean {
+	try {
+		return fs.lstatSync(p).isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether the profile-side path already shares the source: a link pointing at
+ * `target`, or (for files) a hardlink onto the same inode left by an earlier
+ * fallback. Checked before anything is removed, so a correct link survives
+ * every re-materialization untouched — that is what keeps concurrent pi
+ * processes from losing the path mid-refresh.
+ */
+function isAlreadyShared(linkPath: string, target: string, isDir: boolean): boolean {
+	let stat: fs.Stats;
+	try {
+		stat = fs.lstatSync(linkPath);
+	} catch {
+		return false;
+	}
+	if (stat.isSymbolicLink()) {
+		try {
+			// Compare link text, not realpath: a link chained through another
+			// profile's dir resolves to the same content today but dangles the
+			// moment that profile is removed, so it counts as stale and gets
+			// pointed straight at the source. Under a nested launch the source IS
+			// that profile's dir, so the chain it just built is left alone.
+			return samePath(path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath)), target);
+		} catch {
+			return false;
+		}
+	}
+	if (!isDir && stat.isFile()) {
+		try {
+			const source = fs.statSync(target);
+			return stat.ino === source.ino && stat.dev === source.dev;
+		} catch {
+			return false; // nothing shared to compare against
+		}
+	}
+	return false;
+}
+
+/** Compare paths with the slack junction readlinks come with (separators, case, `\\?\`). */
+function samePath(a: string, b: string): boolean {
+	const normalize = (p: string): string => {
+		let out = path.resolve(p).replace(/[\\/]+$/, "");
+		if (process.platform === "win32") out = out.replace(/^\\\\[?.]\\/, "").toLowerCase();
+		return out;
+	};
+	return normalize(a) === normalize(b);
+}
+
+/**
+ * Make room for a fresh link by clearing real content at the link path,
+ * adopting it into the source when there is nothing to share yet. A symlink —
+ * even one pointing at the wrong place — is left in place for
+ * `createSharedLink` to replace by rename, so the path never disappears.
+ */
+function removeStaleContent(linkPath: string, target: string): void {
 	try {
 		const stat = fs.lstatSync(linkPath);
 		if (stat.isSymbolicLink()) {
-			fs.rmSync(linkPath, { force: true });
+			return;
 		} else if (stat.isFile()) {
 			if (!fs.existsSync(target)) {
 				// Profile-only content with no shared source: written while no link
@@ -295,8 +360,41 @@ function removeStaleLink(linkPath: string, target: string): void {
 	}
 }
 
+/**
+ * Point `linkPath` at `target` with a symlink, replacing whatever link is
+ * there atomically: the new link is created under a temp name in the same dir
+ * and renamed onto the final path. rename(2) swaps the directory entry without
+ * ever leaving it absent, so a concurrent pi process sees either the old link
+ * or the new one — unlink-then-symlink used to open a window in which another
+ * launch's `sessions` path did not exist, surfacing as `ENOENT: ... open
+ * <profile>/sessions/--proj--/<session>.jsonl` in a running agent.
+ * Returns the last error when the OS refused the link, undefined on success.
+ */
+function createSharedLink(target: string, linkPath: string, isDir: boolean): Error | undefined {
+	const tmpPath = `${linkPath}.link-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+	try {
+		fs.symlinkSync(target, tmpPath, isDir ? "junction" : "file");
+		try {
+			fs.renameSync(tmpPath, linkPath);
+		} catch (err) {
+			// Windows refuses to rename onto an existing junction. Drop the old link
+			// — only the link, never the content it points at — and retry; POSIX
+			// never reaches here since its rename replaces the symlink outright.
+			if (!isLinkEntry(linkPath)) throw err;
+			fs.unlinkSync(linkPath);
+			fs.renameSync(tmpPath, linkPath);
+		}
+		return undefined;
+	} catch (err) {
+		return err instanceof Error ? err : new Error(String(err));
+	} finally {
+		fs.rmSync(tmpPath, { force: true });
+	}
+}
+
 function linkOrCopy(target: string, linkPath: string, isDir: boolean): void {
-	removeStaleLink(linkPath, target);
+	if (isAlreadyShared(linkPath, target, isDir)) return;
+	removeStaleContent(linkPath, target);
 	if (!fs.existsSync(target)) {
 		if (!isDir) return; // nothing to share yet — a file link would dangle
 		// Fresh machine: the source dir may not exist at first materialization.
@@ -307,49 +405,150 @@ function linkOrCopy(target: string, linkPath: string, isDir: boolean): void {
 		// SessionManager.listAll() never sees.
 		fs.mkdirSync(target, { recursive: true });
 	}
-	try {
-		fs.symlinkSync(target, linkPath, isDir ? "junction" : "file");
-	} catch (err) {
-		if (!fs.existsSync(target)) return;
-		if (!isDir) {
-			// Windows file symlinks need privileges most users lack. A hardlink
-			// needs none (same volume — profile dirs always live under PI_DIR
-			// alongside the source) and still keeps edits live: upstream pi writes
-			// these files in place, so writes through one path land in the shared
-			// inode.
-			try {
-				fs.linkSync(target, linkPath);
-				return;
-			} catch {
-				// fall through to the copy fallback
-			}
+	const linkError = createSharedLink(target, linkPath, isDir);
+	if (!linkError) return;
+	// Links unavailable: no content may sit at the final path for the fallbacks
+	// below to write through, and the temp link is already gone.
+	if (isLinkEntry(linkPath)) fs.unlinkSync(linkPath);
+	if (!isDir) {
+		// Windows file symlinks need privileges most users lack. A hardlink
+		// needs none (same volume — profile dirs always live under PI_DIR
+		// alongside the source) and still keeps edits live: upstream pi writes
+		// these files in place, so writes through one path land in the shared
+		// inode.
+		try {
+			fs.linkSync(target, linkPath);
+			return;
+		} catch {
+			// fall through to the copy fallback
 		}
-		logger.warn(`Symlink failed for ${target}, falling back to copy`, err);
-		if (isDir) {
-			fs.cpSync(target, linkPath, { recursive: true });
-		} else {
-			fs.copyFileSync(target, linkPath);
-		}
+	}
+	logger.warn(`Symlink failed for ${target}, falling back to copy`, linkError);
+	if (isDir) {
+		fs.cpSync(target, linkPath, { recursive: true });
+	} else {
+		fs.copyFileSync(target, linkPath);
 	}
 }
 
 /** (Re)create symlinks from a profile dir into the source agent dir. */
 export function refreshSharedLinks(dir: string): void {
+	// Never-materialized profile: nothing to repair, and linking anyway would
+	// create the dir (via the copy fallback) for a profile this machine has never
+	// used.
+	if (!fs.existsSync(dir)) return;
+	// Transcript storage is cleared before anything else, and even when the link
+	// repair below is skipped: under a nested launch the profile being refreshed is
+	// hub's own source dir, which is exactly where an older hub left a `sessions`
+	// link that has to go.
+	relocateProfileSessions(dir);
 	// Nested launch under a materialized profile (PI_CODING_AGENT_DIR already
 	// points at the profile dir, so AGENT_DIR === dir): never link the dir to
-	// itself. removeStaleLink would treat the real content (e.g. sessions) as a
+	// itself. removeStaleContent would treat the real content (e.g. extensions) as a
 	// stale copy and delete it out from under the parent process.
 	if (path.resolve(AGENT_DIR) === path.resolve(dir)) return;
-	// Never-materialized profile: nothing to repair, and linking anyway would
-	// create the dir (via the copy fallback) for a profile this machine has
-	// never used.
-	if (!fs.existsSync(dir)) return;
 	for (const name of SHARED_DIR_LINKS) {
 		linkOrCopy(path.join(AGENT_DIR, name), path.join(dir, name), true);
 	}
 	for (const name of SHARED_FILE_LINKS) {
 		linkOrCopy(path.join(AGENT_DIR, name), path.join(dir, name), false);
 	}
+}
+
+/**
+ * The directory session transcripts belong to. Usually hub's source agent dir;
+ * under a nested launch (`pi --as x -- hub run y`) `PI_CODING_AGENT_DIR` names the
+ * active profile instead, and plus-cli leaves the install's dir in
+ * ROAM_BASE_AGENT_DIR, which is where the sessions of every profile of one install
+ * live (the same rule the plus overlay resolves by). Reads the variable the way
+ * plus does: trimmed, ignored when empty.
+ */
+function sessionStoreDir(): string {
+	const base = process.env["ROAM_BASE_AGENT_DIR"]?.trim();
+	return base ? path.resolve(base) : AGENT_DIR;
+}
+
+/**
+ * Clear the profile-side `sessions` path left by the versions that linked it.
+ * Sessions live in the install's agent dir and the CLI resolves them there, so a
+ * link is only indirection over a path every profile launch rewrites. A link that
+ * reaches the store is unlinked, direct or chained through another profile's
+ * link (chain profiles pointed at their parent): its content stays where it is,
+ * and leaving it would dangle when the parent's link goes. A link to some other
+ * store is the user's choice and stays. A real dir — a copy fallback, or
+ * transcripts written before the move — is adopted into the store entry by
+ * entry: only names the store does not have are moved, and the dir is kept when
+ * something is left behind, so a conflict can never lose a transcript.
+ */
+export function relocateProfileSessions(dir: string): void {
+	const target = path.join(sessionStoreDir(), "sessions");
+	// The dir *is* the shared store (a nested launch pins PI_CODING_AGENT_DIR here):
+	// nothing to relocate, and every entry would collide with itself.
+	if (samePath(dir, path.dirname(target))) return;
+	const sessionsPath = path.join(dir, "sessions");
+	let stat: fs.Stats;
+	try {
+		stat = fs.lstatSync(sessionsPath);
+	} catch {
+		return;
+	}
+	if (stat.isSymbolicLink()) {
+		let resolved: string | undefined;
+		try {
+			resolved = fs.realpathSync(sessionsPath);
+		} catch {
+			resolved = undefined; // dangling: the store it named no longer exists
+		}
+		// Compared through symlinks on both sides: a profile may chain onto the store
+		// via another profile's link, and the store path itself can sit behind a
+		// symlinked volume (`/var` on macOS, so a raw resolve would never match).
+		let store = target;
+		if (resolved !== undefined) {
+			try {
+				store = path.join(fs.realpathSync(path.dirname(target)), path.basename(target));
+			} catch {
+				store = target;
+			}
+		}
+		if (resolved !== undefined && !samePath(resolved, store)) {
+			logger.warn(
+				`relocateProfileSessions: ${sessionsPath} links outside the source agent dir, leaving it in place`,
+			);
+			return;
+		}
+		fs.unlinkSync(sessionsPath);
+		logger.info(`relocateProfileSessions: removed the sessions link ${sessionsPath}`);
+		return;
+	}
+	if (!stat.isDirectory()) return; // something else named `sessions`: not ours to move
+	const entries = fs.readdirSync(sessionsPath);
+	if (entries.length === 0) {
+		fs.rmdirSync(sessionsPath);
+		return;
+	}
+	fs.mkdirSync(target, { recursive: true });
+	for (const entry of entries) {
+		const from = path.join(sessionsPath, entry);
+		const to = path.join(target, entry);
+		if (fs.existsSync(to)) {
+			logger.warn(`relocateProfileSessions: ${to} already exists, leaving the profile copy at ${from}`);
+			continue;
+		}
+		try {
+			fs.renameSync(from, to);
+			logger.info(`relocateProfileSessions: adopted profile sessions content ${from} -> ${to}`);
+		} catch (err) {
+			// Another volume, or anything else rename refuses: keep the profile copy
+			// rather than half-moving a transcript tree.
+			logger.warn(
+				`relocateProfileSessions: could not move ${from} (${(err as Error).message}); move it into ${target} yourself`,
+			);
+		}
+	}
+	// Everything moved: drop the profile-side dir so the next launch (and the
+	// session picker) sees no sessions path here at all. Where a copy was left
+	// behind the dir stays, with its content, for the user to merge.
+	if (fs.readdirSync(sessionsPath).length === 0) fs.rmdirSync(sessionsPath);
 }
 
 function packagesOf(settings: AgentSettingsData | undefined): unknown {
@@ -438,7 +637,8 @@ function writePackagesSnapshot(dir: string): void {
 /**
  * Materialize (or refresh) the isolated agent dir for a profile and return its path.
  * Idempotent; called on every profile launch so it tracks the user's current
- * settings, auth, extensions, skills and sessions.
+ * settings, auth, extensions and skills (sessions are shared storage under the
+ * source agent dir, never linked: see relocateProfileSessions).
  */
 export function materializeProfile(name: string, profile: Profile): string {
 	const dir = profileDirFor(name);
@@ -456,6 +656,9 @@ export function materializeProfile(name: string, profile: Profile): string {
 export function removeProfileDir(name: string): void {
 	const dir = profileDirFor(name);
 	if (fs.existsSync(dir)) {
+		// Transcripts that ended up inside the profile dir belong to the source
+		// store: adopt them before the recursive delete.
+		relocateProfileSessions(dir);
 		fs.rmSync(dir, { recursive: true, force: true });
 		logger.debug(`removeProfileDir: removed ${dir}`);
 	}

@@ -35,6 +35,11 @@ function statusLine(editor: VimEditor, width = 80): string {
 	return stripVTControlCharacters(rows[rows.length - 1] ?? "");
 }
 
+/** Text long enough for the editor to collapse it into a paste marker. */
+function pasteLines(count: number, prefix = "line"): string {
+	return Array.from({ length: count }, (_, index) => `${prefix}${index}`).join("\n");
+}
+
 describe("VimEditor", () => {
 	it("starts in insert mode and shows -- INSERT --", () => {
 		const editor = createEditor();
@@ -173,6 +178,38 @@ describe("VimEditor", () => {
 		assert.equal(editor.getVimMode(), "visual");
 		editor.handleInput("\x1b[200~pasted\x1b[201~");
 		assert.equal(editor.getText(), "pastedhello world");
+	});
+
+	// Regression: a vim edit rebuilt the buffer with setText(), which drops the editor's
+	// paste registry, so the submitted prompt kept the literal "[paste #1 +N lines]".
+	it("normal-mode edit keeps a large paste expandable on submit", () => {
+		const editor = createEditor();
+		let submitted = "";
+		editor.onSubmit = (text) => {
+			submitted = text;
+		};
+		editor.handleInput("fix this ");
+		editor.handleInput(`\x1b[200~${pasteLines(12)}\x1b[201~`);
+		assert.match(editor.getText(), /\[paste #1 \+\d+ lines\]/);
+		toNormal(editor); // Esc then "0": cursor on the prompt words, away from the marker
+		editor.handleInput("x"); // delete one character -> setText() round-trip
+		assert.equal(editor.getText().startsWith("ix this "), true);
+		editor.handleInput("\r");
+		assert.ok(submitted.includes("line7"), `submitted lost the pasted content: ${submitted}`);
+		assert.ok(!submitted.includes("[paste #"), `submitted a literal marker: ${submitted}`);
+	});
+
+	it("normal-mode edit does not reuse a pasted marker id", () => {
+		const editor = createEditor();
+		editor.handleInput("note ");
+		editor.handleInput(`\x1b[200~${pasteLines(12, "first")}\x1b[201~`);
+		editor.handleInput(`\x1b[200~${pasteLines(12, "second")}\x1b[201~`);
+		toNormal(editor); // cursor on "note ", so the edit never touches a marker
+		editor.handleInput("x");
+		const expanded = editor.getExpandedText();
+		assert.ok(expanded.includes("first7"), `first paste lost: ${expanded}`);
+		assert.ok(expanded.includes("second7"), `second paste lost: ${expanded}`);
+		assert.ok(!expanded.includes("[paste #"), `literal marker left: ${expanded}`);
 	});
 
 	it("bracketed paste split across chunks is delegated whole", () => {
