@@ -1,7 +1,8 @@
 /**
  * Tests for roam-fancy-diff's renderer wiring: the tool-render resolver
  * (passthrough / takeover), the write pre-image tool_call handler, the edit
- * preview + result flow with its replay guard, and the write overwrite swap.
+ * preview + result flow with its replay guard and its recovery of a path the
+ * model nested in `edits`, and the write overwrite swap.
  */
 
 import assert from "node:assert/strict";
@@ -334,6 +335,44 @@ describe("edit renderers", () => {
 			assert.ok(!("error" in preview));
 			assert.equal(preview.diff, settledDiff);
 			assert.ok(stripAnsi(component.render(120).join("\n")).includes("BETA"));
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("renders the edit block for an errored call whose path the model nested in edits", async () => {
+		const dir = await tempDir();
+		try {
+			await writeFile(join(dir, "x.txt"), "alpha\nbeta\ngamma\n");
+			const { resolver } = captureFancyDiff();
+			const edit = resolver("edit", () => baseRenderers())!;
+			// The raw model call: no top-level path, so upstream validation rejects it
+			// and the tool never runs. The block must still show the intended change.
+			const args = { edits: [{ path: "x.txt", oldText: "beta", newText: "BETA" }] };
+			const state: Record<string, unknown> = {};
+			const context = fakeContext({ cwd: dir, toolCallId: "e4", args, state, isError: true });
+			const component = edit.renderCall!(args as never, theme, context) as CallComponent;
+			await vi.waitFor(() => assert.ok(component.preview));
+			const preview = component.preview as EditDiffResult;
+			assert.ok(!("error" in preview));
+			const text = stripAnsi(component.render(120).join("\n"));
+			assert.ok(text.includes("edit"));
+			assert.ok(text.includes("x.txt"));
+			assert.ok(text.includes("+1"));
+			assert.ok(text.includes("−1"));
+			assert.ok(text.includes("BETA"));
+
+			// The validation error itself stays visible in the result slot.
+			const slot = edit.renderResult!(
+				{
+					content: [{ type: "text", text: 'Validation failed for tool "edit":\n- path: missing' }],
+					details: undefined,
+				} as never,
+				RESULT_OPTIONS,
+				theme,
+				context,
+			);
+			assert.ok(stripAnsi(slot.render(120).join("\n")).includes("path: missing"));
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}

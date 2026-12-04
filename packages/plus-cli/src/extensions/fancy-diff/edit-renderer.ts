@@ -2,8 +2,8 @@
  * Fancy renderers for the edit tool.
  *
  * Port of upstream coding-agent `src/core/tools/renderers/edit.ts` (its
- * internals are module-private, so the preview plumbing is duplicated here —
- * re-sync mechanically if upstream changes). Intentional deltas from upstream:
+ * preview plumbing is module-private, so it is duplicated here — re-sync
+ * mechanically if upstream changes). Intentional deltas from upstream:
  *
  *   1. No background fills — plain-tools house style; the header keeps no
  *      setBgFn state and status lives in the diff colors/words.
@@ -14,6 +14,11 @@
  *      re-rendering a settled transcript (argsComplete is true again, no
  *      preview in memory) re-reads the already-edited file, fails to match
  *      oldText, and overwrites the restored diff with an error.
+ *   4. Preview arguments come from plus's edit-argument recovery
+ *      (`plus/src/coding-agent/core/tools/edit-args.ts`), so a call whose path
+ *      the model nested inside `edits` still renders its edit block instead of
+ *      leaving only the validation error. The tool override there repairs the
+ *      same shape, so this case normally executes.
  */
 
 import { Box, Container, Spacer, Text } from "@earendil-works/pi-tui";
@@ -27,6 +32,7 @@ import {
 } from "../../../../coding-agent/src/core/tools/edit-diff.ts";
 import { str } from "../../../../coding-agent/src/core/tools/render-utils.ts";
 import type { Theme } from "../../../../coding-agent/src/modes/interactive/theme/theme.ts";
+import { getEditPreviewInput } from "../../../../plus/src/coding-agent/core/tools/edit-args.ts";
 import { formatChangeHeader, parseDiffStats, renderFancyDiff } from "./fancy-diff.ts";
 
 type EditPreview = EditDiffResult | EditDiffError;
@@ -73,29 +79,9 @@ function getEditCallRenderComponent(state: { callComponent?: EditCallRenderCompo
 	return component;
 }
 
-function getRenderablePreviewInput(args: RenderableEditArgs | undefined): { path: string; edits: Edit[] } | null {
-	if (!args) return null;
-
-	const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : null;
-	if (!path) return null;
-
-	if (
-		Array.isArray(args.edits) &&
-		args.edits.length > 0 &&
-		args.edits.every((edit) => typeof edit?.oldText === "string" && typeof edit?.newText === "string")
-	) {
-		return { path, edits: args.edits };
-	}
-
-	if (typeof args.oldText === "string" && typeof args.newText === "string") {
-		return { path, edits: [{ oldText: args.oldText, newText: args.newText }] };
-	}
-
-	return null;
-}
-
+/** The path for the header and the result line: the argument, else the one the call's own edits name. */
 function getRawPath(args: RenderableEditArgs | undefined): string | null {
-	return str(args?.file_path ?? args?.path);
+	return str(args?.file_path ?? args?.path) || getEditPreviewInput(args)?.path || null;
 }
 
 function buildEditCallComponent(
@@ -176,8 +162,8 @@ function formatEditResult(
 export const editFancyRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "renderResult"> = {
 	renderCall(args, theme, context) {
 		const component = getEditCallRenderComponent(context.state, context.lastComponent);
-		const previewInput = getRenderablePreviewInput(args as RenderableEditArgs | undefined);
-		const argsKey = previewInput ? JSON.stringify({ path: previewInput.path, edits: previewInput.edits }) : undefined;
+		const previewInput = getEditPreviewInput(args);
+		const argsKey = previewInput ? JSON.stringify(previewInput) : undefined;
 
 		if (component.previewArgsKey !== argsKey) {
 			component.preview = undefined;
@@ -220,8 +206,8 @@ export const editFancyRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "
 	},
 	renderResult(result, _options, theme, context) {
 		const callComponent = context.state.callComponent as EditCallRenderComponent | undefined;
-		const previewInput = getRenderablePreviewInput(context.args as RenderableEditArgs | undefined);
-		const argsKey = previewInput ? JSON.stringify({ path: previewInput.path, edits: previewInput.edits }) : undefined;
+		const previewInput = getEditPreviewInput(context.args);
+		const argsKey = previewInput ? JSON.stringify(previewInput) : undefined;
 		const typedResult = result as EditToolResultLike;
 		const resultDiff = !context.isError ? typedResult.details?.diff : undefined;
 		let changed = false;

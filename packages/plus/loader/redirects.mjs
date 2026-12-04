@@ -29,6 +29,10 @@ export const REDIRECTS = new Map([
 	// line plus a hidden-line count instead of upstream's 5-line output preview;
 	// failed commands keep the tail preview so the exit status stays visible.
 	["packages/coding-agent/src/core/tools/renderers/bash.ts", "packages/plus/src/coding-agent/core/tools/renderers/bash.ts"],
+	// Edit tool: `prepareArguments` also recovers a file path the model nested inside
+	// `edits` (and a top-level `file_path`), so the call executes and its edit block
+	// renders instead of stopping at `Validation failed: path: missing`.
+	["packages/coding-agent/src/core/tools/edit.ts", "packages/plus/src/coding-agent/core/tools/edit.ts"],
 	// roam owns provider login (`roam profile add <name> -p <provider>`, see
 	// packages/plus/src/auth/login.ts), so the TUI /login flow is disabled: the
 	// slash-commands wrapper drops the entry from the built-in list, the
