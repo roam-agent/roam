@@ -23,7 +23,8 @@ const DESCRIPTION =
 	"gather requirements, clarify ambiguous instructions, or get decisions on implementation choices. " +
 	'Users can always pick "Other" to type a custom answer. Use multiSelect: true to allow several ' +
 	'answers per question. If you recommend an option, list it first and add "(Recommended)" to its ' +
-	'label. For a yes/no question, use exactly the labels "Yes" and "No" and put any nuance in the ' +
+	'label. For a yes/no question, use exactly the labels "Yes" and "No" — never "OK"/"Cancel" or ' +
+	"other dialog-style synonyms — and put any nuance in the " +
 	"option description — the labels are rendered as buttons. In non-interactive mode this tool is " +
 	"unavailable — proceed with reasonable assumptions instead of asking.";
 

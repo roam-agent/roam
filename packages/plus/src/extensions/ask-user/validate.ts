@@ -38,49 +38,61 @@ export function validateQuestions(questions: AskUserQuestion[]): string | undefi
 	return undefined;
 }
 
-const YES_WORD_RE = /^\s*yes\b/i;
-const NO_WORD_RE = /^\s*no\b/i;
+const AFFIRMATIVE_RE = /^\s*(?:yes|yep|yeah|sure|ok(?:ay)?|confirm(?:ed)?|proceed|go ahead)\b/i;
+const NEGATIVE_RE = /^\s*(?:no(?:pe)?|nah|cancel(?:led|ed)?|abort|decline)\b/i;
 const RECOMMENDED_RE = /\(\s*recommended\s*\)/i;
 
+/** Which side of a yes/no question a label answers; undefined for content choices. */
+function yesNoWord(label: string): "yes" | "no" | undefined {
+	if (AFFIRMATIVE_RE.test(label)) return "yes";
+	if (NEGATIVE_RE.test(label)) return "no";
+	return undefined;
+}
+
 /** Strips the leading yes/no word and its separator: "Yes — enable it" → "enable it". */
-function yesNoRemainder(label: string): string {
-	return label.replace(/^\s*(?:yes|no)\b[\s,;:.\-–—?!]*/i, "").trim();
+function yesNoRemainder(label: string, word: "yes" | "no"): string {
+	return label
+		.replace(word === "yes" ? AFFIRMATIVE_RE : NEGATIVE_RE, "")
+		.replace(/^[\s,;:.\-–—?!]+/, "")
+		.trim();
 }
 
 /**
  * Canonicalizes a two-option yes/no question so its option labels are exactly
  * "Yes"/"No" (keeping a "(Recommended)" marker and the model's option order).
- * Models tend to spell the choice out in the label ("Yes, enable caching"),
- * and the label is what every host renders as the button; the stripped nuance
- * fills the description when the model left it empty. Questions with other
- * option counts, non-yes/no pairs, and multiSelect questions pass through
- * untouched (the same array when nothing changed).
+ * Models spell the choice out in the label ("Yes, enable caching") or reach
+ * for dialog-style pairs ("OK"/"Cancel", "Confirm"/"Decline"), and the label
+ * is what every host renders as the button; the stripped nuance fills the
+ * description when the model left it empty. Questions with other option
+ * counts, pairs without exactly one affirmative and one negative label, and
+ * multiSelect questions pass through untouched (the same array when nothing
+ * changed).
  */
 export function normalizeYesNoOptions(questions: AskUserQuestion[]): AskUserQuestion[] {
 	let changed = false;
 	const normalized = questions.map((question) => {
 		if (question.multiSelect === true || question.options.length !== 2) return question;
 		const [first, second] = question.options;
-		const pair: ["Yes" | "No", AskUserOption][] | undefined =
-			YES_WORD_RE.test(first.label) && NO_WORD_RE.test(second.label)
+		const firstWord = yesNoWord(first.label);
+		const secondWord = yesNoWord(second.label);
+		const pair: { option: AskUserOption; word: "yes" | "no" }[] | undefined =
+			(firstWord === "yes" && secondWord === "no") || (firstWord === "no" && secondWord === "yes")
 				? [
-						["Yes", first],
-						["No", second],
+						{ option: first, word: firstWord },
+						{ option: second, word: secondWord },
 					]
-				: NO_WORD_RE.test(first.label) && YES_WORD_RE.test(second.label)
-					? [
-							["No", first],
-							["Yes", second],
-						]
-					: undefined;
+				: undefined;
 		if (!pair) return question;
 		changed = true;
 		return {
 			...question,
-			options: pair.map(([word, option]) => ({
-				label: RECOMMENDED_RE.test(option.label) ? `${word} (Recommended)` : word,
-				description: option.description.trim() !== "" ? option.description : yesNoRemainder(option.label),
-			})),
+			options: pair.map(({ option, word }) => {
+				const label = word === "yes" ? "Yes" : "No";
+				return {
+					label: RECOMMENDED_RE.test(option.label) ? `${label} (Recommended)` : label,
+					description: option.description.trim() !== "" ? option.description : yesNoRemainder(option.label, word),
+				};
+			}),
 		};
 	});
 	return changed ? normalized : questions;

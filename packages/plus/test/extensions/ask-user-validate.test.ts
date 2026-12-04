@@ -183,6 +183,66 @@ describe("normalizeYesNoOptions", () => {
 		assert.equal(normalizeYesNoOptions(questions), questions);
 	});
 
+	it("rewrites dialog-style OK/Cancel pairs to Yes/No", () => {
+		const [q] = normalizeYesNoOptions([
+			makeYesNo({
+				options: [
+					{ label: "OK", description: "Apply the patch now" },
+					{ label: "Cancel", description: "Leave the tree untouched" },
+				],
+			}),
+		]);
+		assert.deepEqual(
+			q.options.map((o) => o.label),
+			["Yes", "No"],
+		);
+	});
+
+	it("rewrites Confirm/Decline and moves the stripped nuance into an empty description", () => {
+		const [q] = normalizeYesNoOptions([
+			makeYesNo({
+				options: [
+					{ label: "Confirm — delete the branch", description: "" },
+					{ label: "Decline", description: "" },
+				],
+			}),
+		]);
+		assert.deepEqual(
+			q.options.map((o) => [o.label, o.description]),
+			[
+				["Yes", "delete the branch"],
+				["No", ""],
+			],
+		);
+	});
+
+	it("keeps a (Recommended) marker on a synonym label", () => {
+		const [q] = normalizeYesNoOptions([
+			makeYesNo({
+				options: [
+					{ label: "Yes (Recommended)", description: "migrate" },
+					{ label: "Cancel", description: "stay put" },
+				],
+			}),
+		]);
+		assert.deepEqual(
+			q.options.map((o) => o.label),
+			["Yes (Recommended)", "No"],
+		);
+	});
+
+	it("leaves a synonym paired with a content option untouched", () => {
+		const questions = [
+			makeYesNo({
+				options: [
+					{ label: "Okay", description: "a" },
+					{ label: "None of the above", description: "b" },
+				],
+			}),
+		];
+		assert.equal(normalizeYesNoOptions(questions), questions);
+	});
+
 	it("leaves questions alone that merely start with a yes/no prefix word", () => {
 		const questions = [
 			makeYesNo({
