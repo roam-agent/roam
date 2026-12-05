@@ -63,10 +63,13 @@ jobs:
             echo "ntfy: NTFY_TOPIC is not set, skipping notification"
             exit 0
           fi
+          # --data-raw, not -d: -d treats a body starting with "@" as a file
+          # name to read (e.g. a message beginning with the npm scope
+          # @roam-agent/roam), which made every such notification fail.
           curl --silent --show-error --fail \
             -H "Title: ${title}" \
             -H "Priority: high" \
-            -d "${message}" \
+            --data-raw "${message}" \
             "https://ntfy.sh/${topic}" || \
             echo "warning: ntfy notification '${title}' failed" >&2
           exit 0
