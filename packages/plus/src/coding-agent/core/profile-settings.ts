@@ -111,16 +111,17 @@ export function getBaseSettingsPath(agentDir?: string): string | undefined {
 
 /**
  * The agent dir whose `sessions` child is this process's session store: the hub
- * base agent dir when running under a materialized profile, else the process's
- * own agent dir. Sessions are shared storage — a profile holds settings,
- * credentials and package checkouts, never its own history — so the
- * `--<cwd>--` partition tree lives here and every profile reads and writes the
- * same one. The `getDefaultSessionDir` export of ./session-manager.ts resolves
- * partitions from here, so callers (plus-api, `/cd`) need no agent-dir argument
- * to land on the shared store.
+ * base agent dir when running under a materialized profile, else the agent dir
+ * itself. Sessions are shared storage — a profile holds settings, credentials and
+ * package checkouts, never its own history — so the `--<cwd>--` partition tree
+ * lives here and every profile reads and writes the same one. `agentDir` is per
+ * call: one process can serve several profiles (a desktop host opens a tab per
+ * profile), and the environment only names the default. The
+ * `getDefaultSessionDir` export of ./session-manager.ts resolves partitions from
+ * here, so callers (plus-api, `/cd`) need no store path of their own.
  */
-export function getSessionsAgentDir(): string {
-	return getBaseAgentDir() ?? getAgentDir();
+export function getSessionsAgentDir(agentDir?: string): string {
+	return getBaseAgentDir(agentDir) ?? agentDir ?? getAgentDir();
 }
 
 /**
@@ -131,10 +132,10 @@ export function getSessionsAgentDir(): string {
  * into every profile dir, and re-linking it raced with already-running agents
  * (ENOENT on their append-only writes).
  */
-export function getSessionsRootDir(): string {
+export function getSessionsRootDir(agentDir?: string): string {
 	const explicit = process.env[ENV_SESSION_DIR]?.trim();
 	if (explicit) return resolvePath(explicit);
-	return join(getSessionsAgentDir(), "sessions");
+	return join(getSessionsAgentDir(agentDir), "sessions");
 }
 
 function isMergeableObject(value: unknown): value is Record<string, unknown> {

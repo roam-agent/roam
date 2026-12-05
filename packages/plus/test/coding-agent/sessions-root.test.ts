@@ -146,6 +146,118 @@ describe("sessions root resolution", () => {
 	});
 });
 
+/**
+ * The desktop host's shape: no profile env at all, one app process, one agent dir
+ * per tab. Profiles are materialized where the hub puts them by default, so the
+ * path alone identifies them (`PI_HUB_PI_DIR` unset).
+ */
+interface HostWorkspace {
+	readonly baseDir: string;
+	readonly profileDir: string;
+	readonly otherProfileDir: string;
+	readonly cwd: string;
+}
+
+function createHostWorkspace(): HostWorkspace {
+	const workspace = createWorkspace();
+	const piDir = path.join(fakeHome, ".pi");
+	const profileDir = path.join(piDir, "pi-hub", "profiles", "qwen");
+	const otherProfileDir = path.join(piDir, "pi-hub", "profiles", "work");
+	for (const dir of [profileDir, otherProfileDir]) fs.mkdirSync(dir, { recursive: true });
+	return { baseDir: path.join(piDir, "agent"), profileDir, otherProfileDir, cwd: workspace.cwd };
+}
+
+function hostSharedPartition(workspace: HostWorkspace, cwd: string): string {
+	return path.join(workspace.baseDir, "sessions", partitionName(cwd));
+}
+
+describe("a host that serves one profile per call", () => {
+	it("derives the store from the agent dir the call names", () => {
+		const workspace = createHostWorkspace();
+
+		// plus-api hands this answer to `create`; the desktop host passes its tab's
+		// agent dir this way. No environment names the profile.
+		const defaultDir = getDefaultSessionDir(workspace.cwd, workspace.profileDir);
+		expect(defaultDir).toBe(hostSharedPartition(workspace, workspace.cwd));
+
+		const manager = SessionManager.create(workspace.cwd, defaultDir, { interactive: false });
+		expect(manager.getSessionDir()).toBe(hostSharedPartition(workspace, workspace.cwd));
+		// The routed directory is the tab's default, not a `--session-dir`.
+		expect(manager.usesDefaultSessionDir()).toBe(true);
+
+		manager.appendMessage(userMessage("hello"));
+		expect(path.dirname(manager.getSessionFile()!)).toBe(hostSharedPartition(workspace, workspace.cwd));
+		expect(fs.existsSync(path.join(workspace.profileDir, "sessions"))).toBe(false);
+	});
+
+	it("keeps the transcripts of two profiles in the one store", () => {
+		const workspace = createHostWorkspace();
+
+		const first = SessionManager.create(workspace.cwd, getDefaultSessionDir(workspace.cwd, workspace.profileDir), {
+			interactive: false,
+		});
+		first.appendMessage(userMessage("from qwen"));
+		const second = SessionManager.create(
+			workspace.cwd,
+			getDefaultSessionDir(workspace.cwd, workspace.otherProfileDir),
+			{ interactive: false },
+		);
+		second.appendMessage(userMessage("from work"));
+
+		expect(second.getSessionDir()).toBe(hostSharedPartition(workspace, workspace.cwd));
+		expect(second.getSessionFile()).not.toBe(first.getSessionFile());
+		// Each tab sees the other's transcript: one store, one `list`.
+		expect(SessionManager.findById(workspace.cwd, first.getSessionId())).toBe(first.getSessionFile());
+		expect(SessionManager.findById(workspace.cwd, second.getSessionId())).toBe(second.getSessionFile());
+		for (const profileDir of [workspace.profileDir, workspace.otherProfileDir]) {
+			expect(fs.existsSync(path.join(profileDir, "sessions"))).toBe(false);
+		}
+	});
+
+	it("opens a remembered transcript from the store", () => {
+		const workspace = createHostWorkspace();
+		const created = SessionManager.create(workspace.cwd, getDefaultSessionDir(workspace.cwd, workspace.profileDir), {
+			interactive: false,
+		});
+		created.appendMessage(userMessage("hello"));
+		const sessionFile = created.getSessionFile()!;
+
+		// A tab restored from its remembered path: the directory is the file's own.
+		const reopened = SessionManager.open(sessionFile);
+		expect(reopened.getSessionDir()).toBe(hostSharedPartition(workspace, workspace.cwd));
+		expect(reopened.usesDefaultSessionDir()).toBe(true);
+
+		// A transcript an earlier build left inside the profile is still opened
+		// where it lies; nothing creates a profile-side store for it.
+		const orphan = path.join(workspace.profileDir, "sessions", partitionName(workspace.cwd));
+		fs.mkdirSync(orphan, { recursive: true });
+		const orphanFile = path.join(orphan, path.basename(sessionFile));
+		fs.copyFileSync(sessionFile, orphanFile);
+		fs.rmSync(sessionFile);
+		expect(SessionManager.open(orphanFile).getSessionFile()).toBe(orphanFile);
+	});
+
+	it("deletes the transcript a remembered profile-side path names", () => {
+		const workspace = createHostWorkspace();
+		const manager = SessionManager.create(workspace.cwd, getDefaultSessionDir(workspace.cwd, workspace.profileDir), {
+			interactive: false,
+		});
+		manager.appendMessage(userMessage("hello"));
+		const sessionFile = manager.getSessionFile()!;
+		const stale = path.join(
+			workspace.profileDir,
+			"sessions",
+			partitionName(workspace.cwd),
+			path.basename(sessionFile),
+		);
+
+		// The sidebar row was remembered under the old profile-side layout; delete
+		// has to reach the store copy the file was adopted into.
+		expect(SessionManager.deleteSession(stale)).toBe(true);
+		expect(fs.existsSync(sessionFile)).toBe(false);
+	});
+});
+
 describe("session storage under a hub profile", () => {
 	it("writes a new transcript to the shared partition, not the profile dir", () => {
 		const workspace = createWorkspace();

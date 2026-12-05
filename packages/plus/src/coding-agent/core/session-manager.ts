@@ -45,14 +45,17 @@
  * covers hosts and extensions that compute the default themselves. A directory the
  * user chose outside that tree — `--session-dir`, the environment variable, or a
  * setting — is never rewritten; the variable does move the store these redirects
- * point at.
+ * point at. The redirect is resolved per call from the directory a caller names,
+ * not from this process's agent dir: one process can serve several profiles (a
+ * desktop host opens a tab per profile), and only the environment names the
+ * default.
  */
 
 export * from "../../../../coding-agent/src/core/session-manager.ts";
 
-import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { getAgentDir } from "../../../../coding-agent/src/config.ts";
 import type {
 	NewSessionOptions,
@@ -65,7 +68,7 @@ import {
 	getDefaultSessionDir as upstreamGetDefaultSessionDir,
 } from "../../../../coding-agent/src/core/session-manager.ts";
 import { isPathWithin, pathsEqual, resolvePath } from "../../../../coding-agent/src/utils/paths.ts";
-import { getSessionsRootDir } from "./profile-settings.ts";
+import { getSessionsRootDir, hubProfileNameFor } from "./profile-settings.ts";
 import { stripLeadingSkillBlocks } from "./skill-block.ts";
 
 /**
@@ -184,22 +187,24 @@ prototype.createBranchedSession = function (this: ManagerInternals, leafId: stri
 
 /** The session store redirection, or undefined when there is nothing to redirect. */
 interface SessionsRouting {
-	/** The sessions root of this process's agent dir (the profile dir, under hub). */
+	/** The agent dir's own `sessions` root (the profile dir, under hub). */
 	readonly from: string;
 	/** The shared sessions root that replaces it. */
 	readonly to: string;
 }
 
 /**
- * Compute the redirection once per call: inactive for a plain pi run, whose agent
- * dir's own `sessions` child is the store, and for a run whose agent dir already
- * is the shared one. `PI_CODING_AGENT_SESSION_DIR` does not switch it off: it
- * moves the target, so a caller that ignores the variable and lands in the profile
- * tree still ends up in the store the user named.
+ * The redirection for one agent dir, computed per call: inactive for a plain pi
+ * run, whose agent dir's own `sessions` child is the store, and for an agent dir
+ * that already is the shared one. The dir is a parameter because one process can
+ * serve several profiles (a desktop host opens a tab per profile) while the
+ * environment only names the default. `PI_CODING_AGENT_SESSION_DIR` does not
+ * switch it off: it moves the target, so a caller that ignores the variable and
+ * lands in the profile tree still ends up in the store the user named.
  */
-function sessionsRouting(): SessionsRouting | undefined {
-	const from = join(getAgentDir(), "sessions");
-	const to = getSessionsRootDir();
+function sessionsRouting(agentDir?: string): SessionsRouting | undefined {
+	const from = join(agentDir ?? getAgentDir(), "sessions");
+	const to = getSessionsRootDir(agentDir);
 	return pathsEqual(from, to) ? undefined : { from, to };
 }
 
@@ -214,6 +219,28 @@ function toSharedSessionDir(dir: string, routing: SessionsRouting): string {
 	if (!isPathWithin(routing.from, resolved)) return resolved;
 	const relativePath = relative(routing.from, resolved);
 	return relativePath ? join(routing.to, relativePath) : routing.to;
+}
+
+/**
+ * The redirection a named session directory falls under, read from the path
+ * itself. Callers that pass a directory ({plus-api} hands `getDefaultSessionDir`'s
+ * answer to `create`; a host resumes from a path it remembered) do not also name
+ * their agent dir, and one process can serve several profiles, so the tab's own
+ * directory decides, never the environment's default. A directory inside no
+ * profile's sessions tree is the user's own choice: it answers the process rule,
+ * whose redirection leaves it untouched.
+ */
+function routingForSessionDir(sessionDir: string): SessionsRouting | undefined {
+	const resolved = resolvePath(sessionDir);
+	for (let dir = resolved; ; dir = dirname(dir)) {
+		if (hubProfileNameFor(dir)) {
+			const from = join(dir, "sessions");
+			if (!isPathWithin(from, resolved)) return sessionsRouting();
+			const to = getSessionsRootDir(dir);
+			return pathsEqual(from, to) ? undefined : { from, to };
+		}
+		if (dirname(dir) === dir) return sessionsRouting();
+	}
 }
 
 /**
@@ -236,9 +263,33 @@ function sharedSessionDirFor(cwd: string, routing: SessionsRouting): string {
 	return join(routing.to, partitionName(cwd));
 }
 
-/** Route a call's session-directory argument: the shared partition when the caller used upstream's default, a mapped directory when it passed one. */
-function routeSessionDir(cwd: string, sessionDir: string | undefined, routing: SessionsRouting): string {
-	return sessionDir === undefined ? sharedSessionDirFor(cwd, routing) : toSharedSessionDir(sessionDir, routing);
+/**
+ * Route a call's session-directory argument: the shared partition when the caller
+ * used a default, a mapped directory when it passed one. The argument itself
+ * decides the redirection, so a caller that is not this process's profile is
+ * routed by its own directory.
+ */
+function routeSessionDir(cwd: string, sessionDir: string | undefined): string | undefined {
+	if (sessionDir === undefined) {
+		const routing = sessionsRouting();
+		return routing ? sharedSessionDirFor(cwd, routing) : undefined;
+	}
+	const routing = routingForSessionDir(sessionDir);
+	return routing ? toSharedSessionDir(sessionDir, routing) : sessionDir;
+}
+
+/**
+ * Take a transcript path that still names a profile-side tree (a tab restored from
+ * a build that linked `sessions`, a path remembered before the move) from the
+ * shared store, where the transcript lives now. When neither copy exists the mapped
+ * path stands, so the failure names where sessions belong.
+ */
+function healSessionPath(sessionPath: string): string {
+	const routing = routingForSessionDir(sessionPath);
+	if (!routing) return sessionPath;
+	const mapped = toSharedSessionDir(sessionPath, routing);
+	if (pathsEqual(mapped, resolvePath(sessionPath))) return sessionPath;
+	return existsSync(mapped) || !existsSync(sessionPath) ? mapped : sessionPath;
 }
 
 /**
@@ -252,7 +303,7 @@ function routeSessionDir(cwd: string, sessionDir: string | undefined, routing: S
  * redirection is inactive and upstream answers, so a plain run is unchanged.
  */
 export function getDefaultSessionDir(cwd: string, agentDir?: string): string {
-	const routing = sessionsRouting();
+	const routing = sessionsRouting(agentDir);
 	if (!routing) return upstreamGetDefaultSessionDir(cwd, agentDir);
 	const dir = toSharedSessionDir(join(agentDir ?? getAgentDir(), "sessions", partitionName(cwd)), routing);
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -266,47 +317,40 @@ export function getDefaultSessionDir(cwd: string, agentDir?: string): string {
  * Without the file the first write would mkdir `<profile>/sessions/...` again -
  * the path this routing exists to drop. A directory that is only the routed
  * default loses upstream's "custom" mark, which the resume hints would
- * otherwise echo back as `--session-dir`.
+ * otherwise echo back as `--session-dir`; `assumedDefault` is that directory when
+ * the call chose it from the transcript rather than from a routing (an `open()`
+ * in a host whose own agent dir already is the store).
  */
-function routeManagerSessions(manager: SessionManager, routing: SessionsRouting): void {
+function routeManagerSessions(manager: SessionManager, assumedDefault?: string): void {
 	const internals = manager as unknown as ManagerInternals;
 	const sessionDir = internals.getSessionDir();
 	if (!sessionDir) return; // in-memory manager: no store to route
-	const shared = toSharedSessionDir(sessionDir, routing);
-	const sessionFile = internals.getSessionFile();
-	if (sessionFile) internals.sessionFile = toSharedSessionDir(sessionFile, routing);
-	internals.sessionDir = shared;
-	if (pathsEqual(shared, sharedSessionDirFor(internals.getCwd(), routing))) {
-		internals.customSessionDir = undefined;
+	// The manager's own directory decides: a host that named a profile (or a
+	// remembered profile-side path) gets that profile's store, not this process's.
+	const routing = routingForSessionDir(sessionDir);
+	if (routing) {
+		const shared = toSharedSessionDir(sessionDir, routing);
+		const sessionFile = internals.getSessionFile();
+		if (sessionFile) internals.sessionFile = toSharedSessionDir(sessionFile, routing);
+		internals.sessionDir = shared;
+		if (pathsEqual(shared, sharedSessionDirFor(internals.getCwd(), routing))) {
+			internals.customSessionDir = undefined;
+		}
 	}
+	if (assumedDefault && pathsEqual(sessionDir, assumedDefault)) internals.customSessionDir = undefined;
 }
 
-/** Bound the header scan of a transcript whose partition has to be resolved. */
-const SESSION_HEADER_SCAN_BYTES = 64 * 1024;
-
 /**
- * The cwd a transcript was started in, from its header line. Only used to choose
- * the shared partition when `open()` was given no directory: upstream reads the
- * same header, but privately, and it computes and creates the profile-side
- * partition before this overlay can intercept it. Trust boundary: a file on disk,
- * so anything unreadable or unparsable, or any file whose first entry is not a
- * session header, answers undefined and leaves the choice to upstream.
+ * The directory `open()` keeps for a transcript whose caller named none: the
+ * transcript's own, mapped onto the shared store when it still sits in the
+ * profile-side tree. Upstream would derive a partition from the header cwd and
+ * create the profile-side leaf; the file already says where it lives, so nothing
+ * has to be created or parsed.
  */
-function readSessionHeaderCwd(sessionPath: string): string | undefined {
-	let fd: number | undefined;
-	try {
-		const buffer = Buffer.allocUnsafe(SESSION_HEADER_SCAN_BYTES);
-		fd = openSync(sessionPath, "r");
-		const bytesRead = readSync(fd, buffer, 0, buffer.length, null);
-		const firstLine = buffer.subarray(0, bytesRead).toString("utf8").split("\n", 1)[0];
-		const header = JSON.parse(firstLine) as { type?: unknown; cwd?: unknown };
-		if (header.type !== "session") return undefined;
-		return typeof header.cwd === "string" && header.cwd !== "" ? header.cwd : undefined;
-	} catch {
-		return undefined;
-	} finally {
-		if (fd !== undefined) closeSync(fd);
-	}
+function openSessionDir(sessionPath: string): string {
+	const dir = dirname(sessionPath);
+	const routing = routingForSessionDir(dir);
+	return routing ? toSharedSessionDir(dir, routing) : dir;
 }
 
 const statics = SessionManager as unknown as {
@@ -323,51 +367,33 @@ const self = statics as unknown as typeof SessionManager;
 
 const upstreamCreate = statics.create;
 statics.create = (cwd: string, sessionDir?: string, options?: NewSessionOptions): SessionManager => {
-	const routing = sessionsRouting();
-	const manager = upstreamCreate.call(
-		self,
-		cwd,
-		routing ? routeSessionDir(cwd, sessionDir, routing) : sessionDir,
-		options,
-	);
-	if (routing) routeManagerSessions(manager, routing);
+	const manager = upstreamCreate.call(self, cwd, routeSessionDir(cwd, sessionDir), options);
+	routeManagerSessions(manager);
 	return manager;
 };
 
 const upstreamOpen = statics.open;
 statics.open = (sessionPath: string, sessionDir?: string, cwdOverride?: string): SessionManager => {
-	const routing = sessionsRouting();
-	if (!routing) return upstreamOpen.call(self, sessionPath, sessionDir, cwdOverride);
-	// An omitted directory is resolved here, from the transcript's own header cwd
-	// like upstream does, so upstream never creates the profile-side partition it
-	// would otherwise derive. Where the header cannot be read, the process cwd
-	// stands in and routeManagerSessions still moves whatever upstream produced.
-	const dir =
-		sessionDir !== undefined
-			? toSharedSessionDir(sessionDir, routing)
-			: sharedSessionDirFor(cwdOverride ?? readSessionHeaderCwd(sessionPath) ?? process.cwd(), routing);
-	const manager = upstreamOpen.call(self, sessionPath, dir, cwdOverride);
-	routeManagerSessions(manager, routing);
+	const healed = healSessionPath(sessionPath);
+	const named = sessionDir !== undefined;
+	const dir = named ? routeSessionDir(cwdOverride ?? process.cwd(), sessionDir) : openSessionDir(healed);
+	const manager = upstreamOpen.call(self, healed, dir, cwdOverride);
+	routeManagerSessions(manager, named ? undefined : dir);
 	return manager;
 };
 
 const upstreamContinueRecent = statics.continueRecent;
 statics.continueRecent = (cwd: string, sessionDir?: string): SessionManager => {
-	const routing = sessionsRouting();
-	if (!routing) return upstreamContinueRecent.call(self, cwd, sessionDir);
 	// Discovery has to look in the shared store, and upstream would create the
 	// profile-side partition while doing it: pass the routed directory instead.
-	const manager = upstreamContinueRecent.call(self, cwd, routeSessionDir(cwd, sessionDir, routing));
-	routeManagerSessions(manager, routing);
+	const manager = upstreamContinueRecent.call(self, cwd, routeSessionDir(cwd, sessionDir));
+	routeManagerSessions(manager);
 	return manager;
 };
 
 const upstreamFindById = statics.findById;
-statics.findById = (cwd: string, sessionId: string, sessionDir?: string): string | undefined => {
-	const routing = sessionsRouting();
-	if (!routing) return upstreamFindById.call(self, cwd, sessionId, sessionDir);
-	return upstreamFindById.call(self, cwd, sessionId, routeSessionDir(cwd, sessionDir, routing));
-};
+statics.findById = (cwd: string, sessionId: string, sessionDir?: string): string | undefined =>
+	upstreamFindById.call(self, cwd, sessionId, routeSessionDir(cwd, sessionDir));
 
 const upstreamForkFrom = statics.forkFrom;
 statics.forkFrom = (
@@ -376,18 +402,17 @@ statics.forkFrom = (
 	sessionDir?: string,
 	options?: NewSessionOptions,
 ): SessionManager => {
-	const routing = sessionsRouting();
 	const manager = upstreamForkFrom.call(
 		self,
-		sourcePath,
+		healSessionPath(sourcePath),
 		targetCwd,
-		routing ? routeSessionDir(targetCwd, sessionDir, routing) : sessionDir,
+		routeSessionDir(targetCwd, sessionDir),
 		options,
 	);
 	// The fork inherits the source transcript's history, not its host: stamp with
 	// the caller's override or this process's mode. The routing bookkeeping is the
 	// same the other factories do: the explicit directory was ours.
-	if (routing) routeManagerSessions(manager, routing);
+	routeManagerSessions(manager);
 	stampHeader(manager as unknown as ManagerInternals, options);
 	return manager;
 };
@@ -472,13 +497,10 @@ export async function filterInteractiveSessions(sessions: readonly SessionInfo[]
 
 const upstreamList = statics.list;
 statics.list = (...args: unknown[]): Promise<SessionInfo[]> => {
-	const routing = sessionsRouting();
-	if (routing) {
-		// list(cwd, sessionDir?, onProgress?, signal?): the cwd is always given.
-		const cwd = typeof args[0] === "string" ? args[0] : process.cwd();
-		const sessionDir = typeof args[1] === "string" ? args[1] : undefined;
-		args[1] = routeSessionDir(cwd, sessionDir, routing);
-	}
+	// list(cwd, sessionDir?, onProgress?, signal?): the cwd is always given.
+	const cwd = typeof args[0] === "string" ? args[0] : process.cwd();
+	const sessionDir = typeof args[1] === "string" ? args[1] : undefined;
+	args[1] = routeSessionDir(cwd, sessionDir);
 	return upstreamList
 		.apply(statics as never, args)
 		.then(sanitizeFirstMessage)
@@ -487,12 +509,11 @@ statics.list = (...args: unknown[]): Promise<SessionInfo[]> => {
 
 const upstreamListAll = statics.listAll;
 statics.listAll = (...args: unknown[]): Promise<SessionInfo[]> => {
-	const routing = sessionsRouting();
 	// listAll() takes (sessionDir?, onProgress?, signal?) in any shape. With no
 	// directory upstream falls back to its own getSessionsDir(), which ./config.ts
 	// already redirects to the shared store.
 	const sessionDir = args[0];
-	if (routing && typeof sessionDir === "string") args[0] = toSharedSessionDir(sessionDir, routing);
+	if (typeof sessionDir === "string") args[0] = routeSessionDir(process.cwd(), sessionDir);
 	return upstreamListAll
 		.apply(statics as never, args)
 		.then(sanitizeFirstMessage)
@@ -506,7 +527,9 @@ statics.listAll = (...args: unknown[]): Promise<SessionInfo[]> => {
  * affect sessions already opened in a SessionManager instance.
  */
 SessionManager.deleteSession = (filePath: string): boolean => {
-	const resolved = resolvePath(filePath);
+	// A remembered path still naming the profile-side tree deletes the transcript
+	// the store actually holds.
+	const resolved = resolvePath(healSessionPath(filePath));
 	if (!resolved.endsWith(".jsonl")) {
 		throw new Error(`Refusing to delete non-session file: ${resolved}`);
 	}
