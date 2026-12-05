@@ -21,6 +21,15 @@
  * compact" failures before its abort() so such a call cannot kill a running
  * task, and (b) resumes the interrupted run even when the compaction fails —
  * compact() aborted it before knowing the compaction would not happen.
+ *
+ * It recurred once more on an IDLE session (roam-desktop session 01a247ec,
+ * 2026-12-05): the context-guard re-fired on the just-shrunk branch, the
+ * wrapper's liveness flags read idle (the resume dispatch is deferred across
+ * the settle boundary), and the call took upstream's manual path, which
+ * emitted compaction_start and then "Compaction failed: Nothing to compact
+ * (session too small)" right after a successful compaction. The pre-flight is
+ * now unconditional and the resume signal is cleared by the resumed run's
+ * agent_start.
  */
 import assert from "node:assert/strict";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -69,13 +78,19 @@ const slowResume =
 		return fauxAssistantMessage(RESUME_TEXT);
 	};
 
-async function createPlusHarness(options: { extension: InlineExtension; responses: FauxResponseStep[] }) {
+async function createPlusHarness(options: {
+	extension: InlineExtension;
+	responses: FauxResponseStep[];
+	keepRecentTokens?: number;
+}) {
 	const fauxProvider = registerFauxProvider();
 	fauxProvider.setResponses(options.responses);
 	const model = fauxProvider.getModel();
 
 	const sessionManager = SessionManager.inMemory();
-	const settingsManager = SettingsManager.inMemory({ compaction: { keepRecentTokens: 1 } });
+	const settingsManager = SettingsManager.inMemory({
+		compaction: { keepRecentTokens: options.keepRecentTokens ?? 1 },
+	});
 	const authStorage = AuthStorage.inMemory();
 	await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
 	const modelRegistry = await createInMemoryModelRegistry(authStorage);
@@ -309,6 +324,32 @@ describe("concurrent manual compaction", () => {
 				return message.stopReason === "aborted";
 			});
 			expect(abortedAfter.length).toBe(0);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("an idle compact() with nothing to compact emits no compaction events", async () => {
+		// The reported regression (roam-desktop session 01a247ec, 2026-12-05): a
+		// compaction request arriving right after a successful one lands finds
+		// nothing to summarize — the retained tail fits keepRecentTokens, so the
+		// cut keeps all of it — and took upstream's manual path, which emitted
+		// compaction_start and then "Compaction failed: Nothing to compact
+		// (session too small)": a failure banner rendered right after a
+		// successful "Compacted 90.2k -> ~59.3k" compaction. Same pre-flight
+		// as the run-protection case, now also taken by idle calls.
+		const { session, events, cleanup } = await createPlusHarness({
+			extension: () => {},
+			responses: [fauxAssistantMessage("unused")],
+			keepRecentTokens: 20_000,
+		});
+		try {
+			await expect(session.compact()).rejects.toThrow(/Nothing to compact|Already compacted/);
+
+			// Pre-fix: a compaction_start/compaction_end pair carrying the error,
+			// which the desktop renders as a failure notice. Post-fix: nothing.
+			expect(events.filter((event) => event.type === "compaction_start").length).toBe(0);
+			expect(compactionEnds(events).length).toBe(0);
 		} finally {
 			cleanup();
 		}

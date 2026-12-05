@@ -28,12 +28,14 @@ export const COMPACTION_RESUME_MESSAGE =
 /**
  * Re-engage the model after a compaction that aborted an in-flight run.
  * Failures are logged, never thrown, so a failed resume cannot turn an
- * already-successful compaction into an error. The returned promise settles
- * when the resume dispatch (and the run it triggers) finishes; callers use it
- * to keep a "resume pending" signal alive until the re-engaged run is on
- * track, so a compact() arriving in the dispatch window still protects it.
+ * already-successful compaction into an error. Resolves true when the
+ * dispatch reached the session, false when it failed (nothing will ever
+ * start); callers keep a "resume pending" signal alive until the re-engaged
+ * run starts — the returned promise is NOT that signal, because upstream
+ * defers a triggerTurn dispatch across the agent_settled boundary and
+ * resolves before the run exists.
  */
-export function resumeAfterMidRunCompact(session: AgentSession): Promise<void> {
+export function resumeAfterMidRunCompact(session: AgentSession): Promise<boolean> {
 	return (async () => {
 		try {
 			await session.sendCustomMessage(
@@ -44,8 +46,10 @@ export function resumeAfterMidRunCompact(session: AgentSession): Promise<void> {
 				},
 				{ triggerTurn: true },
 			);
+			return true;
 		} catch (error) {
 			console.error("roam: failed to resume after mid-run compaction:", error);
+			return false;
 		}
 	})();
 }

@@ -6,11 +6,14 @@
  * Upstream's manual compact() aborts an in-flight run and never continues it.
  * The plus wrapper captures isStreaming before compacting and, when a run was
  * interrupted, re-engages the model via a silent custom message with
- * triggerTurn — whether the compaction lands or fails. Before aborting it also
- * pre-flights upstream's "nothing to compact" failures so a doomed compaction
- * cannot kill a running task. These tests drive the override with a minimal
- * fake `this` and a mocked upstream compact() — no live agent run is needed to
- * verify the glue.
+ * triggerTurn — whether the compaction lands or fails — and keeps a
+ * "resume pending" signal up until that run actually starts (the dispatch
+ * promise is not the run: upstream defers it across the settle boundary).
+ * Before aborting, and before emitting any compaction event, it pre-flights
+ * upstream's "nothing to compact" failures, so neither a doomed compaction
+ * that would kill a running task nor an idle no-op renders a failure. These
+ * tests drive the override with a minimal fake `this` and a mocked upstream
+ * compact() — no live agent run is needed to verify the glue.
  */
 import assert from "node:assert/strict";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +35,8 @@ const COMPACTION_RESULT: CompactionResult = {
 interface FakeSession {
 	serializeCompaction: <T>(fn: () => Promise<T>) => Promise<T>;
 	isStreaming: boolean;
+	/** Cleared by the session's agent_start subscription, not by the dispatch. */
+	compactionResumePending: boolean;
 	sendCustomMessage: ReturnType<typeof vi.fn>;
 	/** The override's pre-abort "nothing to compact" check; stubbed per test. */
 	findCompactionBlocker: () => string | undefined;
@@ -41,6 +46,7 @@ function makeFakeSession(isStreaming: boolean): FakeSession {
 	return {
 		serializeCompaction: (fn) => fn(),
 		isStreaming,
+		compactionResumePending: false,
 		sendCustomMessage: vi.fn().mockResolvedValue(undefined),
 		findCompactionBlocker: () => undefined,
 	};
@@ -81,6 +87,37 @@ describe("AgentSession.compact() mid-run resume", () => {
 		);
 	});
 
+	it("keeps the resume pending until the resumed run starts, not until the dispatch settles", async () => {
+		// Upstream's sendCustomMessage DEFERS a triggerTurn action across the
+		// agent_settled boundary and resolves immediately, so the dispatch
+		// promise is not the run. Clearing the flag there reported an idle
+		// session while the resume was still owed, and a compact() arriving in
+		// that window reached upstream's idle path (roam-desktop 01a247ec).
+		vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
+		const fake = makeFakeSession(true);
+
+		await callCompact(fake);
+		await vi.waitFor(() => expect(fake.sendCustomMessage).toHaveBeenCalledTimes(1));
+		await Promise.resolve();
+
+		expect(fake.compactionResumePending).toBe(true);
+	});
+
+	it("reports a failed resume dispatch so the pending flag does not stick", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const fake = makeFakeSession(true);
+		fake.sendCustomMessage = vi.fn().mockRejectedValue(new Error("no model selected"));
+
+		assert.equal(await resumeAfterMidRunCompact(fake as unknown as AgentSession), false);
+		expect(error).toHaveBeenCalled();
+	});
+
+	it("reports a successful resume dispatch", async () => {
+		const fake = makeFakeSession(true);
+
+		assert.equal(await resumeAfterMidRunCompact(fake as unknown as AgentSession), true);
+	});
+
 	it("does not resume when compact() is called while idle", async () => {
 		const compactSpy = vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
 		const fake = makeFakeSession(false);
@@ -118,16 +155,18 @@ describe("AgentSession.compact() mid-run resume", () => {
 		expect(fake.sendCustomMessage).not.toHaveBeenCalled();
 	});
 
-	it("lets an idle compact() through to upstream even when it would find nothing", async () => {
-		// No run at risk -> upstream's exact behavior and events, unchanged.
-		const compactSpy = vi
-			.spyOn(UpstreamAgentSession.prototype, "compact")
-			.mockRejectedValue(new Error("Nothing to compact (session too small)"));
+	it("short-circuits an idle compact() that has nothing to compact", async () => {
+		// Same pre-flight on the idle path (roam-desktop session 01a247ec):
+		// upstream would emit compaction_start and then fail with
+		// "Compaction failed: Nothing to compact (session too small)" for a
+		// no-op, rendered as a failure banner right after a successful
+		// compaction. No events, no abort, no resume.
+		const compactSpy = vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
 		const fake = makeFakeSession(false);
 		fake.findCompactionBlocker = () => "Nothing to compact (session too small)";
 
 		await assert.rejects(callCompact(fake), /Nothing to compact/);
-		expect(compactSpy).toHaveBeenCalledTimes(1);
+		expect(compactSpy).not.toHaveBeenCalled();
 		expect(fake.sendCustomMessage).not.toHaveBeenCalled();
 	});
 

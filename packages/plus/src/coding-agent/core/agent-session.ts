@@ -4,9 +4,12 @@
  * Everything passes through to the upstream module except:
  * - AgentSession.compact -> serialized through a per-session queue; calls
  *   arriving while a compaction is in flight join it instead of queueing
- *   behind it; and when a run is active, upstream's "nothing to compact"
- *   failures are pre-flighted BEFORE its abort() (which by contract kills the
- *   run first, stranding the task for a compaction that does nothing).
+ *   behind it; and upstream's "nothing to compact" failures are pre-flighted
+ *   BEFORE its abort() (which by contract kills the run first, stranding the
+ *   task for a compaction that does nothing) and before its compaction_start,
+ *   so an idle no-op compaction (a re-fire on the just-shrunk session, whose
+ *   branch fits keepRecentTokens) rejects silently instead of rendering
+ *   "Compaction failed: Nothing to compact (session too small)".
  *   Upstream keeps the manual compaction's abort controller in a singleton
  *   field that any overlapping compaction's cleanup resets to undefined;
  *   overlapping manual compactions (e.g. context-guard's resume compaction
@@ -163,9 +166,11 @@ export class AgentSession extends UpstreamAgentSession {
 	private compactionInFlight: Promise<CompactionResult> | undefined;
 
 	// A resume was dispatched after a compaction but its re-engaged run has
-	// not settled yet. Covers the window between the resume's fire-and-forget
-	// dispatch and the run actually showing up as isStreaming, so a compact()
-	// arriving there still treats the task as active (pre-flight + resume).
+	// not started yet. Covers the window between the resume's fire-and-forget
+	// dispatch and the run actually showing up as isStreaming (upstream defers
+	// that dispatch across the settle boundary), so a compact() arriving there
+	// still treats the task as active (pre-flight + resume). Cleared by the
+	// resumed run's agent_start, not by the dispatch settling.
 	private compactionResumePending = false;
 
 	// In-flight tool calls for the detach-on-steer decision, fed by session
@@ -210,6 +215,10 @@ export class AgentSession extends UpstreamAgentSession {
 				this.inFlightTools.toolEnded(event.toolCallId);
 			} else if (event.type === "agent_end") {
 				this.inFlightTools.clear();
+			} else if (event.type === "agent_start") {
+				// A run is live now, so isStreaming covers liveness from here on
+				// (see compactionResumePending and the compact() override).
+				this.compactionResumePending = false;
 			} else if (event.type === "agent_settled") {
 				void this.runDeferredSteerCommands();
 			}
@@ -394,18 +403,21 @@ export class AgentSession extends UpstreamAgentSession {
 			// continued upstream — it must be resumed whichever way the
 			// compaction ends.
 			const interruptedRun = this.isStreaming || this.compactionResumePending;
-			// Pre-flight the "nothing to compact" failures BEFORE the abort.
-			// Upstream compact() starts with `await this.abort()`, so a
-			// compaction that turns out to have no material still kills the
-			// running task first — that is exactly the stranding observed when
-			// a caller (the production trace: ~10ms after a compaction landed,
-			// outside the join window) asks for a second compaction on the
-			// just-shrunk session. If there is nothing to compact, reject
-			// without aborting: the run survives, the caller learns why, and
-			// no "Compaction failed" error line follows an aborted task.
-			// Only checked when a run would be at risk; the idle path keeps
-			// upstream's exact behavior and events.
-			const blocker = interruptedRun ? this.findCompactionBlocker() : undefined;
+			// Pre-flight the "nothing to compact" failures BEFORE the abort, on
+			// every call, idle or not. Upstream compact() starts with
+			// `await this.abort()` and then emits compaction_start, so a
+			// compaction that turns out to have no material either kills the
+			// running task for nothing (the stranding seen when a caller asks
+			// for a second compaction ~10ms after one landed, outside the join
+			// window) or, on an idle session, emits the whole
+			// start/failed-end pair for a no-op — which is the "Compaction
+			// failed: Nothing to compact (session too small)" banner that
+			// follows a successful compaction in roam-desktop (the guard fires
+			// again on the just-shrunk session; the branch fits keepRecentTokens
+			// and nothing can be summarized). Reject without aborting and
+			// without events: the run survives, no failure line is rendered,
+			// and callers that care get the reason from the rejection.
+			const blocker = this.findCompactionBlocker();
 			if (blocker) {
 				traceCompactionCall({
 					stage: "block",
@@ -425,9 +437,18 @@ export class AgentSession extends UpstreamAgentSession {
 				// past the pre-flight), and a failed compaction must not leave
 				// the task stranded either — the abort was for nothing.
 				if (interruptedRun) {
+					// The flag stays up until the resumed run starts (the
+					// constructor clears it on agent_start), not until the dispatch
+					// promise settles: upstream's sendCustomMessage DEFERS a
+					// triggerTurn action while the session is emitting
+					// agent_settled and resolves immediately, so clearing on the
+					// dispatch would report an idle session while the resume is
+					// still owed — the window in which the guard's re-fire reached
+					// upstream's idle path. Only a failed dispatch (nothing will
+					// ever start) clears it here.
 					this.compactionResumePending = true;
-					void resumeAfterMidRunCompact(this).finally(() => {
-						this.compactionResumePending = false;
+					void resumeAfterMidRunCompact(this).then((dispatched) => {
+						if (!dispatched) this.compactionResumePending = false;
 					});
 				}
 			}
@@ -450,6 +471,7 @@ export class AgentSession extends UpstreamAgentSession {
 	 * throw with after aborting the run, or undefined when there is material
 	 * to compact. Same prepareCompaction inputs, same throw sites, kept in
 	 * sync with packages/coding-agent/src/core/agent-session.ts compact().
+	 * Pure: no events, no abort, no writes.
 	 */
 	private findCompactionBlocker(): string | undefined {
 		const model = this.model;
