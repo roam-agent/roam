@@ -872,17 +872,34 @@ describe("syncProfilePackagesToSource", () => {
 		expect(sourceSettings.theme).toBe("dark");
 	});
 
-	it("removes packages from the source when the profile copy has none", () => {
+	it("leaves the source packages alone when the profile copy declares none", () => {
 		writeSourceSettings({ packages: ["npm:a"] });
 		const dir = mat.materializeProfile("work", baseProfile);
+		// Materialized copies carry no `packages` key (it is a general key); a
+		// legacy copy without one never configured packages either. Neither is a
+		// removal, and syncing it as one would wipe the shared list.
 		const profileSettings = path.join(dir, "settings.json");
 		const existing = JSON.parse(fs.readFileSync(profileSettings, "utf-8"));
 		delete existing.packages;
 		fs.writeFileSync(profileSettings, JSON.stringify(existing));
 
+		expect(mat.syncProfilePackagesToSource(dir)).toBe(false);
+		const sourceSettings = JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf-8"));
+		expect(sourceSettings.packages).toEqual(["npm:a"]);
+	});
+
+	it("clears the source packages when the profile copy declares an empty list", () => {
+		writeSourceSettings({ packages: ["npm:a"] });
+		const dir = mat.materializeProfile("work", baseProfile);
+		// pi writes an explicit `[]` when the last package is removed.
+		const profileSettings = path.join(dir, "settings.json");
+		const existing = JSON.parse(fs.readFileSync(profileSettings, "utf-8"));
+		existing.packages = [];
+		fs.writeFileSync(profileSettings, JSON.stringify(existing));
+
 		expect(mat.syncProfilePackagesToSource(dir)).toBe(true);
 		const sourceSettings = JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf-8"));
-		expect(sourceSettings.packages).toBeUndefined();
+		expect(sourceSettings.packages).toEqual([]);
 	});
 
 	it("is a no-op when the packages already match", () => {

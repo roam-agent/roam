@@ -551,6 +551,11 @@ export function relocateProfileSessions(dir: string): void {
 	if (fs.readdirSync(sessionsPath).length === 0) fs.rmdirSync(sessionsPath);
 }
 
+/**
+ * The `packages` list a settings file declares, or `null` when it declares
+ * none. pi writes an explicit `[]` when the last package is removed, so an
+ * absent key means the file never configured packages — never a removal.
+ */
 function packagesOf(settings: AgentSettingsData | undefined): unknown {
 	return settings?.packages ?? null;
 }
@@ -559,7 +564,9 @@ function packagesOf(settings: AgentSettingsData | undefined): unknown {
  * Write the profile copy's `packages` array into the source agent settings.
  * Only needed to migrate copies baked before runtime settings layering (pi
  * writes `packages` to the agent settings directly now). Other keys in the
- * source file are left untouched. Returns true when the source was changed.
+ * source file are left untouched, and a copy that declares no `packages` key
+ * has no opinion on the shared list (see `packagesOf`). Returns true when the
+ * source was changed.
  */
 export function syncProfilePackagesToSource(profileDir: string): boolean {
 	const profileSettingsPath = path.join(profileDir, "settings.json");
@@ -575,14 +582,18 @@ export function syncProfilePackagesToSource(profileDir: string): boolean {
 		logger.warn(`syncProfilePackagesToSource: could not read settings, skipping sync`, err);
 		return false;
 	}
-	if (JSON.stringify(packagesOf(profileSettings)) === JSON.stringify(packagesOf(sourceSettings))) {
+	const declared = packagesOf(profileSettings);
+	// An absent `packages` key is not "remove them all". Profile copies carry no
+	// packages key (general keys live in the agent settings), and a legacy copy
+	// without one never configured packages either, so writing that absence
+	// through would delete the shared list (`pi install`s, the Packages pane).
+	if (declared === null) {
 		return false;
 	}
-	if (profileSettings.packages === undefined) {
-		delete sourceSettings.packages;
-	} else {
-		sourceSettings.packages = profileSettings.packages;
+	if (JSON.stringify(declared) === JSON.stringify(packagesOf(sourceSettings))) {
+		return false;
 	}
+	sourceSettings.packages = declared;
 	writeJson(AGENT_SETTINGS_FILE, sourceSettings);
 	logger.debug(`syncProfilePackagesToSource: synced packages from ${profileSettingsPath} to ${AGENT_SETTINGS_FILE}`);
 	return true;
@@ -612,7 +623,10 @@ function adoptDivergedPackages(dir: string): void {
 		logger.warn(`adoptDivergedPackages: could not read settings/snapshot, skipping adoption`, err);
 		return;
 	}
-	if (JSON.stringify(packagesOf(profileSettings)) === JSON.stringify(snapshot.packages ?? null)) {
+	const declared = packagesOf(profileSettings);
+	// A copy that declares no packages has no edit to adopt (`syncProfilePackagesToSource`
+	// would refuse it anyway); reporting a divergence here would only mislead the log.
+	if (declared === null || JSON.stringify(declared) === JSON.stringify(snapshot.packages ?? null)) {
 		return;
 	}
 	logger.info(`adoptDivergedPackages: profile packages diverged from snapshot, adopting into source`);
