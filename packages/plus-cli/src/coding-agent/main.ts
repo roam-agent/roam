@@ -51,6 +51,7 @@ import { withAutoCustomModels } from "../../../plus/src/hub/custom-models.ts";
 import { dispatchCompletion } from "../completion/index.ts";
 import { registerChanges, registerFancyDiff, registerPlainTools, registerTabTitle } from "../extensions/index.ts";
 import { parseArgs } from "./cli/args.ts";
+import { type ImportCommand, parseImportCommand, runImportCommand } from "./cli/session-import.ts";
 import { createHubUnknownModelChecker } from "./hub-model-checker.ts";
 import { createStartupHeader, registerBanner } from "./ui/banner.ts";
 // Side-effect import: installs the interactive TUI's rolling auto-fold
@@ -86,6 +87,19 @@ export async function main(args: string[], options?: MainOptions) {
 		}
 	}
 
+	// Plus-owned: `roam import <path.md>` restores a session shared from another
+	// roam (the CLI counterpart of the TUI's `/export`). It is taken off the
+	// command line here because pi would otherwise read it as an initial prompt.
+	let importCommand: ImportCommand | undefined;
+	let launchArgs = args;
+	try {
+		importCommand = parseImportCommand(args);
+		if (importCommand) launchArgs = importCommand.rest;
+	} catch (err) {
+		console.error("Error:", err instanceof Error ? err.message : String(err));
+		process.exit(1);
+	}
+
 	let plan: LaunchPlan;
 	try {
 		if (args[0] && HUB_SUBCOMMANDS.has(args[0])) {
@@ -113,7 +127,7 @@ export async function main(args: string[], options?: MainOptions) {
 			});
 			return;
 		}
-		plan = resolveLaunch(args);
+		plan = resolveLaunch(launchArgs);
 	} catch (err) {
 		console.error("Error:", err instanceof Error ? err.message : String(err));
 		process.exit(1);
@@ -133,7 +147,7 @@ export async function main(args: string[], options?: MainOptions) {
 		// read-only and profile-independent (packages and their install root are
 		// shared across profiles), so run it against the base agent dir and the
 		// reported paths come out canonical.
-		if (!isPackageListCommand(plan.remainingArgs)) {
+		if (!isPackageListCommand(launchArgs)) {
 			// ENV_AGENT_DIR is the original config module's constant
 			// ("PI_CODING_AGENT_DIR"); the plus config wrapper shadows only the
 			// display name, not the env var layout. Record the pre-profile agent
@@ -152,6 +166,17 @@ export async function main(args: string[], options?: MainOptions) {
 			// Remember the profile for this directory: the next `roam` launch from
 			// here resolves to it ahead of the stored default (see resolveLaunch).
 			recordDirectoryProfile(process.cwd(), plan.name);
+		}
+	}
+
+	if (importCommand) {
+		try {
+			// After the profile block: the store an import lands in follows the
+			// agent dir, which a profile switches to the materialized profile dir.
+			launchArgs = runImportCommand(importCommand, parseArgs(launchArgs).sessionDir);
+		} catch (err) {
+			console.error("Error:", err instanceof Error ? err.message : String(err));
+			process.exit(1);
 		}
 	}
 
@@ -230,9 +255,9 @@ export async function main(args: string[], options?: MainOptions) {
 	// (coding-agent/src/main.ts:112) without editing it: rpc/json/print runs are
 	// headless, the TUI is not. roam spawned from a script (no TTY) counts as
 	// headless for the same reason its output is not interactive.
-	const parsedArgs = parseArgs(plan.remainingArgs);
+	const parsedArgs = parseArgs(launchArgs);
 	setDefaultSessionInteractive(
 		!parsedArgs.print && parsedArgs.mode === undefined && !!process.stdin.isTTY && !!process.stdout.isTTY,
 	);
-	return upstreamMain(plan.remainingArgs, merged);
+	return upstreamMain(launchArgs, merged);
 }

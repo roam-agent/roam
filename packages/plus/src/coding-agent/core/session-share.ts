@@ -80,7 +80,12 @@ export interface ImportedSession {
 export interface ImportSessionOptions {
 	/** Store directory to write into; defaults to the session's own cwd partition. */
 	sessionDir?: string;
-	/** Id of the session open in the current window; re-importing it would desync that window. */
+	/**
+	 * Id of a session that is running in the calling host. An import replaces the
+	 * stored file with the dump's id — including the running session's own file if
+	 * the ids match — so passing the running id turns that into an error the host
+	 * can show. Hosts that import before starting a session pass nothing.
+	 */
 	openSessionId?: string;
 }
 
@@ -107,7 +112,7 @@ export function renderSessionMarkdown(manager: SessionManager): string {
 		"",
 		"## Session data",
 		"",
-		`\`/import\` restores the session from this block alone; everything above it is for reading.`,
+		`\`roam import <this file>\` restores the session from this block alone; everything above it is for reading.`,
 		"",
 		codeBlock(serializeSessionShare(header, entries), PAYLOAD_FENCE_INFO),
 		"",
@@ -175,13 +180,15 @@ export function parseSessionShareMarkdown(text: string): SessionSharePayload {
 
 /**
  * Reads a markdown dump and stores it under its original session id, deleting a
- * stored session with that id first. Returns where the session landed.
+ * stored session with that id first. Returns where the session landed. Needs no
+ * running session: it only reads the dump and writes the store, so a CLI or an
+ * SDK host imports before it opens anything.
  */
 export function importSessionMarkdown(inputPath: string, options: ImportSessionOptions = {}): ImportedSession {
 	const { header, jsonl } = parseSessionShareMarkdown(readDump(inputPath));
 	if (options.openSessionId === header.id) {
 		throw new SessionShareError(
-			`Session ${header.id} is open in this window; start a new session before importing it.`,
+			`Session ${header.id} is running in this host; import replaces that stored file. Import before opening a session, or pass another store.`,
 		);
 	}
 	const sessionDir = options.sessionDir ? resolvePath(options.sessionDir) : getDefaultSessionDir(header.cwd);

@@ -41,13 +41,14 @@
  *    after an install or upgrade shows a pi-branded screen for as long as that
  *    download takes. See ./startup-header.ts.
  *
- * 6. /export and /import move sessions between machines. `/export` writes a
- *    shareable markdown dump by default (a session's header, recap, transcript
- *    and record); `.html` and `.jsonl` still take upstream's handlers. `/import`
- *    reads such a dump, recreates the session under its own id — replacing a
- *    stored session with that id — and switches to it. Both are prototype
- *    patches like the login stub above, for the same reason: the handlers are
- *    TS-private and the dispatch is upstream's.
+ * 6. `/export` hands a session to another roam. It writes a shareable markdown
+ *    dump by default (a session's header, recap, transcript and record);
+ *    `.html` and `.jsonl` still take upstream's handlers. Restoring a dump is
+ *    `roam import <path.md>` on the command line, not a TUI command (see
+ *    packages/plus-cli/src/coding-agent/cli/session-import.ts); `/import` itself
+ *    is patched to say so instead of writing the store under a running session.
+ *    Both handlers are prototype patches like the login stub above, for the same
+ *    reason: they are TS-private and the dispatch is upstream's.
  */
 export * from "../../../../../coding-agent/src/modes/interactive/interactive-mode.ts";
 
@@ -63,8 +64,7 @@ import {
 	extensionForImageMimeType,
 	readClipboardImage,
 } from "../../../../../coding-agent/src/utils/clipboard-image.ts";
-import { resolvePath, shortenHomePath } from "../../../../../coding-agent/src/utils/paths.ts";
-import { importSessionMarkdown } from "../../core/session-share.ts";
+import { shortenHomePath } from "../../../../../coding-agent/src/utils/paths.ts";
 import { registerImageMarker, transformImagePaths } from "./image-paste-markers.ts";
 import { getStartupHeader, type StartupHeaderFactory } from "./startup-header.ts";
 
@@ -227,14 +227,9 @@ keybindingsPrototype.getKeys = function getKeys(keybinding: string): string[] {
 // instance; every member exists upstream but is TS-private.
 interface SessionSharing {
 	session: { exportToMarkdown(outputPath?: string): string };
-	sessionManager: {
-		getSessionId(): string;
-		getCustomSessionDir?(): string | undefined;
-	};
-	getPathCommandArgument(text: string, command: "/export" | "/import"): string | undefined;
+	getPathCommandArgument(text: string, command: "/export"): string | undefined;
 	handleExportCommand(text: string): Promise<void>;
 	handleImportCommand(text: string): Promise<void>;
-	handleResumeSession(sessionPath: string): Promise<{ cancelled: boolean }>;
 	showStatus(message: string): void;
 	showError(message: string): void;
 }
@@ -244,7 +239,6 @@ const UPSTREAM_EXPORT_EXTENSIONS = new Set([".html", ".htm", ".jsonl"]);
 
 const sharingPrototype = interactiveModePrototype as unknown as SessionSharing;
 const originalHandleExportCommand = sharingPrototype.handleExportCommand;
-const originalHandleImportCommand = sharingPrototype.handleImportCommand;
 
 /** Same wording as upstream's error path, so failures read the same way. */
 function describeError(error: unknown): string {
@@ -273,36 +267,11 @@ sharingPrototype.handleExportCommand = async function handleExportCommand(
 };
 
 /**
- * `/import <path.md>` rewrites the dump into the session store under its own id
- * and switches to it. `.jsonl` still goes to upstream, whose import copies the
- * file into the current session directory instead of restoring a known id.
+ * `/import` is not a TUI command in roam: an import replaces the stored session
+ * that has the dump's id, which must not happen underneath the session that is
+ * running. The command stays in upstream's dispatch, so it answers with where it
+ * lives instead of importing (`roam import <path.md>`, before a session starts).
  */
-sharingPrototype.handleImportCommand = async function handleImportCommand(
-	this: SessionSharing,
-	text: string,
-): Promise<void> {
-	const argument = this.getPathCommandArgument(text, "/import");
-	if (!argument) {
-		this.showError("Usage: /import <path.md>");
-		return;
-	}
-	if (extname(argument).toLowerCase() === ".jsonl") {
-		await originalHandleImportCommand.call(this, text);
-		return;
-	}
-	try {
-		const imported = importSessionMarkdown(resolvePath(argument), {
-			sessionDir: this.sessionManager.getCustomSessionDir?.(),
-			openSessionId: this.sessionManager.getSessionId(),
-		});
-		const resumed = await this.handleResumeSession(imported.path);
-		if (resumed.cancelled) return;
-		this.showStatus(
-			imported.replaced
-				? `Imported session ${imported.id}, replacing the stored copy`
-				: `Imported session ${imported.id}`,
-		);
-	} catch (error) {
-		this.showError(`Failed to import session: ${describeError(error)}`);
-	}
+sharingPrototype.handleImportCommand = async function handleImportCommand(this: SessionSharing): Promise<void> {
+	this.showError("Import is not a session command: run `roam import <path.md>` before starting a session.");
 };

@@ -4,6 +4,8 @@
 
 ### Added
 
+- `roam import <path.md>` restores a session shared from another roam: it reads the markdown dump `/export` writes, stores it under its original session id (deleting a stored session with that id first), and opens pi on it — the rest of the command line is passed through, so `roam import shared.md -p "continue"` and `--as <profile>` work. Import runs after the profile is materialized, so the session lands in the store that launch uses; `--session-dir` is honored, and a second session selection (`--session`, `--session-id`, `--fork`, `-c`, `-r`) is refused (`src/coding-agent/cli/session-import.ts`, regression: `test/coding-agent/session-import.test.ts`). Bash and zsh completion know the command.
+
 - Launches under a profile are recorded per working directory (`recordDirectoryProfile` at the point `PI_CODING_AGENT_DIR` is set), so the next plain `roam` from that directory reuses the profile its last session there ran under — resolution precedence is `--as` > directory memory > stored default > plain pi (see `@roam-agent/roam-hub`).
 
 - Hub profile commands classify `-m` model ids against pi's built-in catalog (`createHubUnknownModelChecker` in `src/coding-agent/hub-model-checker.ts`, built from `@earendil-works/pi-ai/providers/all` and injected into `dispatchHubCommand` for the `roam`/hub/profile aliases): unknown ids are stored as custom model definitions and materialized into the profile's `models.json` instead of failing at pi run time.

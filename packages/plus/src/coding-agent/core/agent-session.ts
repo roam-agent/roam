@@ -55,7 +55,7 @@
  *   anything. Non-detachable tools in flight keep upstream behavior:
  *   injection at the next inter-turn boundary.
  * - AgentSession.exportToMarkdown -> roam addition (no upstream equivalent):
- *   the shareable markdown session dump `/import` restores (see
+ *   the shareable markdown session dump `roam import` restores (see
  *   ./session-share.ts).
  */
 export * from "../../../../coding-agent/src/core/agent-session.ts";
@@ -495,7 +495,7 @@ export class AgentSession extends UpstreamAgentSession {
 	/**
 	 * Writes the session as a shareable markdown dump and returns the path. Unlike
 	 * exportToHtml/exportToJsonl the dump carries the session record itself (header
-	 * and parent chain), so `/import` restores this exact session id elsewhere.
+	 * and parent chain), so `roam import` restores this exact session id elsewhere.
 	 */
 	exportToMarkdown(outputPath?: string): string {
 		return writeSessionMarkdown(this.sessionManager, outputPath);

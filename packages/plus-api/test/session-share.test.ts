@@ -1,17 +1,22 @@
 /**
  * Sessions shared through the SDK: render a session to markdown, import the dump
- * into another install's store under the same id, and switch the runtime onto it.
- * Runs against temp cwds/agent dirs so it never touches ~/.pi.
+ * with no session running, then start a runtime on it. Runs against temp cwds and
+ * agent dirs so it never touches ~/.pi.
  */
 
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { getDefaultSessionDir } from "../../coding-agent/src/core/session-manager.ts";
-import { createPlusAgentSessionRuntime, importSessionMarkdown, writeSessionMarkdown } from "../src/api.ts";
+import {
+	createPlusAgentSessionRuntime,
+	importSessionMarkdown,
+	SessionManager,
+	writeSessionMarkdown,
+} from "../src/api.ts";
 
 const tempDirs: string[] = [];
+const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 function makeTempDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "roam-share-"));
@@ -20,15 +25,17 @@ function makeTempDir(): string {
 }
 
 afterAll(() => {
+	if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
 	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
 describe("session sharing through the SDK", () => {
-	it("imports an exported session under its own id and switches to it", async () => {
+	it("imports a dump before any session exists and starts on it", async () => {
 		const cwd = makeTempDir();
-		const sender = await createPlusAgentSessionRuntime({ cwd, agentDir: makeTempDir() });
 		const sharePath = join(makeTempDir(), "share.md");
-		const importedId: string = sender.session.sessionManager.getSessionId();
+		const sender = await createPlusAgentSessionRuntime({ cwd, agentDir: makeTempDir() });
+		const sharedId = sender.session.sessionManager.getSessionId();
 		try {
 			sender.session.sessionManager.appendMessage({
 				role: "user",
@@ -40,24 +47,24 @@ describe("session sharing through the SDK", () => {
 			await sender.dispose();
 		}
 
-		const receiverAgentDir = makeTempDir();
-		const receiver = await createPlusAgentSessionRuntime({ cwd, agentDir: receiverAgentDir });
-		try {
-			expect(receiver.session.sessionManager.getSessionId()).not.toBe(importedId);
-			const imported = importSessionMarkdown(sharePath, {
-				sessionDir: getDefaultSessionDir(cwd, receiverAgentDir),
-			});
-			expect(imported.id).toBe(importedId);
-			expect(imported.replaced).toBe(false);
-			expect(await receiver.switchSession(imported.path)).toEqual({ cancelled: false });
+		// A host's own store: import without a session resolves it from the agent dir.
+		process.env.PI_CODING_AGENT_DIR = makeTempDir();
+		const imported = importSessionMarkdown(sharePath);
+		expect(imported.id).toBe(sharedId);
+		expect(imported.replaced).toBe(false);
+		expect(existsSync(imported.path)).toBe(true);
 
-			const restored = receiver.session.sessionManager;
-			expect(restored.getSessionId()).toBe(importedId);
-			const prompts = restored.getBranch().filter((entry) => entry.type === "message");
-			expect(JSON.stringify(prompts)).toContain("carry this over");
-			expect(existsSync(imported.path)).toBe(true);
+		const restored = await createPlusAgentSessionRuntime({
+			cwd: imported.cwd,
+			agentDir: makeTempDir(),
+			sessionManager: SessionManager.open(imported.path),
+		});
+		try {
+			const manager = restored.session.sessionManager;
+			expect(manager.getSessionId()).toBe(sharedId);
+			expect(JSON.stringify(manager.getBranch())).toContain("carry this over");
 		} finally {
-			await receiver.dispose();
+			await restored.dispose();
 		}
 	});
 });

@@ -43,7 +43,7 @@
  *   context window cap — the roam block of the base agent settings.json, plus
  *   the generic readRoamSettings/updateRoamSettings for host-owned keys) are
  *   re-exported from packages/plus's plus-settings module
- * - session sharing (the programmatic form of `/export` and `/import`) is
+ * - session sharing (the programmatic form of `/export` and `roam import`) is
  *   re-exported from ./session-share.ts: writeSessionMarkdown renders a session
  *   as a shareable markdown dump, importSessionMarkdown restores one into a
  *   store under its original session id, and render/parse are exported for

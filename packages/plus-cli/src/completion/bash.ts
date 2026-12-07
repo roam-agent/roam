@@ -45,7 +45,7 @@ _roam() {
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
 
-  local commands="profile use unuse completion install remove uninstall update list config auth"
+  local commands="profile use unuse completion install remove uninstall update list config auth import"
   local global_flags="--provider --model --api-key --system-prompt --append-system-prompt --mode --print -p --continue -c --resume -r --session --session-id --fork --session-dir --no-session --name -n --models --no-tools -nt --no-builtin-tools -nbt --tools -t --exclude-tools -xt --thinking --extension -e --no-extensions -ne --skill --no-skills -ns --prompt-template --no-prompt-templates -np --theme --use-theme --no-themes --no-context-files -nc --export --list-models --verbose --tui-mode --approve -a --no-approve -na --offline --as --help -h --version -v"
   local profile_subcmds="add update list view remove rename default"
   local thinking_levels="${THINKING_LEVELS.join(" ")}"
@@ -140,6 +140,13 @@ _roam() {
       ;;
     install|remove|uninstall)
       COMPREPLY=($(compgen -f -- "$cur"))
+      ;;
+    import)
+      if [[ \${COMP_CWORD} -eq 2 ]]; then
+        COMPREPLY=($(compgen -f -- "$cur"))
+      else
+        COMPREPLY=($(compgen -W "$global_flags" -- "$cur"))
+      fi
       ;;
     list|config|unuse)
       COMPREPLY=($(compgen -W "$global_flags" -- "$cur"))

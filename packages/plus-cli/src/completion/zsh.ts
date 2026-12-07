@@ -19,6 +19,7 @@ _roam() {
     'list:List installed extensions from settings'
     'config:Open TUI to enable/disable package resources'
     'auth:Print credentials or check provider readiness'
+    'import:Import a session shared from another roam and open it'
   )
 
   local -a profile_subcmds
@@ -184,6 +185,14 @@ _roam() {
           ;;
         install|remove|uninstall)
           _files
+          ;;
+        import)
+          if (( CURRENT == 2 )); then
+            _files
+          else
+            _arguments -C -S \\
+              "\${global_spec[@]}"
+          fi
           ;;
         *)
           _arguments -C -S \\

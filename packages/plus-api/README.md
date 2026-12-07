@@ -140,12 +140,21 @@ host must obtain any required user consent before calling it. `excludeTools:
 
 ### Sharing sessions
 
-`/export` and `/import` ship as a library (`src/session-share.ts`):
+`/export` and `roam import` ship as a library (`src/session-share.ts`). Export
+takes a running session, import takes only a file, so it can run before any
+session exists:
 
 ```ts
 const file = writeSessionMarkdown(runtime.session.sessionManager); // session-<id>.md in the session's cwd
+
+// No session needed here: this reads the dump and writes the store.
 const imported = importSessionMarkdown("/tmp/shared.md");
-await runtime.switchSession(imported.path); // the SDK form of /resume
+
+// Start on the imported session.
+const restored = await createPlusAgentSessionRuntime({
+	cwd: imported.cwd,
+	sessionManager: SessionManager.open(imported.path),
+});
 ```
 
 `writeSessionMarkdown(manager, path?)` takes the session's `SessionManager`;
@@ -157,10 +166,15 @@ header table, recap, transcript with tool output — above a `roam-session-jsonl
 block that carries the session record; only that block is imported, so the
 restored session keeps its id, entries and parent chain. Importing an id the
 store already holds deletes the stored copy first (`imported.replaced` reports
-it), and an import that would overwrite the session open in the calling window is
-refused. The store directory defaults to the session's own cwd partition; pass
-`sessionDir` for a host with its own session location. `SessionShareError`
-carries parse failures with the offending line number.
+it). The store directory defaults to the session's own cwd partition; pass
+`sessionDir` for a host with its own session location.
+
+Importing rewrites the stored file for that id, so it is a step for before a
+session runs — the CLI does it as `roam import <path.md>`, and the TUI has no
+`/import`. A host that does have a session running passes its id as
+`openSessionId`: overwriting that session's own file then throws instead of
+replacing it underneath the host. `SessionShareError` carries parse failures with
+the offending line number.
 
 ## Building the artifact
 

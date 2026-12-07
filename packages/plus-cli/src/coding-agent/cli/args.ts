@@ -1,9 +1,10 @@
 /**
  * Wrapper for packages/coding-agent/src/cli/args.ts.
  *
- * Pass-through except printHelp: appends a "Profile commands (roam)" section
- * documenting the hub features (profile management, use/unuse, shell
- * completion, --as) so `roam --help` covers the whole CLI surface.
+ * Pass-through except printHelp: appends "Profile commands (roam)" and
+ * "Session commands (roam)" sections documenting the hub features (profile
+ * management, use/unuse, shell completion, --as) and session import, so
+ * `roam --help` covers the whole CLI surface.
  * The upstream help text already prints "roam" because upstream args.ts's own
  * ../config.ts import resolves through the plus config redirect.
  */
@@ -22,5 +23,8 @@ ${row("profile <add|update|list|view|remove|rename|default>", "Manage pi agent p
 ${row("use [name]", "Set or show the default profile")}
 ${row("unuse", "Unset the default profile (run plain pi)")}
 ${row("completion <bash|zsh>", "Print a shell completion script")}
-${row("--as <name>", "Run a single invocation under a profile")}`);
+${row("--as <name>", "Run a single invocation under a profile")}
+
+Session commands (roam):
+${row("import <path.md>", "Import a session shared from another roam and open it")}`);
 }

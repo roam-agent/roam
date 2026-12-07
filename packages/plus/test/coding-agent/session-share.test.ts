@@ -191,6 +191,15 @@ describe("session sharing", () => {
 		expect(SessionManager.open(second.path).getBranch()).toHaveLength(manager.getBranch().length);
 	});
 
+	it("refuses to replace the session the host is running", () => {
+		const { manager } = session();
+		const dump = writeSessionMarkdown(manager, path.join(tempDir("dumps"), "shared.md"));
+
+		expect(() => importSessionMarkdown(dump, { openSessionId: manager.getSessionId() })).toThrow(
+			/is running in this host/,
+		);
+	});
+
 	it("honors an explicit session directory", () => {
 		const { manager } = session();
 		const dump = writeSessionMarkdown(manager, path.join(tempDir("dumps"), "shared.md"));
@@ -200,16 +209,6 @@ describe("session sharing", () => {
 
 		expect(path.dirname(imported.path)).toBe(store);
 		expect(fs.existsSync(imported.path)).toBe(true);
-	});
-
-	it("refuses to import over the session open in the window", () => {
-		const { manager } = session();
-		const dump = writeSessionMarkdown(manager, path.join(tempDir("dumps"), "shared.md"));
-
-		expect(() => importSessionMarkdown(dump, { openSessionId: manager.getSessionId() })).toThrow(SessionShareError);
-		expect(() => importSessionMarkdown(dump, { openSessionId: manager.getSessionId() })).toThrow(
-			/is open in this window/,
-		);
 	});
 
 	it("fails with the line that broke", () => {
