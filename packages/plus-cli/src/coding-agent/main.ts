@@ -87,19 +87,6 @@ export async function main(args: string[], options?: MainOptions) {
 		}
 	}
 
-	// Plus-owned: `roam import <path.md>` restores a session shared from another
-	// roam (the CLI counterpart of the TUI's `/export`). It is taken off the
-	// command line here because pi would otherwise read it as an initial prompt.
-	let importCommand: ImportCommand | undefined;
-	let launchArgs = args;
-	try {
-		importCommand = parseImportCommand(args);
-		if (importCommand) launchArgs = importCommand.rest;
-	} catch (err) {
-		console.error("Error:", err instanceof Error ? err.message : String(err));
-		process.exit(1);
-	}
-
 	let plan: LaunchPlan;
 	try {
 		if (args[0] && HUB_SUBCOMMANDS.has(args[0])) {
@@ -127,7 +114,23 @@ export async function main(args: string[], options?: MainOptions) {
 			});
 			return;
 		}
-		plan = resolveLaunch(launchArgs);
+		plan = resolveLaunch(args);
+	} catch (err) {
+		console.error("Error:", err instanceof Error ? err.message : String(err));
+		process.exit(1);
+	}
+
+	// resolveLaunch strips the launch-only `--as` flag; every step below builds
+	// on the args pi should actually see.
+	let launchArgs = plan.remainingArgs;
+
+	// Plus-owned: `roam import <path.md>` restores a session shared from another
+	// roam (the CLI counterpart of the TUI's `/export`). It is taken off the
+	// command line here because pi would otherwise read it as an initial prompt.
+	let importCommand: ImportCommand | undefined;
+	try {
+		importCommand = parseImportCommand(launchArgs);
+		if (importCommand) launchArgs = importCommand.rest;
 	} catch (err) {
 		console.error("Error:", err instanceof Error ? err.message : String(err));
 		process.exit(1);
@@ -147,7 +150,7 @@ export async function main(args: string[], options?: MainOptions) {
 		// read-only and profile-independent (packages and their install root are
 		// shared across profiles), so run it against the base agent dir and the
 		// reported paths come out canonical.
-		if (!isPackageListCommand(launchArgs)) {
+		if (!isPackageListCommand(plan.remainingArgs)) {
 			// ENV_AGENT_DIR is the original config module's constant
 			// ("PI_CODING_AGENT_DIR"); the plus config wrapper shadows only the
 			// display name, not the env var layout. Record the pre-profile agent
