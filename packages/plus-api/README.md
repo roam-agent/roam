@@ -138,6 +138,30 @@ command); it does not route through the model's tool-permission gate, so the
 host must obtain any required user consent before calling it. `excludeTools:
 ["bash"]` only controls the model-facing Bash tool during LLM turns.
 
+### Sharing sessions
+
+`/export` and `/import` ship as a library (`src/session-share.ts`):
+
+```ts
+const file = writeSessionMarkdown(runtime.session.sessionManager); // session-<id>.md in the session's cwd
+const imported = importSessionMarkdown("/tmp/shared.md");
+await runtime.switchSession(imported.path); // the SDK form of /resume
+```
+
+`writeSessionMarkdown(manager, path?)` takes the session's `SessionManager`;
+the CLI calls the same code through `AgentSession.exportToMarkdown`, which the
+SDK's upstream `AgentSession` type does not declare. `renderSessionMarkdown` /
+`parseSessionShareMarkdown` move a dump as a string, for hosts whose transport is
+a clipboard or an HTTP body rather than a file. The dump is readable markdown —
+header table, recap, transcript with tool output — above a `roam-session-jsonl`
+block that carries the session record; only that block is imported, so the
+restored session keeps its id, entries and parent chain. Importing an id the
+store already holds deletes the stored copy first (`imported.replaced` reports
+it), and an import that would overwrite the session open in the calling window is
+refused. The store directory defaults to the session's own cwd partition; pass
+`sessionDir` for a host with its own session location. `SessionShareError`
+carries parse failures with the offending line number.
+
 ## Building the artifact
 
 ```bash

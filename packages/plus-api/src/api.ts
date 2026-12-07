@@ -43,6 +43,12 @@
  *   context window cap — the roam block of the base agent settings.json, plus
  *   the generic readRoamSettings/updateRoamSettings for host-owned keys) are
  *   re-exported from packages/plus's plus-settings module
+ * - session sharing (the programmatic form of `/export` and `/import`) is
+ *   re-exported from ./session-share.ts: writeSessionMarkdown renders a session
+ *   as a shareable markdown dump, importSessionMarkdown restores one into a
+ *   store under its original session id, and render/parse are exported for
+ *   hosts that ship dumps through their own transport (a clipboard, a paste
+ *   box) instead of files
  *
  * Hosts without a pi CLI on PATH should pass excludeTools: ["subagent"]:
  * the subagent tool launches a pi subprocess and, in a CLI-less host such as
@@ -88,6 +94,7 @@ export type {
 export * from "../../plus/src/extensions/permissions/index.ts";
 export * from "./mcp.ts";
 export * from "./packages.ts";
+export * from "./session-share.ts";
 
 import type { PlanReviewDialogChoice } from "../../plus/src/extensions/plan/index.ts";
 export type { PlanReviewDialogChoice, PlanReviewDialogUI };

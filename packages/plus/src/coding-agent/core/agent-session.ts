@@ -54,6 +54,9 @@
  *   delivered at the immediate inter-turn boundary. A steer never aborts
  *   anything. Non-detachable tools in flight keep upstream behavior:
  *   injection at the next inter-turn boundary.
+ * - AgentSession.exportToMarkdown -> roam addition (no upstream equivalent):
+ *   the shareable markdown session dump `/import` restores (see
+ *   ./session-share.ts).
  */
 export * from "../../../../coding-agent/src/core/agent-session.ts";
 
@@ -80,6 +83,7 @@ import {
 	BackgroundTaskRegistry,
 } from "./background-tasks.ts";
 import { InFlightToolTracker } from "./in-flight-tools.ts";
+import { writeSessionMarkdown } from "./session-share.ts";
 import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
 import { createTaskWaitToolDefinition } from "./tools/task-wait.ts";
 
@@ -486,5 +490,14 @@ export class AgentSession extends UpstreamAgentSession {
 
 	override getContextUsage(): ContextUsage | undefined {
 		return getContextUsagePlus(this);
+	}
+
+	/**
+	 * Writes the session as a shareable markdown dump and returns the path. Unlike
+	 * exportToHtml/exportToJsonl the dump carries the session record itself (header
+	 * and parent chain), so `/import` restores this exact session id elsewhere.
+	 */
+	exportToMarkdown(outputPath?: string): string {
+		return writeSessionMarkdown(this.sessionManager, outputPath);
 	}
 }

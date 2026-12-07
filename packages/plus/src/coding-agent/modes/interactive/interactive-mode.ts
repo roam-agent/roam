@@ -40,13 +40,21 @@
  *    rebind that finally lets an extension call setHeader, so the first launch
  *    after an install or upgrade shows a pi-branded screen for as long as that
  *    download takes. See ./startup-header.ts.
+ *
+ * 6. /export and /import move sessions between machines. `/export` writes a
+ *    shareable markdown dump by default (a session's header, recap, transcript
+ *    and record); `.html` and `.jsonl` still take upstream's handlers. `/import`
+ *    reads such a dump, recreates the session under its own id — replacing a
+ *    stored session with that id — and switches to it. Both are prototype
+ *    patches like the login stub above, for the same reason: the handlers are
+ *    TS-private and the dispatch is upstream's.
  */
 export * from "../../../../../coding-agent/src/modes/interactive/interactive-mode.ts";
 
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import type { Editor } from "@earendil-works/pi-tui";
 import { KeybindingsManager, matchesKey } from "@earendil-works/pi-tui";
 import { InteractiveMode } from "../../../../../coding-agent/src/modes/interactive/interactive-mode.ts";
@@ -55,6 +63,8 @@ import {
 	extensionForImageMimeType,
 	readClipboardImage,
 } from "../../../../../coding-agent/src/utils/clipboard-image.ts";
+import { resolvePath, shortenHomePath } from "../../../../../coding-agent/src/utils/paths.ts";
+import { importSessionMarkdown } from "../../core/session-share.ts";
 import { registerImageMarker, transformImagePaths } from "./image-paste-markers.ts";
 import { getStartupHeader, type StartupHeaderFactory } from "./startup-header.ts";
 
@@ -209,4 +219,90 @@ keybindingsPrototype.getKeys = function getKeys(keybinding: string): string[] {
 		keys.push(PASTE_IMAGE_CMD_V);
 	}
 	return keys;
+};
+
+// --- Session sharing (/export, /import) -------------------------------------
+
+// Structural view of what the sharing patches read from the InteractiveMode
+// instance; every member exists upstream but is TS-private.
+interface SessionSharing {
+	session: { exportToMarkdown(outputPath?: string): string };
+	sessionManager: {
+		getSessionId(): string;
+		getCustomSessionDir?(): string | undefined;
+	};
+	getPathCommandArgument(text: string, command: "/export" | "/import"): string | undefined;
+	handleExportCommand(text: string): Promise<void>;
+	handleImportCommand(text: string): Promise<void>;
+	handleResumeSession(sessionPath: string): Promise<{ cancelled: boolean }>;
+	showStatus(message: string): void;
+	showError(message: string): void;
+}
+
+/** Export formats upstream already knows; anything else (or nothing) means markdown. */
+const UPSTREAM_EXPORT_EXTENSIONS = new Set([".html", ".htm", ".jsonl"]);
+
+const sharingPrototype = interactiveModePrototype as unknown as SessionSharing;
+const originalHandleExportCommand = sharingPrototype.handleExportCommand;
+const originalHandleImportCommand = sharingPrototype.handleImportCommand;
+
+/** Same wording as upstream's error path, so failures read the same way. */
+function describeError(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * `/export [path]` writes the shareable markdown dump; a `.html`/`.jsonl` path
+ * still goes to upstream's exporters so their output is unchanged.
+ */
+sharingPrototype.handleExportCommand = async function handleExportCommand(
+	this: SessionSharing,
+	text: string,
+): Promise<void> {
+	const argument = this.getPathCommandArgument(text, "/export");
+	if (argument && UPSTREAM_EXPORT_EXTENSIONS.has(extname(argument).toLowerCase())) {
+		await originalHandleExportCommand.call(this, text);
+		return;
+	}
+	try {
+		const file = this.session.exportToMarkdown(argument);
+		this.showStatus(`Exported session to ${shortenHomePath(file)}`);
+	} catch (error) {
+		this.showError(`Failed to export session: ${describeError(error)}`);
+	}
+};
+
+/**
+ * `/import <path.md>` rewrites the dump into the session store under its own id
+ * and switches to it. `.jsonl` still goes to upstream, whose import copies the
+ * file into the current session directory instead of restoring a known id.
+ */
+sharingPrototype.handleImportCommand = async function handleImportCommand(
+	this: SessionSharing,
+	text: string,
+): Promise<void> {
+	const argument = this.getPathCommandArgument(text, "/import");
+	if (!argument) {
+		this.showError("Usage: /import <path.md>");
+		return;
+	}
+	if (extname(argument).toLowerCase() === ".jsonl") {
+		await originalHandleImportCommand.call(this, text);
+		return;
+	}
+	try {
+		const imported = importSessionMarkdown(resolvePath(argument), {
+			sessionDir: this.sessionManager.getCustomSessionDir?.(),
+			openSessionId: this.sessionManager.getSessionId(),
+		});
+		const resumed = await this.handleResumeSession(imported.path);
+		if (resumed.cancelled) return;
+		this.showStatus(
+			imported.replaced
+				? `Imported session ${imported.id}, replacing the stored copy`
+				: `Imported session ${imported.id}`,
+		);
+	} catch (error) {
+		this.showError(`Failed to import session: ${describeError(error)}`);
+	}
 };
