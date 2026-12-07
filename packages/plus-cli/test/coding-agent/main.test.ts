@@ -1,17 +1,22 @@
-// `roam --as <profile>`: the launch flag is resolved by hub and stripped before
-// pi parses the command line. Regression test for the flag leaking through to
-// pi as an unknown option (it did after the `roam import` rework replaced the
-// resolved args with the raw ones).
+// Command-line wiring of the roam entry (plus-cli/src/coding-agent/main.ts):
+// hub resolves and strips the launch-only `--as` flag before pi parses the
+// command line, and `roam import` is taken off that same resolved line.
+//
+// Regression tests for the `roam import` rework handing pi the raw args: `--as`
+// then leaked through as an unknown option, and an `import` behind `--as` was
+// not recognized at all.
 //
 // Runs the real CLI entry from sources (loader/run-plus.mjs) under an isolated
-// hub root, so the profile lookup, materialization and pi's arg parsing are all
-// the ones a launch would use.
+// hub root, so profile lookup, materialization and pi's arg parsing are all the
+// ones a launch would use.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { SessionManager } from "../../../plus/src/coding-agent/core/session-manager.ts";
+import { writeSessionMarkdown } from "../../../plus/src/coding-agent/core/session-share.ts";
 
 const repoRoot = resolve(__dirname, "../../../..");
 const cliPath = join(repoRoot, "packages/plus-cli/loader/run-plus.mjs");
@@ -47,6 +52,15 @@ function createHub(profile: string): { root: string; cwd: string } {
 		`${JSON.stringify({ profiles: { [profile]: { provider: "anthropic", models: ["claude-sonnet-4-5"] } } })}\n`,
 	);
 	return { root, cwd };
+}
+
+/** A dump written into the hub root, i.e. a session shared from another roam. */
+function writeDump(root: string): string {
+	const cwd = join(root, "project");
+	mkdirSync(cwd, { recursive: true });
+	const manager = SessionManager.create(cwd, join(root, "sessions"));
+	manager.appendMessage({ role: "user", content: [{ type: "text", text: "hello import" }], timestamp: Date.now() });
+	return writeSessionMarkdown(manager);
 }
 
 function runRoam(root: string, cwd: string, args: string[]): Promise<Launch> {
@@ -92,4 +106,32 @@ describe("roam --as", () => {
 		expect(launch.stderr).not.toContain("Unknown option");
 		expect(launch.stdout).toContain("Usage:");
 	}, 30_000);
+});
+
+describe("roam import", () => {
+	// All three command lines import the dump and reach pi with `-h`: the import
+	// runs, the profile flag never reaches pi, and `import` is recognized both
+	// before and after `--as`.
+	const orders = [
+		["import", "DUMP", "-h"],
+		["--as", "work", "import", "DUMP", "-h"],
+		["import", "DUMP", "--as", "work", "-h"],
+	] as const;
+
+	for (const order of orders) {
+		it(`runs \`roam ${order.join(" ")}\``, async () => {
+			const { root, cwd } = createHub("work");
+			const dump = writeDump(root);
+			const launch = await runRoam(
+				root,
+				cwd,
+				order.map((arg) => (arg === "DUMP" ? dump : arg)),
+			);
+
+			expect(launch.code).toBe(0);
+			expect(launch.stderr).toContain("Imported session");
+			expect(launch.stderr).not.toContain("Unknown option");
+			expect(launch.stdout).toContain("Usage:");
+		}, 30_000);
+	}
 });
