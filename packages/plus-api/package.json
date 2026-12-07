@@ -1,6 +1,6 @@
 {
 	"name": "@roam-agent/plus-api",
-	"version": "0.2.74",
+	"version": "0.2.75",
 	"private": true,
 	"type": "module",
 	"description": "roam SDK surface: programmatic entry (createPlusAgentSession) embedding the shared roam core in-process. Builds the published roam-sdk npm artifact.",
