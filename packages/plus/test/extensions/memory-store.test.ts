@@ -1,7 +1,7 @@
 /**
  * Tests for the memory store (plus/src/extensions/memory/store.ts): file
  * layout, frontmatter round-trip, slug sanitization, index caps, corrupt-file
- * tolerance, and write concurrency.
+ * tolerance, write concurrency, and the shared base agent dir under profiles.
  */
 
 import assert from "node:assert/strict";
@@ -9,6 +9,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "vitest";
+import { ENV_AGENT_DIR } from "../../../coding-agent/src/config.ts";
+import { ENV_BASE_AGENT_DIR } from "../../src/coding-agent/core/profile-settings.ts";
 import {
 	INDEX_FILE,
 	MAX_INDEX_BYTES,
@@ -30,6 +32,44 @@ describe("projectKeyFor", () => {
 
 	it("maps colons to dashes", () => {
 		assert.equal(projectKeyFor("/a/b:c"), "--a-b-c--");
+	});
+});
+
+describe("MemoryStore.forCwd", () => {
+	it("stores memories in the profile's agent dir when no base layer is active", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mem-cwd-"));
+		const agentDir = path.join(root, "agent");
+		const saved = process.env[ENV_AGENT_DIR];
+		delete process.env[ENV_BASE_AGENT_DIR];
+		process.env[ENV_AGENT_DIR] = agentDir;
+		try {
+			assert.equal(MemoryStore.forCwd("/a/b").dir(), path.join(agentDir, "memory", projectKeyFor("/a/b")));
+		} finally {
+			if (saved === undefined) delete process.env[ENV_AGENT_DIR];
+			else process.env[ENV_AGENT_DIR] = saved;
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("stores memories in the base agent dir, so every profile recalls the same ones", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mem-cwd-"));
+		const baseDir = path.join(root, "agent");
+		const profileDir = path.join(root, "profiles", "qwen");
+		const saved = { agent: process.env[ENV_AGENT_DIR], base: process.env[ENV_BASE_AGENT_DIR] };
+		process.env[ENV_AGENT_DIR] = profileDir;
+		process.env[ENV_BASE_AGENT_DIR] = baseDir;
+		try {
+			assert.equal(MemoryStore.forCwd("/a/b").dir(), path.join(baseDir, "memory", projectKeyFor("/a/b")));
+		} finally {
+			for (const [name, value] of [
+				[ENV_AGENT_DIR, saved.agent],
+				[ENV_BASE_AGENT_DIR, saved.base],
+			] as const) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

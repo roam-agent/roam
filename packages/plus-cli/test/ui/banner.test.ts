@@ -5,14 +5,19 @@
  */
 
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, it } from "vitest";
-import { VERSION } from "../../../coding-agent/src/config.ts";
+import { ENV_AGENT_DIR, VERSION } from "../../../coding-agent/src/config.ts";
 import type { Theme } from "../../../coding-agent/src/modes/interactive/theme/theme.ts";
+import { ENV_BASE_AGENT_DIR } from "../../../plus/src/coding-agent/core/profile-settings.ts";
 import type { BannerInfo } from "../../src/coding-agent/ui/banner.ts";
 import {
 	BannerComponent,
 	createStartupHeader,
+	discoverExtensions,
 	extensionDisplayName,
 	PLUS_VERSION,
 	truncatePath,
@@ -263,5 +268,36 @@ describe("startup header (before extensions load)", () => {
 		);
 		header.invalidate();
 		assert.ok(header.render(40).length > 0, "narrow terminals still get a banner");
+	});
+});
+
+describe("discoverExtensions settings layers", () => {
+	it("includes packages declared in the base agent layer, not only the profile layer", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-banner-layers-"));
+		const baseDir = path.join(root, "agent");
+		const profileDir = path.join(root, "profiles", "qwen");
+		const projectDir = path.join(root, "project");
+		fs.mkdirSync(baseDir, { recursive: true });
+		fs.mkdirSync(profileDir, { recursive: true });
+		fs.mkdirSync(projectDir, { recursive: true });
+		fs.writeFileSync(path.join(baseDir, "settings.json"), JSON.stringify({ packages: ["npm:from-base"] }));
+		fs.writeFileSync(path.join(profileDir, "settings.json"), JSON.stringify({ packages: ["npm:from-profile"] }));
+		const saved = { agent: process.env[ENV_AGENT_DIR], base: process.env[ENV_BASE_AGENT_DIR] };
+		process.env[ENV_AGENT_DIR] = profileDir;
+		process.env[ENV_BASE_AGENT_DIR] = baseDir;
+		try {
+			const names = discoverExtensions(projectDir);
+			assert.ok(names.includes("from-base"), `base-layer package missing from ${names.join(", ")}`);
+			assert.ok(names.includes("from-profile"), `profile-layer package missing from ${names.join(", ")}`);
+		} finally {
+			for (const [name, value] of [
+				[ENV_AGENT_DIR, saved.agent],
+				[ENV_BASE_AGENT_DIR, saved.base],
+			] as const) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

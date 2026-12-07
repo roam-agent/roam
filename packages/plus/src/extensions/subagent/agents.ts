@@ -12,7 +12,7 @@
  *     ---
  *     <body = extra system prompt>
  *
- * Loaded from the user dir (~/.pi/agent/agents, profile-aware via getAgentDir)
+ * Loaded from the user dir (<base agent dir>/agents, shared by every profile)
  * and the nearest project dir (.pi/agents walking up from the cwd). Project
  * agents override user agents with the same name.
  */
@@ -21,6 +21,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../../../coding-agent/src/config.ts";
 import { parseFrontmatter } from "../../../../coding-agent/src/utils/frontmatter.ts";
+import { getBaseAgentDir } from "../../coding-agent/core/profile-settings.ts";
 
 export interface AgentConfig {
 	name: string;
@@ -153,10 +154,12 @@ export function mergeAgents(userAgents: AgentConfig[], projectAgents: AgentConfi
 
 /**
  * Discover agents from the user dir and the nearest project dir. Project
- * agents override user agents with the same name.
+ * agents override user agents with the same name. The user dir is under the
+ * install's base agent dir, not the profile's: profiles only isolate settings
+ * (see profile-settings.ts), so agent types are the same under every profile.
  */
 export function discoverAgents(cwd: string): AgentDiscoveryResult {
-	const userDir = path.join(getAgentDir(), "agents");
+	const userDir = path.join(getBaseAgentDir() ?? getAgentDir(), "agents");
 	const projectAgentsDir = findNearestProjectAgentsDir(cwd);
 
 	return {

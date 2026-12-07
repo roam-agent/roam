@@ -34,6 +34,7 @@ import type {
 	SessionStartEvent,
 } from "../../../../coding-agent/src/core/extensions/types.ts";
 import type { Theme } from "../../../../coding-agent/src/modes/interactive/theme/theme.ts";
+import { getBaseAgentDir } from "../../../../plus/src/coding-agent/core/profile-settings.ts";
 import type { StartupHeaderFactory } from "../../../../plus/src/coding-agent/modes/interactive/startup-header.ts";
 
 const SKILLS_MAX_ROWS = 6;
@@ -202,11 +203,15 @@ function readSettingsArray(path: string, key: string): string[] {
 /**
  * Discover extension names the way pi actually loads them: the drop-in
  * `<agentDir>/extensions/` dir PLUS the `extensions` (path entries) and
- * `packages` (npm:/git: specs) arrays of the global, agent, and project
- * settings.json. `-`/`!` entries are exclusion patterns that apply to OTHER
- * entries, so they're collected first and then filtered out of the display set.
+ * `packages` (npm:/git: specs) arrays of the global, base agent, agent, and
+ * project settings.json. The base layer is listed under a hub profile, where
+ * `packages` is a general key that lives there and never in the profile file
+ * (see plus coding-agent/core/profile-settings.ts) - leaving it out would hide
+ * every package extension from the banner. `-`/`!` entries are exclusion
+ * patterns that apply to OTHER entries, so they're collected first and then
+ * filtered out of the display set. Exported for the layer test.
  */
-function discoverExtensions(cwd: string): string[] {
+export function discoverExtensions(cwd: string): string[] {
 	const names = new Set<string>();
 	const dir = join(getAgentDir(), "extensions");
 	if (existsSync(dir)) {
@@ -216,6 +221,7 @@ function discoverExtensions(cwd: string): string[] {
 	}
 	const settingsFiles = [
 		join(homedir(), ".pi", "settings.json"),
+		join(getBaseAgentDir() ?? getAgentDir(), "settings.json"),
 		join(getAgentDir(), "settings.json"),
 		join(cwd, ".pi", "settings.json"),
 	];

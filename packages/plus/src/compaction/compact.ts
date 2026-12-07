@@ -511,7 +511,7 @@ function buildRecentFilesSection(candidates: string[]): string {
 /**
  * Re-inject the active plan file's content, matching CC's
  * createPlanAttachmentIfNeeded (roam plan mode keeps the plan at
- * <agentDir>/plans/<sessionId>.md). The plan system-prompt section survives
+ * <base agent dir>/plans/<sessionId>.md). The plan system-prompt section survives
  * compaction, but re-injecting the content saves the model a Read before it
  * can act on the plan. Skipped when there is no plan file or no sessionId.
  */

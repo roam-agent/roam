@@ -666,6 +666,93 @@ describe("materializeProfile", () => {
 		expect(fs.readlinkSync(path.join(dir, "sessions"))).toBe(custom);
 	});
 
+	it("merges a session partition that exists on both sides", () => {
+		// The bug this fixes: moving one partition at a time skipped a partition the
+		// source already had, hiding every transcript that partition's profile copy
+		// held (11 sessions dated after an earlier partial move).
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(path.join(dir, "sessions", "--proj--"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "sessions", "--proj--", "profile-only.jsonl"), '{"p":true}');
+		fs.mkdirSync(path.join(agentDir, "sessions", "--proj--"), { recursive: true });
+		fs.writeFileSync(path.join(agentDir, "sessions", "--proj--", "source-only.jsonl"), '{"s":true}');
+
+		mat.materializeProfile("work", baseProfile);
+
+		expect(fs.existsSync(path.join(agentDir, "sessions", "--proj--", "profile-only.jsonl"))).toBe(true);
+		expect(fs.existsSync(path.join(agentDir, "sessions", "--proj--", "source-only.jsonl"))).toBe(true);
+		expect(fs.existsSync(path.join(dir, "sessions"))).toBe(false);
+	});
+
+	it("shares every per-machine agent dir, not just extensions/skills/npm", () => {
+		// A profile isolates settings only: themes, prompts, tools, shell shims,
+		// package checkouts and sub-agent types belong to the machine.
+		const dir = mat.materializeProfile("work", baseProfile);
+		for (const name of ["themes", "prompts", "tools", "bin", "git", "memory", "tasks", "agents"]) {
+			const link = path.join(dir, name);
+			expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+			expect(fs.realpathSync(link)).toBe(fs.realpathSync(path.join(agentDir, name)));
+		}
+	});
+
+	it("drains profile-isolated memory and tasks into the source before linking", () => {
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(path.join(dir, "memory", "--a-b--"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "memory", "--a-b--", "note.md"), "note");
+		fs.mkdirSync(path.join(dir, "tasks", "list-1"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "tasks", "list-1", "1.json"), "{}");
+		fs.mkdirSync(path.join(agentDir, "memory", "--a-b--"), { recursive: true });
+		fs.writeFileSync(path.join(agentDir, "memory", "--a-b--", "shared.md"), "shared");
+
+		mat.materializeProfile("work", baseProfile);
+
+		// Both projects' notes survive, nothing is overwritten, and the profile
+		// path is a link now.
+		expect(fs.readFileSync(path.join(agentDir, "memory", "--a-b--", "note.md"), "utf-8")).toBe("note");
+		expect(fs.readFileSync(path.join(agentDir, "memory", "--a-b--", "shared.md"), "utf-8")).toBe("shared");
+		expect(fs.existsSync(path.join(agentDir, "tasks", "list-1", "1.json"))).toBe(true);
+		expect(fs.lstatSync(path.join(dir, "memory")).isSymbolicLink()).toBe(true);
+	});
+
+	it("drains a leftover profile plans dir without linking it", () => {
+		// plans moved to the source dir in plus; a leftover profile copy must be
+		// moved over, and no link is left behind because nothing resolves there.
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(path.join(dir, "plans"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "plans", "plan-1.md"), "# plan");
+
+		mat.materializeProfile("work", baseProfile);
+
+		expect(fs.readFileSync(path.join(agentDir, "plans", "plan-1.md"), "utf-8")).toBe("# plan");
+		expect(fs.existsSync(path.join(dir, "plans"))).toBe(false);
+	});
+
+	it("unions profile trust decisions into the shared trust.json", () => {
+		const dir = path.join(tmpDir, "pi-hub", "profiles", "work");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "trust.json"), JSON.stringify({ "/profile-only": true, "/both": false }));
+		fs.writeFileSync(path.join(agentDir, "trust.json"), JSON.stringify({ "/both": true }));
+
+		mat.materializeProfile("work", baseProfile);
+
+		const trust = JSON.parse(fs.readFileSync(path.join(agentDir, "trust.json"), "utf-8"));
+		expect(trust).toEqual({ "/profile-only": true, "/both": true });
+		expect(fs.lstatSync(path.join(dir, "trust.json")).isSymbolicLink()).toBe(true);
+	});
+
+	it("shares keybindings.json and the user system prompts", () => {
+		fs.writeFileSync(path.join(agentDir, "keybindings.json"), JSON.stringify({ "app.submit": "enter" }));
+		fs.writeFileSync(path.join(agentDir, "SYSTEM.md"), "# system");
+		fs.writeFileSync(path.join(agentDir, "APPEND_SYSTEM.md"), "append");
+
+		const dir = mat.materializeProfile("work", baseProfile);
+
+		for (const name of ["keybindings.json", "SYSTEM.md", "APPEND_SYSTEM.md"]) {
+			expect(fs.existsSync(path.join(dir, name))).toBe(true);
+			fs.writeFileSync(path.join(dir, name), `${name} edited`);
+			expect(fs.readFileSync(path.join(agentDir, name), "utf-8")).toBe(`${name} edited`);
+		}
+	});
+
 	it("shares mcp.json and mcp-auth.json from the source agent dir", () => {
 		// MCP state must not be per-profile: /mcp and `pi mcp` would otherwise
 		// show different servers depending on which profile launched.

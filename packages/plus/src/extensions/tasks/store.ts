@@ -2,9 +2,11 @@
  * File-backed task store for the TaskCreate/TaskUpdate/TaskList/TaskGet tools
  * (Claude Code-style task tracking, adapted from openclaude's V2 task system).
  *
- * Tasks live under <agentDir>/tasks/<listId>/<id>.json, one JSON file per
- * task. <listId> is the session id, so each session gets its own list and
- * profiles (per-profile agent dirs) stay isolated. A `.highwatermark` file
+ * Tasks live under <base agent dir>/tasks/<listId>/<id>.json, one JSON file per
+ * task. <listId> is the session id, so each session gets its own list. The base
+ * agent dir is the install's, not the profile's: profiles only isolate settings
+ * (see profile-settings.ts), so the lists of a session stay reachable from any
+ * profile. A `.highwatermark` file
  * keeps ids unique within a batch (deleted ids are not reused); when the
  * list is empty — a fresh session, the stale-run cleanup, or every task
  * deleted — the sequence restarts at 1 for the new bunch of tasks.
@@ -18,6 +20,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getAgentDir } from "../../../../coding-agent/src/config.ts";
+import { getBaseAgentDir } from "../../coding-agent/core/profile-settings.ts";
 
 export type TaskStatus = "pending" | "in_progress" | "completed";
 
@@ -90,7 +93,7 @@ export class TaskStore {
 		const key = sanitizeListId(listId);
 		let store = listStores.get(key);
 		if (!store) {
-			store = new TaskStore(path.join(getAgentDir(), "tasks", key));
+			store = new TaskStore(path.join(getBaseAgentDir() ?? getAgentDir(), "tasks", key));
 			listStores.set(key, store);
 		}
 		return store;

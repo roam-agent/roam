@@ -18,6 +18,7 @@ import { Type } from "typebox";
 import { getAgentDir } from "../../../../coding-agent/src/config.ts";
 import type { ExtensionAPI } from "../../../../coding-agent/src/core/extensions/types.ts";
 import { getMarkdownTheme, type Theme } from "../../../../coding-agent/src/modes/interactive/theme/theme.ts";
+import { getBaseAgentDir } from "../../coding-agent/core/profile-settings.ts";
 import { type AgentConfig, discoverAgents } from "./agents.ts";
 import { getBuiltinAgents } from "./builtin.ts";
 import {
@@ -165,7 +166,7 @@ export function registerSubagent(pi: ExtensionAPI, options: SubagentExtensionOpt
 		label: "Subagent",
 		description: [
 			"Delegate a task to a specialized sub-agent running in an isolated pi process with its own context window.",
-			`Agent types are markdown files with frontmatter (name, description, tools, model) in ${path.join(getAgentDir(), "agents")}`,
+			`Agent types are markdown files with frontmatter (name, description, tools, model) in ${path.join(getBaseAgentDir() ?? getAgentDir(), "agents")}`,
 			`or .pi/agents in the project. Built-in types: "worker" (full toolset), "explore" (read-only).`,
 			'Sub-agents cannot spawn further sub-agents unless their definition lists the "subagent" tool.',
 			"To run several tasks concurrently, issue multiple subagent calls in one turn.",

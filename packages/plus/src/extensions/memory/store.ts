@@ -3,10 +3,12 @@
  * (adapted from openclaude's memdir system).
  *
  * Memories are markdown files with YAML frontmatter (name, description, type)
- * living under <agentDir>/memory/<project-key>/, one file per memory plus a
- * MEMORY.md index file in the same directory. <project-key> is the cwd
+ * living under <base agent dir>/memory/<project-key>/, one file per memory plus
+ * a MEMORY.md index file in the same directory. <project-key> is the cwd
  * encoding the session manager uses for its per-cwd session dirs, so memories
- * are scoped per project and profiles (per-profile agent dirs) stay isolated.
+ * are scoped per project. The base agent dir is the install's, not the
+ * profile's: profiles only isolate settings (see profile-settings.ts), so a
+ * memory saved under one profile is recalled under every profile.
  *
  * Writes are atomic (tmp file + rename) and serialized through an in-process
  * promise queue. Cross-process writers of the same project are not expected
@@ -20,6 +22,7 @@ import * as path from "node:path";
 import { stringify } from "yaml";
 import { getAgentDir } from "../../../../coding-agent/src/config.ts";
 import { parseFrontmatter } from "../../../../coding-agent/src/utils/frontmatter.ts";
+import { getBaseAgentDir } from "../../coding-agent/core/profile-settings.ts";
 
 export const MEMORY_TYPES = ["user", "feedback", "project", "reference"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
@@ -121,7 +124,7 @@ export class MemoryStore {
 
 	/** Store for the project containing `cwd`. */
 	static forCwd(cwd: string): MemoryStore {
-		return new MemoryStore(path.join(getAgentDir(), "memory", projectKeyFor(cwd)));
+		return new MemoryStore(path.join(getBaseAgentDir() ?? getAgentDir(), "memory", projectKeyFor(cwd)));
 	}
 
 	/** Direct constructor for tests with an injected directory. */

@@ -1,19 +1,22 @@
 /**
  * Plan file location and path-matching helpers for plan mode.
  *
- * The plan file lives at <agentDir>/plans/<sessionId>.md (per-profile agent
- * dirs stay isolated, mirroring the tasks store layout). While plan mode is
- * active it is the ONLY file the model may edit; `isPlanFileTarget` is the
- * carve-out check used by the tool gate.
+ * The plan file lives at <agentDir>/plans/<sessionId>.md, where <agentDir> is
+ * the base agent dir (~/.pi/agent) when running under a hub profile: plans are
+ * shared storage like sessions, so every profile sees the same files instead
+ * of one plans tree per profile. While plan mode is active the plan file is the
+ * ONLY file the model may edit; `isPlanFileTarget` is the carve-out check used
+ * by the tool gate.
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getAgentDir } from "../../../../coding-agent/src/config.ts";
+import { getBaseAgentDir } from "../../coding-agent/core/profile-settings.ts";
 
-/** <agentDir>/plans — created lazily on first use. */
+/** <base agentDir>/plans — created lazily on first use. */
 export function plansDir(): string {
-	return path.join(getAgentDir(), "plans");
+	return path.join(getBaseAgentDir() ?? getAgentDir(), "plans");
 }
 
 function sanitizeSessionId(sessionId: string): string {

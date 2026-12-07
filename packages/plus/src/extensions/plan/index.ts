@@ -1,8 +1,8 @@
 /**
  * Plan mode (openclaude/Claude Code style): a read-only research phase where
  * the model investigates the codebase, writes an implementation plan to the
- * session plan file (<agentDir>/plans/<sessionId>.md — the only file it may
- * edit), and ends by calling ExitPlanMode to present the plan for approval.
+ * session plan file (<base agent dir>/plans/<sessionId>.md — the only file it
+ * may edit), and ends by calling ExitPlanMode to present the plan for approval.
  *
  * Entry points: the model calls EnterPlanMode (asks the user to confirm), or
  * the user runs /plan, presses ctrl+alt+p, prompts "enter plan mode" /

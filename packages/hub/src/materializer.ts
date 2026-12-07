@@ -14,16 +14,52 @@ import {
 } from "./types.ts";
 
 // Directories/files shared from the source agent dir into every profile dir.
-// Dirs are symlinked so user edits (extensions, skills) stay live.
+// Dirs are symlinked so user edits (extensions, skills, themes, prompts) stay
+// live, and so nothing a profile writes can hide from the other profiles.
 // Files are shared the same way; mcp.json/mcp-auth.json are shared so every
 // profile sees the same MCP servers and OAuth credentials (a profile-local
 // copy would make /mcp and `pi mcp` show different servers depending on which
 // profile launched).
-// `sessions` is deliberately absent: transcripts belong to the source agent dir,
-// and a link is a path that every profile launch rewrites and that can
-// momentarily not exist (see relocateProfileSessions).
-const SHARED_DIR_LINKS = ["extensions", "skills", "npm"];
-const SHARED_FILE_LINKS = ["AGENTS.md", "models-store.json", "mcp.json", "mcp-auth.json"];
+//
+// A profile isolates SETTINGS ONLY (name, url, key, models/provider — see
+// types.ts PROFILE_SETTINGS_KEYS): everything else a pi run reads or writes —
+// instructions, memory, tasks, sub-agent types, themes, tools, shell shims,
+// package checkouts, MCP config — belongs to the machine and lives in the
+// source agent dir, shared by every profile.
+//
+// `sessions` and `plans` are deliberately absent: their paths are owned by the
+// plus overlay, which resolves them to the source agent dir itself, so a link
+// here would only be indirection over a path that never diverges (see
+// relocateProfileSessions and MIGRATED_STATE_DIRS).
+const SHARED_DIR_LINKS = [
+	"extensions",
+	"skills",
+	"npm",
+	"themes",
+	"prompts",
+	"tools",
+	"bin",
+	"git",
+	"agents",
+	"memory",
+	"tasks",
+];
+const SHARED_FILE_LINKS = [
+	"AGENTS.md",
+	"SYSTEM.md",
+	"APPEND_SYSTEM.md",
+	"models-store.json",
+	"mcp.json",
+	"mcp-auth.json",
+	"keybindings.json",
+	"trust.json",
+];
+
+// State that older hub builds isolated per profile, drained into the source
+// agent dir before the dir is replaced by a link (see adoptProfileState).
+// `plans` is not linked afterwards — plus resolves it to the source dir — so it
+// is drained and removed instead of shared.
+const MIGRATED_STATE_DIRS = ["memory", "tasks", "agents", "plans"];
 
 // Per-profile record of the `packages` array last written into the profile's
 // settings.json. Three-way merge anchor for the pre-layering era, when pi
@@ -447,6 +483,7 @@ export function refreshSharedLinks(dir: string): void {
 	// itself. removeStaleContent would treat the real content (e.g. extensions) as a
 	// stale copy and delete it out from under the parent process.
 	if (path.resolve(AGENT_DIR) === path.resolve(dir)) return;
+	migrateProfileOnlyState(dir);
 	for (const name of SHARED_DIR_LINKS) {
 		linkOrCopy(path.join(AGENT_DIR, name), path.join(dir, name), true);
 	}
@@ -527,28 +564,127 @@ export function relocateProfileSessions(dir: string): void {
 		return;
 	}
 	fs.mkdirSync(target, { recursive: true });
-	for (const entry of entries) {
-		const from = path.join(sessionsPath, entry);
-		const to = path.join(target, entry);
-		if (fs.existsSync(to)) {
-			logger.warn(`relocateProfileSessions: ${to} already exists, leaving the profile copy at ${from}`);
-			continue;
-		}
-		try {
-			fs.renameSync(from, to);
-			logger.info(`relocateProfileSessions: adopted profile sessions content ${from} -> ${to}`);
-		} catch (err) {
-			// Another volume, or anything else rename refuses: keep the profile copy
-			// rather than half-moving a transcript tree.
-			logger.warn(
-				`relocateProfileSessions: could not move ${from} (${(err as Error).message}); move it into ${target} yourself`,
-			);
-		}
+	const left = adoptTree(sessionsPath, target);
+	for (const entry of left) {
+		logger.warn(
+			`relocateProfileSessions: ${path.join(target, entry)} already exists, leaving the profile copy behind`,
+		);
 	}
 	// Everything moved: drop the profile-side dir so the next launch (and the
 	// session picker) sees no sessions path here at all. Where a copy was left
 	// behind the dir stays, with its content, for the user to merge.
-	if (fs.readdirSync(sessionsPath).length === 0) fs.rmdirSync(sessionsPath);
+	if (fs.existsSync(sessionsPath) && fs.readdirSync(sessionsPath).length === 0) fs.rmdirSync(sessionsPath);
+}
+
+/**
+ * Move everything under `from` into `to`, never overwriting: an entry the
+ * destination lacks is moved whole, and an entry both sides have is merged when
+ * both are directories, so a partition that exists on both sides cannot hide
+ * the other side's transcripts (moving per partition instead of per file was
+ * how sessions dated after an earlier partial move became invisible). Returns
+ * the relative paths left behind — conflicts, and moves the OS refused (a
+ * different volume) — so the caller keeps that content instead of deleting it.
+ */
+function adoptTree(from: string, to: string): string[] {
+	fs.mkdirSync(to, { recursive: true });
+	const left: string[] = [];
+	for (const entry of fs.readdirSync(from)) {
+		const source = path.join(from, entry);
+		const target = path.join(to, entry);
+		let sourceStat: fs.Stats;
+		try {
+			sourceStat = fs.lstatSync(source);
+		} catch {
+			continue; // vanished under us (a concurrent pi process)
+		}
+		let targetStat: fs.Stats | undefined;
+		try {
+			targetStat = fs.lstatSync(target);
+		} catch {
+			targetStat = undefined;
+		}
+		if (targetStat?.isDirectory() && sourceStat.isDirectory()) {
+			for (const child of adoptTree(source, target)) left.push(path.join(entry, child));
+			continue;
+		}
+		if (targetStat) {
+			left.push(entry);
+			continue;
+		}
+		try {
+			fs.renameSync(source, target);
+			logger.info(`adoptTree: adopted ${source} -> ${target}`);
+		} catch (err) {
+			left.push(entry);
+			logger.warn(`adoptTree: could not move ${source} (${(err as Error).message}); it stays in ${from}`);
+		}
+	}
+	// Leave no empty shell behind: a fully drained source dir is what lets the
+	// caller drop the profile-side path altogether.
+	if (left.length === 0 && fs.readdirSync(from).length === 0) fs.rmdirSync(from);
+	return left;
+}
+
+/**
+ * Drain state older hub builds isolated per profile into the source agent dir,
+ * before `refreshSharedLinks` replaces each per-profile path with a link. Runs
+ * only for a materialized profile dir that is not the source itself (the
+ * caller already returned in the nested case), so both sides can hold real
+ * content and nothing may be dropped: dirs are merged entry by entry through
+ * adoptTree, trust decisions are unioned, and a file the source lacks is
+ * adopted whole (removeStaleContent would otherwise delete it as a stale copy).
+ */
+function migrateProfileOnlyState(dir: string): void {
+	for (const name of MIGRATED_STATE_DIRS) {
+		const from = path.join(dir, name);
+		const to = path.join(AGENT_DIR, name);
+		if (!fs.existsSync(from)) continue;
+		if (isLinkEntry(from)) continue; // already shared
+		let stat: fs.Stats;
+		try {
+			stat = fs.lstatSync(from);
+		} catch {
+			continue;
+		}
+		if (!stat.isDirectory()) continue; // something else named like a store: not ours to move
+		// A drained dir is already gone; an empty one still has to stop looking like
+		// profile state (`plans` has no link to take the path over).
+		if (fs.readdirSync(from).length === 0) {
+			fs.rmdirSync(from);
+			continue;
+		}
+		const left = adoptTree(from, to);
+		for (const entry of left) {
+			logger.warn(
+				`migrateProfileOnlyState: ${path.join(to, entry)} already exists, leaving the profile copy in ${from}`,
+			);
+		}
+	}
+	mergeTrustFile(path.join(dir, "trust.json"), path.join(AGENT_DIR, "trust.json"));
+}
+
+/**
+ * Union a profile's trust.json decisions into the source file (source wins on a
+ * conflict) so retiring the profile copy does not forget a project the user
+ * trusted while running that profile. Malformed input on either side is
+ * replaced by the other side's content: trust decisions are advisory, and a
+ * parse error must not block materialization.
+ */
+function mergeTrustFile(profileFile: string, sourceFile: string): void {
+	if (!fs.existsSync(profileFile) || isLinkEntry(profileFile)) return;
+	const read = (file: string): Record<string, unknown> => {
+		try {
+			const data: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+			return typeof data === "object" && data !== null && !Array.isArray(data)
+				? (data as Record<string, unknown>)
+				: {};
+		} catch {
+			return {};
+		}
+	};
+	const merged = { ...read(profileFile), ...read(sourceFile) };
+	writeJson(sourceFile, merged, 0o600);
+	logger.debug(`mergeTrustFile: unioned ${profileFile} into ${sourceFile}`);
 }
 
 /**

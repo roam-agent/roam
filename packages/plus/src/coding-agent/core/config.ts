@@ -12,6 +12,12 @@
  * store is the base agent dir's `sessions` tree (see ./profile-settings.ts
  * getSessionsRootDir), never a link inside the profile dir.
  *
+ * Also shadows usesDefaultAgentDir: upstream's only use is the resume command
+ * (`To resume this session:`, the terminal's OSC 7577 command), where a false
+ * answer adds `--agent-dir <dir>`. Sessions are not profile isolated, so a
+ * profile dir needs no flag to find the transcript; printing it would pin the
+ * resume to one profile instead of letting the hub resolve it.
+ *
  * Also shadows the package-asset directory getters: the compiled roam bundles
  * (packages/plus-cli/dist/npm/, packages/plus-api/dist/npm/) ship their assets
  * directly in the package root (modes/, core/) rather than in a src/ or dist/
@@ -23,12 +29,14 @@ export * from "../../../../coding-agent/src/config.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+	getAgentDir,
 	getPackageDir,
 	getExportTemplateDir as upstreamGetExportTemplateDir,
 	getInteractiveAssetsDir as upstreamGetInteractiveAssetsDir,
 	getThemesDir as upstreamGetThemesDir,
+	usesDefaultAgentDir as upstreamUsesDefaultAgentDir,
 } from "../../../../coding-agent/src/config.ts";
-import { getSessionsRootDir } from "./profile-settings.ts";
+import { getSessionsRootDir, hubProfileNameFor } from "./profile-settings.ts";
 
 export const APP_NAME: string = "roam";
 export const APP_TITLE: string = "roam";
@@ -42,6 +50,16 @@ export const APP_TITLE: string = "roam";
  */
 export function getSessionsDir(): string {
 	return getSessionsRootDir();
+}
+
+/**
+ * True for a hub profile agent dir as well as the default one: the transcript is
+ * in the shared store either way, so the resume command needs only `--session`.
+ * Any other agent dir (a plain `--agent-dir`) keeps upstream's answer, whose
+ * resume command must name it to stay on the same config.
+ */
+export function usesDefaultAgentDir(): boolean {
+	return hubProfileNameFor(getAgentDir()) !== undefined || upstreamUsesDefaultAgentDir();
 }
 
 /** True when running from the staged bundle, whose package root has neither src/ nor dist/. */

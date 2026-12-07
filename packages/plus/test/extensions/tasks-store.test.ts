@@ -1,8 +1,9 @@
 /**
  * Tests for plus/src/extensions/tasks/store.ts — file-backed task store:
  * create/update/delete transitions, dependency edges, id high-water mark,
- * list filtering, and mutation subscriptions. Uses tmpdir stores; no real
- * agent dir is touched (subscribeToTasks tests redirect it via env).
+ * list filtering, mutation subscriptions, and the shared base agent dir under
+ * profiles. Uses tmpdir stores; no real agent dir is touched (subscribeToTasks
+ * and the base-dir tests redirect it via env).
  */
 
 import assert from "node:assert/strict";
@@ -11,6 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "vitest";
 import { ENV_AGENT_DIR } from "../../../coding-agent/src/config.ts";
+import { ENV_BASE_AGENT_DIR } from "../../src/coding-agent/core/profile-settings.ts";
 import { formatTaskLine, subscribeToTasks, TaskStore } from "../../src/extensions/tasks/store.ts";
 
 let dir: string;
@@ -299,7 +301,35 @@ describe("subscribeToTasks", () => {
 		unsubscribe();
 		assert.deepEqual(notifications, [[], ["A"], ["A", "B"]]);
 	});
+});
 
+describe("TaskStore.forList agent dir", () => {
+	it("uses the base agent dir when a profile layer is active", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-tasks-base-"));
+		const baseDir = path.join(root, "agent");
+		const profileDir = path.join(root, "profiles", "qwen");
+		const saved = { agent: process.env[ENV_AGENT_DIR], base: process.env[ENV_BASE_AGENT_DIR] };
+		process.env[ENV_AGENT_DIR] = profileDir;
+		process.env[ENV_BASE_AGENT_DIR] = baseDir;
+		try {
+			const listId = "base-dir-list";
+			await TaskStore.forList(listId).create({ subject: "A", description: "a" });
+			assert.equal(fs.readdirSync(path.join(baseDir, "tasks", listId)).length, 2); // task file + high-water mark
+			assert.ok(!fs.existsSync(path.join(profileDir, "tasks")));
+		} finally {
+			for (const [name, value] of [
+				[ENV_AGENT_DIR, saved.agent],
+				[ENV_BASE_AGENT_DIR, saved.base],
+			] as const) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("TaskStore.forList caching", () => {
 	it("returns the same store instance for the same list id", () => {
 		assert.equal(TaskStore.forList("singleton-a"), TaskStore.forList("singleton-a"));
 	});

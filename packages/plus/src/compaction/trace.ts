@@ -7,14 +7,18 @@
  * desktop host explains the caller's identity or timing. Set
  * PI_COMPACT_DEBUG=1 (or PI_COMPACT_DEBUG=<file>) and every AgentSession
  * compact() entry, join, and pre-flight short-circuit is appended to
- * ~/.pi/agent/roam-compact-debug.log (or <file>) with the call stack, so
- * the next occurrence names its caller. Tracing is append-only and must never
- * fail compaction, so write errors are swallowed with intent.
+ * <agent dir>/roam-compact-debug.log (or <file>) with the call stack, so
+ * the next occurrence names its caller. The agent dir is the base one under a
+ * hub profile (see coding-agent/core/profile-settings.ts): diagnostics belong
+ * to the machine, not to whichever profile happened to run. Tracing is
+ * append-only and must never fail compaction, so write errors are swallowed
+ * with intent.
  */
 
 import { appendFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { getAgentDir } from "../../../coding-agent/src/config.ts";
+import { getBaseAgentDir } from "../coding-agent/core/profile-settings.ts";
 
 export interface CompactionTraceState {
 	/** Where in the compact() override the trace fires: enter | join | block. */
@@ -31,7 +35,7 @@ function traceTarget(): string | undefined {
 	const setting = process.env.PI_COMPACT_DEBUG;
 	if (!setting) return undefined;
 	if (setting === "1" || setting === "true") {
-		return join(homedir(), ".pi", "agent", "roam-compact-debug.log");
+		return join(getBaseAgentDir() ?? getAgentDir(), "roam-compact-debug.log");
 	}
 	return setting;
 }
