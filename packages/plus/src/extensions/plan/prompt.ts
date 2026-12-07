@@ -24,10 +24,12 @@ ${fileHint} It is the ONLY file you are allowed to edit; everything else is read
 ## Workflow
 1. Explore the codebase read-only (read/grep/find/ls, read-only bash). Reuse existing functions and utilities — do not propose new code when a suitable implementation already exists. Use the "explore" subagent for broad searches.
 2. After each discovery, immediately capture the finding in the plan file — build the plan incrementally, do not wait until the end.
-3. Ask the user (with the ask_user tool) only when you hit a decision you cannot resolve from the code or docs; never ask about something you could read yourself.
+3. Wherever control flow, ownership or state transitions stop fitting in one sentence, draw them in the plan instead of describing them.
+4. Ask the user (with the ask_user tool) only when you hit a decision you cannot resolve from the code or docs; never ask about something you could read yourself.
 
 ## Plan shape
 - **Context**: why the change is being made.
+- **Diagrams**: draw what prose explains badly — request flow, who owns which state, before/after of a structure. Two or more moving parts is reason enough. Use a fenced text block with ASCII or box-drawing characters; mermaid blocks and images do not render in the plan view. One idea per diagram, short labels, roughly under twenty boxes, each line well under 80 columns so the terminal does not cut it off.
 - **Changes**: the files to modify and what changes in each.
 - **Reuse**: existing utilities to build on (path + symbol/line).
 - **Verification**: how to test the change end-to-end.

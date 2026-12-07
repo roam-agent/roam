@@ -13,11 +13,11 @@
  * non-allowlisted custom tools (subagent unless the read-only "explore" type)
  * are blocked.
  *
- * ExitPlanMode shows the plan as rendered markdown with Approve / Stay
- * choices (Claude Code style; a plain-text select on non-TUI hosts);
- * approval turns plan mode off and returns the approved plan to the model
- * with full tool access. State is per-session in memory (reset on
- * new/resume/fork).
+ * ExitPlanMode appends the plan to the transcript as rendered markdown and
+ * asks for Approve / Stay choices inline in the editor slot (Claude Code
+ * style; a plain-text select on non-TUI hosts); approval turns plan mode off
+ * and returns the approved plan to the model with full tool access. State is
+ * per-session in memory (reset on new/resume/fork).
  *
  * Plan mode is coupled to the permissions extension: activating it switches
  * the runtime's permission mode to "plan" (so the footer indicator and the
@@ -36,7 +36,8 @@ import * as fs from "node:fs";
 import { Text } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext } from "../../../../coding-agent/src/core/extensions/types.ts";
 import type { PermissionMode, PermissionModeState } from "../permissions/index.ts";
-import { PLAN_REVIEW_CHOICES, type PlanReviewDialogChoice, PlanViewComponent } from "./component.ts";
+import { PLAN_ENTRY_TYPE, PlanEntryComponent, type PlanEntryData } from "./entry.ts";
+import { PLAN_REVIEW_CHOICES, type PlanReviewDialogChoice, PlanReviewPromptComponent } from "./review-prompt.ts";
 
 export type { PlanReviewDialogChoice };
 
@@ -58,7 +59,7 @@ function sessionIdFor(ctx: ExtensionContext): string {
 /**
  * Optional {@link ExtensionUIContext} extension SDK hosts provide via
  * createPlusUIContext to take over the plan-review presentation. Must honor
- * the canonical {@link PlanReviewDialogChoice} set (component.ts) — the ids
+ * the canonical {@link PlanReviewDialogChoice} set (review-prompt.ts) — the ids
  * and labels are the contract shared with the TUI component and the
  * plain-text select fallback. undefined = dismissed.
  */
@@ -87,13 +88,14 @@ function resolveReviewPick(pick: PlanReviewDialogChoice | undefined): PlanReview
 
 /**
  * Present the plan for approval. Hosts with a dedicated plan-review dialog
- * (roam-desktop) render the markdown themselves; the interactive TUI gets
- * the rendered-markdown review component; other RPC / headless hosts fall
- * back to the plain-text select. All three present the same canonical
+ * (roam-desktop) render the markdown themselves; the interactive TUI appends
+ * the plan to the transcript and shows only the choices in the editor slot,
+ * so the plan stays readable above the prompt; other RPC / headless hosts
+ * fall back to the plain-text select. All three present the same canonical
  * choices (PLAN_REVIEW_CHOICES) and map picks through resolveReviewPick; a
  * dismissed dialog behaves like "stay".
  */
-async function reviewPlan(ctx: ExtensionContext, plan: string): Promise<PlanReviewResult> {
+async function reviewPlan(pi: ExtensionAPI, ctx: ExtensionContext, plan: string): Promise<PlanReviewResult> {
 	const planReview = (ctx.ui as Partial<PlanReviewDialogUI>).planReview;
 	if (planReview) {
 		return resolveReviewPick(await planReview(plan));
@@ -105,31 +107,21 @@ async function reviewPlan(ctx: ExtensionContext, plan: string): Promise<PlanRevi
 		);
 		return resolveReviewPick(PLAN_REVIEW_CHOICES.find((choice) => choice.label === picked)?.id);
 	}
+	pi.appendEntry<PlanEntryData>(PLAN_ENTRY_TYPE, { title: "Plan ready for review", plan });
 	const pick = await ctx.ui.custom<PlanReviewDialogChoice | undefined>(
-		(tui, theme, _kb, done) => {
-			const bodyHeight = Math.max(8, tui.terminal.rows - 14);
-			return new PlanViewComponent({ plan, theme, mode: "review", bodyHeight, onDone: done });
-		},
-		// Overlay: the alt-screen viewport would otherwise swallow pageUp/pageDown
-		// for transcript scrolling before they reach the focused component.
-		{ overlay: true, overlayOptions: { width: "100%" } },
+		(_tui, theme, _kb, done) => new PlanReviewPromptComponent({ theme, onDone: done }),
+		{ overlay: false },
 	);
 	return resolveReviewPick(pick);
 }
 
-/** Show the plan read-only (/plan show) — the same markdown view, no choices. */
-async function showPlanView(ctx: ExtensionContext, plan: string): Promise<void> {
+/** Show the plan read-only (/plan show) as the same inline transcript block. */
+function showPlanView(pi: ExtensionAPI, ctx: ExtensionContext, plan: string): void {
 	if (ctx.mode !== "tui") {
 		ctx.ui.notify(plan, "info");
 		return;
 	}
-	await ctx.ui.custom<void>(
-		(tui, theme, _kb, done) => {
-			const bodyHeight = Math.max(8, tui.terminal.rows - 10);
-			return new PlanViewComponent({ plan, theme, mode: "view", bodyHeight, onDone: () => done() });
-		},
-		{ overlay: true, overlayOptions: { width: "100%" } },
-	);
+	pi.appendEntry<PlanEntryData>(PLAN_ENTRY_TYPE, { title: "Plan", plan });
 }
 
 export function registerPlan(pi: ExtensionAPI): void {
@@ -139,6 +131,11 @@ export function registerPlan(pi: ExtensionAPI): void {
 	// extension runs on its own fallback holder and state.
 	const fallbackHolder: PermissionModeState = { mode: "bypass" };
 	const fallbackPlanState = createPlanState();
+	// The plan block renders inline in the transcript (appendEntry in reviewPlan
+	// and /plan show), so the renderer has to exist before either appends.
+	pi.registerEntryRenderer<PlanEntryData>(PLAN_ENTRY_TYPE, (entry, _options, theme) =>
+		entry.data ? new PlanEntryComponent(theme, entry.data) : undefined,
+	);
 	let link: PlanPermissionLink | undefined;
 	subscribePlanLink(pi, (published) => {
 		link = published;
@@ -247,7 +244,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 					ctx.ui.notify(`Plan file is empty: ${planFile}`, "info");
 					return;
 				}
-				await showPlanView(ctx, plan);
+				showPlanView(pi, ctx, plan);
 				return;
 			}
 			if (arg === "edit") {
@@ -355,7 +352,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 		label: "Exit Plan Mode",
 		description:
 			"Present the finished plan to the user for approval and exit plan mode. Call only when the " +
-			"plan file is complete. On approval plan mode ends, full tool access is restored, and you " +
+			"plan file is complete, diagrams included. On approval plan mode ends, full tool access is restored, and you " +
 			"begin implementing the approved plan; on rejection you remain in plan mode with the user's " +
 			"feedback. Never ask about plan approval in text — this tool is the approval flow.",
 		parameters: ExitPlanModeParams,
@@ -381,7 +378,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 				);
 			}
 
-			const { choice, permissionMode } = await reviewPlan(ctx, plan);
+			const { choice, permissionMode } = await reviewPlan(pi, ctx, plan);
 
 			if (choice === "approve") {
 				deactivate(permissionMode);

@@ -59,6 +59,7 @@ function harness(): Harness {
 		},
 		registerShortcut: () => {},
 		registerTool: () => {},
+		registerEntryRenderer: () => {},
 		sendUserMessage: (content: string) => {
 			sentUserMessages.push(content);
 		},

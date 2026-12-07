@@ -37,8 +37,14 @@ describe("buildPlanModeSection", () => {
 
 	it("declares read-only restrictions and the plan shape", () => {
 		const section = buildPlanModeSection({ planFilePath: PLAN_PATH, planExists: false });
-		for (const expected of ["**Context**", "**Changes**", "**Reuse**", "**Verification**"]) {
+		for (const expected of ["**Context**", "**Diagrams**", "**Changes**", "**Reuse**", "**Verification**"]) {
 			assert.ok(section.includes(expected), `missing ${expected}`);
 		}
+	});
+
+	it("asks for diagrams as text blocks, not mermaid or images", () => {
+		const section = buildPlanModeSection({ planFilePath: PLAN_PATH, planExists: false });
+		assert.ok(section.includes("fenced text block"));
+		assert.ok(section.includes("mermaid blocks and images do not render"));
 	});
 });

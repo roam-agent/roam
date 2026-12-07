@@ -117,6 +117,7 @@ function runtimeHarness(options: { planFirst?: boolean } = {}): RuntimeHarness {
 			registerTool: (tool: ToolDefinition) => {
 				tools.set(tool.name, tool);
 			},
+			registerEntryRenderer: () => {},
 			sendUserMessage: () => {},
 			getFlag: () => false,
 			on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => {
