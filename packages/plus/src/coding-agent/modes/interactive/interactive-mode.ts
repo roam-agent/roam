@@ -226,7 +226,10 @@ keybindingsPrototype.getKeys = function getKeys(keybinding: string): string[] {
 // Structural view of what the sharing patches read from the InteractiveMode
 // instance; every member exists upstream but is TS-private.
 interface SessionSharing {
-	session: { exportToMarkdown(outputPath?: string): string };
+	session: {
+		exportToRoam(outputPath?: string): string;
+		exportSummaryMarkdown(outputPath: string): string;
+	};
 	getPathCommandArgument(text: string, command: "/export"): string | undefined;
 	handleExportCommand(text: string): Promise<void>;
 	handleImportCommand(text: string): Promise<void>;
@@ -234,8 +237,10 @@ interface SessionSharing {
 	showError(message: string): void;
 }
 
-/** Export formats upstream already knows; anything else (or nothing) means markdown. */
+/** Export formats upstream already knows; a path with one of these goes there unchanged. */
 const UPSTREAM_EXPORT_EXTENSIONS = new Set([".html", ".htm", ".jsonl"]);
+/** Extensions that ask for the readable half alone instead of the portable archive. */
+const SUMMARY_EXTENSIONS = new Set([".md", ".markdown"]);
 
 const sharingPrototype = interactiveModePrototype as unknown as SessionSharing;
 const originalHandleExportCommand = sharingPrototype.handleExportCommand;
@@ -246,8 +251,9 @@ function describeError(error: unknown): string {
 }
 
 /**
- * `/export [path]` writes the shareable markdown dump; a `.html`/`.jsonl` path
- * still goes to upstream's exporters so their output is unchanged.
+ * `/export [path]` writes the `.roam` archive (a `.md` path asks for the readable
+ * summary alone); a `.html`/`.jsonl` path still goes to upstream's exporters so
+ * their output is unchanged.
  */
 sharingPrototype.handleExportCommand = async function handleExportCommand(
 	this: SessionSharing,
@@ -259,7 +265,10 @@ sharingPrototype.handleExportCommand = async function handleExportCommand(
 		return;
 	}
 	try {
-		const file = this.session.exportToMarkdown(argument);
+		const extension = argument ? extname(argument).toLowerCase() : "";
+		const file = SUMMARY_EXTENSIONS.has(extension)
+			? this.session.exportSummaryMarkdown(argument as string)
+			: this.session.exportToRoam(argument);
 		this.showStatus(`Exported session to ${shortenHomePath(file)}`);
 	} catch (error) {
 		this.showError(`Failed to export session: ${describeError(error)}`);
@@ -270,8 +279,8 @@ sharingPrototype.handleExportCommand = async function handleExportCommand(
  * `/import` is not a TUI command in roam: an import replaces the stored session
  * that has the dump's id, which must not happen underneath the session that is
  * running. The command stays in upstream's dispatch, so it answers with where it
- * lives instead of importing (`roam import <path.md>`, before a session starts).
+ * lives instead of importing (`roam import <path.roam>`, before a session starts).
  */
 sharingPrototype.handleImportCommand = async function handleImportCommand(this: SessionSharing): Promise<void> {
-	this.showError("Import is not a session command: run `roam import <path.md>` before starting a session.");
+	this.showError("Import is not a session command: run `roam import <path.roam>` before starting a session.");
 };

@@ -54,9 +54,9 @@
  *   delivered at the immediate inter-turn boundary. A steer never aborts
  *   anything. Non-detachable tools in flight keep upstream behavior:
  *   injection at the next inter-turn boundary.
- * - AgentSession.exportToMarkdown -> roam addition (no upstream equivalent):
- *   the shareable markdown session dump `roam import` restores (see
- *   ./session-share.ts).
+ * - AgentSession.exportToRoam / exportSummaryMarkdown -> roam additions (no
+ *   upstream equivalent): the shareable `.roam` archive `roam import` restores,
+ *   and its readable half as plain markdown (see ./session-share.ts).
  */
 export * from "../../../../coding-agent/src/core/agent-session.ts";
 
@@ -83,7 +83,7 @@ import {
 	BackgroundTaskRegistry,
 } from "./background-tasks.ts";
 import { InFlightToolTracker } from "./in-flight-tools.ts";
-import { writeSessionMarkdown } from "./session-share.ts";
+import { writeSessionArchive, writeSessionSummary } from "./session-share.ts";
 import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
 import { createTaskWaitToolDefinition } from "./tools/task-wait.ts";
 
@@ -493,11 +493,16 @@ export class AgentSession extends UpstreamAgentSession {
 	}
 
 	/**
-	 * Writes the session as a shareable markdown dump and returns the path. Unlike
-	 * exportToHtml/exportToJsonl the dump carries the session record itself (header
-	 * and parent chain), so `roam import` restores this exact session id elsewhere.
+	 * Writes the session as a `.roam` archive and returns the path. The archive
+	 * carries the session record itself (header and parent chain) beside a readable
+	 * summary, so `roam import` restores this exact session id elsewhere.
 	 */
-	exportToMarkdown(outputPath?: string): string {
-		return writeSessionMarkdown(this.sessionManager, outputPath);
+	exportToRoam(outputPath?: string): string {
+		return writeSessionArchive(this.sessionManager, outputPath);
+	}
+
+	/** Writes only the readable summary of the session as markdown, and returns the path. */
+	exportSummaryMarkdown(outputPath: string): string {
+		return writeSessionSummary(this.sessionManager, outputPath);
 	}
 }

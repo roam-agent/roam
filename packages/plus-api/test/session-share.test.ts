@@ -1,7 +1,7 @@
 /**
- * Sessions shared through the SDK: render a session to markdown, import the dump
- * with no session running, then start a runtime on it. Runs against temp cwds and
- * agent dirs so it never touches ~/.pi.
+ * Sessions shared through the SDK: export a `.roam` archive, import it with no
+ * session running and no model configured, then start a runtime on it. Runs against
+ * temp cwds and agent dirs so it never touches ~/.pi.
  */
 
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -10,9 +10,9 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
 	createPlusAgentSessionRuntime,
-	importSessionMarkdown,
+	importSessionArchive,
 	SessionManager,
-	writeSessionMarkdown,
+	writeSessionArchive,
 } from "../src/api.ts";
 
 const tempDirs: string[] = [];
@@ -31,9 +31,9 @@ afterAll(() => {
 });
 
 describe("session sharing through the SDK", () => {
-	it("imports a dump before any session exists and starts on it", async () => {
+	it("imports an archive before any session exists and starts on it", async () => {
 		const cwd = makeTempDir();
-		const sharePath = join(makeTempDir(), "share.md");
+		const sharePath = join(makeTempDir(), "share.roam");
 		const sender = await createPlusAgentSessionRuntime({ cwd, agentDir: makeTempDir() });
 		const sharedId = sender.session.sessionManager.getSessionId();
 		try {
@@ -42,14 +42,14 @@ describe("session sharing through the SDK", () => {
 				content: [{ type: "text", text: "carry this over" }],
 				timestamp: Date.now(),
 			});
-			expect(writeSessionMarkdown(sender.session.sessionManager, sharePath)).toBe(sharePath);
+			expect(writeSessionArchive(sender.session.sessionManager, sharePath)).toBe(sharePath);
 		} finally {
 			await sender.dispose();
 		}
 
 		// A host's own store: import without a session resolves it from the agent dir.
 		process.env.PI_CODING_AGENT_DIR = makeTempDir();
-		const imported = importSessionMarkdown(sharePath);
+		const imported = importSessionArchive(sharePath);
 		expect(imported.id).toBe(sharedId);
 		expect(imported.replaced).toBe(false);
 		expect(existsSync(imported.path)).toBe(true);

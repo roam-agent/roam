@@ -142,13 +142,13 @@ host must obtain any required user consent before calling it. `excludeTools:
 
 `/export` and `roam import` ship as a library (`src/session-share.ts`). Export
 takes a running session, import takes only a file, so it can run before any
-session exists:
+session exists — no provider is contacted and no model is called either way:
 
 ```ts
-const file = writeSessionMarkdown(runtime.session.sessionManager); // session-<id>.md in the session's cwd
+const file = writeSessionArchive(runtime.session.sessionManager); // <id>.roam in the session's cwd
 
-// No session needed here: this reads the dump and writes the store.
-const imported = importSessionMarkdown("/tmp/shared.md");
+// No session needed here: this reads the archive and writes the store.
+const imported = importSessionArchive("/tmp/shared.roam");
 
 // Start on the imported session.
 const restored = await createPlusAgentSessionRuntime({
@@ -157,20 +157,22 @@ const restored = await createPlusAgentSessionRuntime({
 });
 ```
 
-`writeSessionMarkdown(manager, path?)` takes the session's `SessionManager`;
-the CLI calls the same code through `AgentSession.exportToMarkdown`, which the
-SDK's upstream `AgentSession` type does not declare. `renderSessionMarkdown` /
-`parseSessionShareMarkdown` move a dump as a string, for hosts whose transport is
-a clipboard or an HTTP body rather than a file. The dump is readable markdown —
-header table, recap, transcript with tool output — above a `roam-session-jsonl`
-block that carries the session record; only that block is imported, so the
-restored session keeps its id, entries and parent chain. Importing an id the
-store already holds deletes the stored copy first (`imported.replaced` reports
-it). The store directory defaults to the session's own cwd partition; pass
-`sessionDir` for a host with its own session location.
+`writeSessionArchive(manager, path?)` takes the session's `SessionManager`; the
+CLI calls the same code through `AgentSession.exportToRoam`, which the SDK's
+upstream `AgentSession` type does not declare. The `.roam` file is a ZIP archive
+of two entries: `session.md`, a readable summary (header table, recap, transcript
+with tool output) and `session.jsonl`, the session record itself. Import reads
+only the record, so the restored session keeps its id, entries and parent chain.
+`renderSessionSummary` / `writeSessionSummary` produce the readable half alone,
+and `serializeSessionShare` the record; `serializeSessionArchive` /
+`parseSessionArchive` move a whole archive as bytes, for hosts whose transport is
+a clipboard or an HTTP body rather than a file. Importing an id the store already
+holds deletes the stored copy first (`imported.replaced` reports it). The store
+directory defaults to the session's own cwd partition; pass `sessionDir` for a
+host with its own session location.
 
 Importing rewrites the stored file for that id, so it is a step for before a
-session runs — the CLI does it as `roam import <path.md>`, and the TUI has no
+session runs — the CLI does it as `roam import <path.roam>`, and the TUI has no
 `/import`. A host that does have a session running passes its id as
 `openSessionId`: overwriting that session's own file then throws instead of
 replacing it underneath the host. `SessionShareError` carries parse failures with

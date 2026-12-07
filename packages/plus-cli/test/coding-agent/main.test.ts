@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { SessionManager } from "../../../plus/src/coding-agent/core/session-manager.ts";
-import { writeSessionMarkdown } from "../../../plus/src/coding-agent/core/session-share.ts";
+import { writeSessionArchive } from "../../../plus/src/coding-agent/core/session-share.ts";
 
 const repoRoot = resolve(__dirname, "../../../..");
 const cliPath = join(repoRoot, "packages/plus-cli/loader/run-plus.mjs");
@@ -54,13 +54,13 @@ function createHub(profile: string): { root: string; cwd: string } {
 	return { root, cwd };
 }
 
-/** A dump written into the hub root, i.e. a session shared from another roam. */
+/** An archive written into the hub root, i.e. a session shared from another roam. */
 function writeDump(root: string): string {
 	const cwd = join(root, "project");
 	mkdirSync(cwd, { recursive: true });
 	const manager = SessionManager.create(cwd, join(root, "sessions"));
 	manager.appendMessage({ role: "user", content: [{ type: "text", text: "hello import" }], timestamp: Date.now() });
-	return writeSessionMarkdown(manager);
+	return writeSessionArchive(manager);
 }
 
 function runRoam(root: string, cwd: string, args: string[]): Promise<Launch> {

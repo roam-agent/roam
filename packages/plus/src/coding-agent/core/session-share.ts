@@ -1,14 +1,14 @@
 /**
- * Session sharing: markdown dumps that carry a whole session (id, creation time,
- * recap, prompts and tool logs) plus a lossless payload, and the import that puts a
- * dump back into a session store under the same session id.
+ * Session sharing: a `.roam` file carries a whole session (id, creation time, recap,
+ * prompts and tool logs) as a ZIP archive of two entries, and the import that puts
+ * it back into a session store under the same session id.
  *
- * The document has two halves. Everything above `## Session data` is written for a
- * human reader and is lossy by design (tool output is cut at
- * TRANSCRIPT_TEXT_LIMIT); the `roam-session-jsonl` fenced block below it is the
- * session record itself, one JSON object per line in the session store's own
- * format. Import reads that block only, so a shared session is restored exactly —
- * same id, same entries, same parent chain — and never depends on the prose above.
+ * `session.md` is written for a human reader and is lossy by design (tool output is
+ * cut at TRANSCRIPT_TEXT_LIMIT); `session.jsonl` is the session record itself, one
+ * JSON object per line in the session store's own format. Import reads only the
+ * record, so a shared session is restored exactly — same id, same entries, same
+ * parent chain. No model is involved either way: exporting reads the store, and
+ * importing writes it.
  */
 
 import {
@@ -41,11 +41,16 @@ import {
 	getDefaultSessionDir,
 	SessionManager as SessionManagerClass,
 } from "./session-manager.ts";
+import { createZipArchive, readZipArchive } from "./zip-archive.ts";
 
-/** Bumped when the markdown layout changes in a way a reader must notice. */
-const SHARE_FORMAT_VERSION = 1;
-/** Info string of the fenced block import trusts; nothing above it is read. */
-const PAYLOAD_FENCE_INFO = "roam-session-jsonl";
+/** Bumped when the archive layout changes in a way a reader must notice. */
+const SHARE_FORMAT_VERSION = 2;
+/** The readable half of a shared session; lossy, and never parsed by import. */
+const SUMMARY_ENTRY = "session.md";
+/** The session record import restores, byte for byte. */
+const RECORD_ENTRY = "session.jsonl";
+/** Extension of a shared session file. */
+const ARCHIVE_EXTENSION = ".roam";
 /** Longest tool output kept in the readable transcript; the payload keeps all of it. */
 const TRANSCRIPT_TEXT_LIMIT = 4000;
 /** Bytes scanned to learn a stored session's id without reading the whole transcript. */
@@ -90,15 +95,17 @@ export interface ImportSessionOptions {
 }
 
 /**
- * Renders a session as a shareable markdown document: summary table, recap,
- * readable transcript, and the session record in a `roam-session-jsonl` block.
+ * Renders the readable half of a shared session: summary table, recap and
+ * transcript. Lossy; the record entry the import reads is not.
  */
-export function renderSessionMarkdown(manager: SessionManager): string {
+export function renderSessionSummary(manager: SessionManager): string {
 	const header = readHeader(manager);
 	const entries = manager.getBranch();
-	const title = `# Session ${header.id}`;
 	return [
-		title,
+		`# Session ${header.id}`,
+		"",
+		`The full session record is the \`${RECORD_ENTRY}\` entry of this session's \`.roam\` archive;`,
+		"`roam import <file>.roam` restores it. Everything below is for reading.",
 		"",
 		renderSummaryTable(manager, header, entries),
 		"",
@@ -110,32 +117,50 @@ export function renderSessionMarkdown(manager: SessionManager): string {
 		"",
 		renderTranscript(entries),
 		"",
-		"## Session data",
-		"",
-		`\`roam import <this file>\` restores the session from this block alone; everything above it is for reading.`,
-		"",
-		codeBlock(serializeSessionShare(header, entries), PAYLOAD_FENCE_INFO),
-		"",
 	].join("\n");
 }
 
-/** Default dump location: `session-<id>.md` in the session's working directory. */
-export function defaultSessionMarkdownPath(manager: SessionManager): string {
-	const header = readHeader(manager);
-	return join(manager.getCwd(), `session-${header.id}.md`);
+/** Default share location: `<session id>.roam` in the session's working directory. */
+export function defaultSessionArchivePath(manager: SessionManager): string {
+	return join(manager.getCwd(), `${readHeader(manager).id}${ARCHIVE_EXTENSION}`);
 }
 
 /**
- * Writes the markdown dump and returns the absolute path. A path without an
+ * Writes the `.roam` archive and returns the absolute path. A path without an
  * extension is treated as a directory and gets the default file name inside it.
  */
-export function writeSessionMarkdown(manager: SessionManager, outputPath?: string): string {
+export function writeSessionArchive(manager: SessionManager, outputPath?: string): string {
+	const header = readHeader(manager);
 	const target = outputPath
-		? resolveOutputPath(outputPath, `session-${readHeader(manager).id}.md`)
-		: defaultSessionMarkdownPath(manager);
-	mkdirSync(dirname(target), { recursive: true });
-	writeFileSync(target, renderSessionMarkdown(manager), "utf8");
+		? resolveOutputPath(outputPath, `${header.id}${ARCHIVE_EXTENSION}`)
+		: defaultSessionArchivePath(manager);
+	writeArchiveFile(target, serializeSessionArchive(manager));
 	return target;
+}
+
+/** Writes just the readable summary as markdown, and returns the absolute path. */
+export function writeSessionSummary(manager: SessionManager, outputPath: string): string {
+	const target = resolvePath(outputPath);
+	mkdirSync(dirname(target), { recursive: true });
+	writeFileSync(target, renderSessionSummary(manager), "utf8");
+	return target;
+}
+
+/**
+ * Builds the archive: the readable summary and the session record, stamped with the
+ * session's own timestamp so the same session exports to the same bytes.
+ */
+export function serializeSessionArchive(manager: SessionManager): Uint8Array {
+	const header = readHeader(manager);
+	const entries = manager.getBranch();
+	const encode = (text: string) => new TextEncoder().encode(text);
+	return createZipArchive(
+		[
+			{ name: SUMMARY_ENTRY, data: encode(renderSessionSummary(manager)) },
+			{ name: RECORD_ENTRY, data: encode(serializeSessionShare(header, entries)) },
+		],
+		new Date(header.timestamp),
+	);
 }
 
 /**
@@ -155,37 +180,33 @@ export function serializeSessionShare(header: SessionHeader, entries: SessionEnt
 }
 
 /**
- * Parses a markdown dump. Only the payload block is read, and it is a trust
- * boundary (dumps travel between machines), so the header and every entry line is
- * checked before use; errors name the line that failed.
+ * Parses a `.roam` archive. Only the session record entry is read, and it is a
+ * trust boundary (archives travel between machines): the archive checksums are
+ * verified on read, and the header and every record line is checked before use,
+ * with errors naming the line that failed.
  */
-export function parseSessionShareMarkdown(text: string): SessionSharePayload {
-	const lines = text.split(/\r?\n/);
-	const open = findPayloadFenceOpen(lines);
-	if (!open) {
-		throw new SessionShareError(`No \`${PAYLOAD_FENCE_INFO}\` block found: this is not a roam session dump.`);
+export function parseSessionArchive(bytes: Uint8Array): SessionSharePayload {
+	let entries: Map<string, Uint8Array>;
+	try {
+		entries = readZipArchive(bytes);
+	} catch (error) {
+		throw new SessionShareError(`Cannot read the session archive: ${(error as Error).message}`);
 	}
-	const close = findPayloadFenceClose(lines, open.index + 1, open.fenceLength);
-	if (close < 0) {
-		throw new SessionShareError(`The session data block opening on line ${open.index + 1} is never closed.`);
+	const record = entries.get(RECORD_ENTRY);
+	if (!record) {
+		throw new SessionShareError(`The archive has no ${RECORD_ENTRY} entry: this is not a roam session file.`);
 	}
-	const payloadLines = lines.slice(open.index + 1, close).filter((line) => line.trim() !== "");
-	if (payloadLines.length === 0) {
-		throw new SessionShareError("The session data block is empty.");
-	}
-	const header = readSessionHeader(payloadLines[0], open.index + 2);
-	const entries = payloadLines.slice(1).map((line, offset) => readSessionEntry(line, open.index + offset + 3));
-	return { header, entries, jsonl: `${payloadLines.join("\n")}\n` };
+	return parseSessionRecord(new TextDecoder().decode(record));
 }
 
 /**
- * Reads a markdown dump and stores it under its original session id, deleting a
+ * Reads a `.roam` archive and stores its session under its original id, deleting a
  * stored session with that id first. Returns where the session landed. Needs no
- * running session: it only reads the dump and writes the store, so a CLI or an
- * SDK host imports before it opens anything.
+ * running session and no model: it only reads the archive and writes the store, so
+ * a CLI or an SDK host imports before it opens anything.
  */
-export function importSessionMarkdown(inputPath: string, options: ImportSessionOptions = {}): ImportedSession {
-	const { header, jsonl } = parseSessionShareMarkdown(readDump(inputPath));
+export function importSessionArchive(inputPath: string, options: ImportSessionOptions = {}): ImportedSession {
+	const { header, jsonl } = parseSessionArchive(readArchiveFile(inputPath));
 	if (options.openSessionId === header.id) {
 		throw new SessionShareError(
 			`Session ${header.id} is running in this host; import replaces that stored file. Import before opening a session, or pass another store.`,
@@ -202,15 +223,31 @@ export function importSessionMarkdown(inputPath: string, options: ImportSessionO
 	return { id: header.id, cwd: header.cwd, path: destination, replaced: existing.length > 0 };
 }
 
+/** Parses the record entry: header first, then one entry per line. */
+function parseSessionRecord(text: string): SessionSharePayload {
+	const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+	if (lines.length === 0) {
+		throw new SessionShareError(`The ${RECORD_ENTRY} entry is empty.`);
+	}
+	const header = readSessionHeader(lines[0], 1);
+	const entries = lines.slice(1).map((line, offset) => readSessionEntry(line, offset + 2));
+	return { header, entries, jsonl: `${lines.join("\n")}\n` };
+}
+
 /** Where a relative export path points, with `fallbackName` appended when it names a directory. */
 function resolveOutputPath(outputPath: string, fallbackName: string): string {
 	const resolved = resolvePath(outputPath);
 	return extname(resolved) === "" ? join(resolved, fallbackName) : resolved;
 }
 
-function readDump(inputPath: string): string {
+function writeArchiveFile(target: string, bytes: Uint8Array): void {
+	mkdirSync(dirname(target), { recursive: true });
+	writeFileSync(target, bytes);
+}
+
+function readArchiveFile(inputPath: string): Uint8Array {
 	try {
-		return readFileSync(inputPath, "utf8");
+		return readFileSync(inputPath);
 	} catch (error) {
 		throw new SessionShareError(`Cannot read ${inputPath}: ${(error as NodeJS.ErrnoException).message}`);
 	}
@@ -222,29 +259,6 @@ function readHeader(manager: SessionManager): SessionHeader {
 		throw new SessionShareError("This session has no header yet, so it cannot be shared.");
 	}
 	return header;
-}
-
-interface PayloadFence {
-	index: number;
-	fenceLength: number;
-}
-
-function findPayloadFenceOpen(lines: string[]): PayloadFence | undefined {
-	const pattern = new RegExp(`^(\`{3,})${PAYLOAD_FENCE_INFO}$`);
-	for (let index = 0; index < lines.length; index++) {
-		const match = pattern.exec(lines[index].trim());
-		if (match) return { index, fenceLength: match[1].length };
-	}
-	return undefined;
-}
-
-/** A fence closes only on a backtick run at least as long as the one that opened it. */
-function findPayloadFenceClose(lines: string[], from: number, fenceLength: number): number {
-	const pattern = new RegExp(`^\`{${fenceLength},}$`);
-	for (let index = from; index < lines.length; index++) {
-		if (pattern.test(lines[index].trim())) return index;
-	}
-	return -1;
 }
 
 /** Parses the payload's header line. Trust boundary: a dump is input from elsewhere. */
@@ -347,7 +361,8 @@ function renderSummaryTable(manager: SessionManager, header: SessionHeader, entr
 		["Entries", String(entries.length)],
 		["Model", model ? `${model.provider}/${model.modelId}` : "(not recorded)"],
 		["Thinking level", thinking ? thinking.thinkingLevel : "(not recorded)"],
-		["Exported", new Date().toISOString()],
+		// No export timestamp: the archive is stamped with the session's own time, so
+		// exporting the same session twice produces the same bytes.
 		["Format", `roam-session-share v${SHARE_FORMAT_VERSION}`],
 	];
 	const name = manager.getSessionName();

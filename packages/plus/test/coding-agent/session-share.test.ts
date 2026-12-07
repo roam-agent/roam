@@ -1,10 +1,9 @@
 /**
  * Tests for session sharing (plus/src/coding-agent/core/session-share.ts): the
- * markdown dump renders a readable session (header table, recap, transcript) over
- * a `roam-session-jsonl` payload, the payload round-trips exactly through parse,
- * an import recreates the session under its own id in the store and replaces a
- * stored session with that id, the default export path is the session's cwd, and
- * a malformed dump fails with the line that broke.
+ * `.roam` archive holds a readable summary and the session record, the record
+ * round-trips exactly through parse, an import recreates the session under its own
+ * id in the store and replaces a stored session with that id, the default export
+ * path is the session's cwd, and a damaged archive fails with what broke.
  */
 
 import * as fs from "node:fs";
@@ -14,14 +13,16 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SessionHeader } from "../../src/coding-agent/core/session-manager.ts";
 import { SessionManager } from "../../src/coding-agent/core/session-manager.ts";
 import {
-	defaultSessionMarkdownPath,
-	importSessionMarkdown,
-	parseSessionShareMarkdown,
-	renderSessionMarkdown,
-	SessionShareError,
+	defaultSessionArchivePath,
+	importSessionArchive,
+	parseSessionArchive,
+	renderSessionSummary,
+	serializeSessionArchive,
 	serializeSessionShare,
-	writeSessionMarkdown,
+	writeSessionArchive,
+	writeSessionSummary,
 } from "../../src/coding-agent/core/session-share.ts";
+import { createZipArchive, readZipArchive } from "../../src/coding-agent/core/zip-archive.ts";
 
 let root: string;
 let previousAgentDir: string | undefined;
@@ -107,9 +108,15 @@ describe("session sharing", () => {
 		return { manager: makeSession(cwd, sessionDir), cwd, sessionDir };
 	}
 
-	it("renders a readable dump over a payload block", () => {
+	function exported(): { manager: SessionManager; cwd: string; file: string } {
+		const { manager, cwd } = session();
+		const file = writeSessionArchive(manager, path.join(tempDir("shares"), "shared.roam"));
+		return { manager, cwd, file };
+	}
+
+	it("summarizes the session for a reader", () => {
 		const { manager } = session();
-		const markdown = renderSessionMarkdown(manager);
+		const markdown = renderSessionSummary(manager);
 
 		expect(markdown).toContain(`# Session ${manager.getSessionId()}`);
 		expect(markdown).toContain(`| Session ID | ${manager.getSessionId()} |`);
@@ -120,14 +127,26 @@ describe("session sharing", () => {
 		expect(markdown).toContain("**The tool reported an error.**");
 		expect(markdown).toContain("<summary>thinking</summary>");
 		expect(markdown).toContain("cache_warm: 5 input, 0 output, 0 cache read, 7 cache write (12 tokens, $0.0000).");
-		expect(markdown).toContain("```roam-session-jsonl");
-		// The payload is last, so nothing below it can be mistaken for it.
-		expect(markdown.trimEnd().endsWith("```")).toBe(true);
+		expect(markdown).toContain("`roam import <file>.roam` restores it");
+	});
+
+	it("packs the summary and the session record into a zip archive", () => {
+		const { manager } = session();
+		const archive = serializeSessionArchive(manager);
+		const entries = readZipArchive(archive);
+
+		expect([...entries.keys()]).toEqual(["session.md", "session.jsonl"]);
+		expect(new TextDecoder().decode(entries.get("session.md"))).toBe(renderSessionSummary(manager));
+		expect(new TextDecoder().decode(entries.get("session.jsonl"))).toBe(
+			serializeSessionShare(headerOf(manager), manager.getBranch()),
+		);
+		// Same session, same bytes: an export carries the session timestamp, not the export time.
+		expect(serializeSessionArchive(manager)).toEqual(archive);
 	});
 
 	it("round-trips the session record through parse", () => {
 		const { manager } = session();
-		const parsed = parseSessionShareMarkdown(renderSessionMarkdown(manager));
+		const parsed = parseSessionArchive(serializeSessionArchive(manager));
 
 		expect(parsed.header.id).toBe(manager.getSessionId());
 		expect(parsed.header.cwd).toBe(manager.getCwd());
@@ -135,31 +154,36 @@ describe("session sharing", () => {
 		expect(parsed.jsonl).toBe(serializeSessionShare(headerOf(manager), manager.getBranch()));
 	});
 
-	it("writes the default dump into the session's cwd", () => {
+	it("writes the default archive into the session's cwd", () => {
 		const { manager, cwd } = session();
-		const file = writeSessionMarkdown(manager);
+		const file = writeSessionArchive(manager);
 
-		expect(file).toBe(defaultSessionMarkdownPath(manager));
-		expect(file).toBe(path.join(cwd, `session-${manager.getSessionId()}.md`));
-		const written = fs.readFileSync(file, "utf8");
-		expect(written.startsWith(`# Session ${manager.getSessionId()}`)).toBe(true);
-		expect(written).toContain(serializeSessionShare(headerOf(manager), manager.getBranch()));
+		expect(file).toBe(defaultSessionArchivePath(manager));
+		expect(file).toBe(path.join(cwd, `${manager.getSessionId()}.roam`));
+		expect(fs.readFileSync(file).subarray(0, 2).toString("latin1")).toBe("PK");
+		expect(parseSessionArchive(fs.readFileSync(file)).header.id).toBe(manager.getSessionId());
 	});
 
 	it("treats an extensionless export path as a directory", () => {
 		const { manager } = session();
-		const outDir = tempDir("dumps");
-		const file = writeSessionMarkdown(manager, outDir);
+		const outDir = tempDir("shares");
+		const file = writeSessionArchive(manager, outDir);
 
-		expect(file).toBe(path.join(outDir, `session-${manager.getSessionId()}.md`));
+		expect(file).toBe(path.join(outDir, `${manager.getSessionId()}.roam`));
 		expect(fs.existsSync(file)).toBe(true);
 	});
 
-	it("imports a dump into the default store under its own id", () => {
-		const { manager, cwd } = session();
-		const dump = writeSessionMarkdown(manager, path.join(tempDir("dumps"), "shared.md"));
+	it("writes the readable half alone when asked for markdown", () => {
+		const { manager } = session();
+		const file = writeSessionSummary(manager, path.join(tempDir("shares"), "summary.md"));
 
-		const imported = importSessionMarkdown(dump);
+		expect(fs.readFileSync(file, "utf8")).toBe(renderSessionSummary(manager));
+	});
+
+	it("imports an archive into the default store under its own id", () => {
+		const { manager, cwd, file } = exported();
+
+		const imported = importSessionArchive(file);
 
 		expect(imported.id).toBe(manager.getSessionId());
 		expect(imported.cwd).toBe(cwd);
@@ -173,53 +197,52 @@ describe("session sharing", () => {
 	});
 
 	it("replaces a stored session with the same id", () => {
-		const { manager } = session();
-		const dump = writeSessionMarkdown(manager, path.join(tempDir("dumps"), "shared.md"));
+		const { manager, file } = exported();
 
-		const first = importSessionMarkdown(dump);
-		// A newer local copy of the same session, then the shared dump again.
+		const first = importSessionArchive(file);
+		// A newer local copy of the same session, then the shared archive again.
 		SessionManager.open(first.path).appendMessage({
 			role: "user",
-			content: [{ type: "text", text: "a line the dump does not have" }],
+			content: [{ type: "text", text: "a line the archive does not have" }],
 			timestamp: Date.now(),
 		});
-		const second = importSessionMarkdown(dump);
+		const second = importSessionArchive(file);
 
 		expect(second.replaced).toBe(true);
 		expect(second.path).toBe(first.path);
-		expect(fs.readFileSync(second.path, "utf8")).toBe(parseSessionShareMarkdown(fs.readFileSync(dump, "utf8")).jsonl);
+		expect(fs.readFileSync(second.path, "utf8")).toBe(parseSessionArchive(fs.readFileSync(file)).jsonl);
 		expect(SessionManager.open(second.path).getBranch()).toHaveLength(manager.getBranch().length);
 	});
 
 	it("refuses to replace the session the host is running", () => {
-		const { manager } = session();
-		const dump = writeSessionMarkdown(manager, path.join(tempDir("dumps"), "shared.md"));
+		const { manager, file } = exported();
 
-		expect(() => importSessionMarkdown(dump, { openSessionId: manager.getSessionId() })).toThrow(
+		expect(() => importSessionArchive(file, { openSessionId: manager.getSessionId() })).toThrow(
 			/is running in this host/,
 		);
 	});
 
 	it("honors an explicit session directory", () => {
-		const { manager } = session();
-		const dump = writeSessionMarkdown(manager, path.join(tempDir("dumps"), "shared.md"));
+		const { file } = exported();
 		const store = tempDir("own-store");
 
-		const imported = importSessionMarkdown(dump, { sessionDir: store });
+		const imported = importSessionArchive(file, { sessionDir: store });
 
 		expect(path.dirname(imported.path)).toBe(store);
 		expect(fs.existsSync(imported.path)).toBe(true);
 	});
 
-	it("fails with the line that broke", () => {
-		const missingFence = parseError("# Session\n\nnothing here\n");
-		expect(missingFence.message).toContain("No `roam-session-jsonl` block found");
+	it("fails with what broke", () => {
+		const notAnArchive = path.join(tempDir("shares"), "not-a-roam-file.roam");
+		fs.writeFileSync(notAnArchive, "# Session\n\nnothing here\n");
+		expect(() => importSessionArchive(notAnArchive)).toThrow(/not a ZIP archive/);
 
-		const unclosed = parseError('```roam-session-jsonl\n{"type":"session"}\n');
-		expect(unclosed.message).toContain("is never closed");
-
-		const notAHeader = parseError('```roam-session-jsonl\n{"type":"message","id":"a"}\n```\n');
-		expect(notAHeader.message).toContain("Line 2: expected the session header");
+		const missingRecord = path.join(tempDir("shares"), "summary-only.roam");
+		fs.writeFileSync(
+			missingRecord,
+			createZipArchive([{ name: "session.md", data: new TextEncoder().encode("# Session") }], new Date()),
+		);
+		expect(() => importSessionArchive(missingRecord)).toThrow(/no session\.jsonl entry/);
 
 		const header = JSON.stringify({
 			type: "session",
@@ -228,28 +251,25 @@ describe("session sharing", () => {
 			timestamp: new Date().toISOString(),
 			cwd: "/tmp",
 		});
-		const badEntry = parseError(`\`\`\`roam-session-jsonl\n${header}\n{not json\n\`\`\`\n`);
-		expect(badEntry.message).toContain("Line 3:");
-
-		const badId = parseError(
-			`\`\`\`roam-session-jsonl\n${JSON.stringify({ type: "session", id: "bad/id", timestamp: new Date().toISOString(), cwd: "/tmp" })}\n\`\`\`\n`,
-		);
-		expect(badId.message).toContain("is not a usable session id");
+		expect(() => parseRecord(`${header}\n{not json`)).toThrow(/Line 2:/);
+		expect(() => parseRecord(`${header}\n${JSON.stringify({ type: "message", id: "a" })}`)).toThrow(/Line 2:/);
+		expect(() =>
+			parseRecord(
+				JSON.stringify({ type: "session", id: "bad/id", timestamp: new Date().toISOString(), cwd: "/tmp" }),
+			),
+		).toThrow(/is not a usable session id/);
 	});
 });
+
+/** A record-only error check: the archive is a wrapper, the record is what can be malformed. */
+function parseRecord(jsonl: string): void {
+	parseSessionArchive(
+		createZipArchive([{ name: "session.jsonl", data: new TextEncoder().encode(jsonl) }], new Date()),
+	);
+}
 
 function headerOf(manager: SessionManager): SessionHeader {
 	const header = manager.getHeader();
 	if (!header) throw new Error("expected a session header");
 	return header;
-}
-
-function parseError(markdown: string): Error {
-	try {
-		parseSessionShareMarkdown(markdown);
-	} catch (error) {
-		if (error instanceof SessionShareError) return error;
-		throw error;
-	}
-	throw new Error("expected the dump to be rejected");
 }

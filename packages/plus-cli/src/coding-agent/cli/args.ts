@@ -26,5 +26,5 @@ ${row("completion <bash|zsh>", "Print a shell completion script")}
 ${row("--as <name>", "Run a single invocation under a profile")}
 
 Session commands (roam):
-${row("import <path.md>", "Import a session shared from another roam and open it")}`);
+${row("import <path.roam>", "Import a session shared from another roam and open it")}`);
 }

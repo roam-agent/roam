@@ -1,14 +1,14 @@
 /**
- * `roam import <path.md>`: the argument split that turns a shared dump into a pi
- * invocation, without launching pi.
+ * `roam import <path.roam>`: the argument split that turns a shared archive into a
+ * pi invocation, without launching pi.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { SessionManager } from "../../../plus/src/coding-agent/core/session-manager.ts";
-import { renderSessionMarkdown } from "../../../plus/src/coding-agent/core/session-share.ts";
+import { writeSessionArchive } from "../../../plus/src/coding-agent/core/session-share.ts";
 import { IMPORT_USAGE, parseImportCommand, runImportCommand } from "../../src/coding-agent/cli/session-import.ts";
 
 const root = mkdtempSync(join(tmpdir(), "roam-import-"));
@@ -28,9 +28,7 @@ function writeDump(name: string): { path: string; id: string; cwd: string } {
 	const cwd = join(root, "work");
 	const manager = SessionManager.create(cwd, join(root, "source-sessions"));
 	manager.appendMessage({ role: "user", content: [{ type: "text", text: "carry this over" }], timestamp: 1 });
-	const path = join(root, name);
-	writeFileSync(path, renderSessionMarkdown(manager));
-	return { path, id: manager.getSessionId(), cwd };
+	return { path: writeSessionArchive(manager, join(root, name)), id: manager.getSessionId(), cwd };
 }
 
 describe("roam import", () => {
@@ -40,8 +38,8 @@ describe("roam import", () => {
 	});
 
 	it("splits the dump from the flags meant for pi", () => {
-		expect(parseImportCommand(["import", "shared.md", "-p", "continue"])).toEqual({
-			source: "shared.md",
+		expect(parseImportCommand(["import", "shared.roam", "-p", "continue"])).toEqual({
+			source: "shared.roam",
 			rest: ["-p", "continue"],
 		});
 	});
@@ -52,7 +50,7 @@ describe("roam import", () => {
 	});
 
 	it("imports the dump and points pi at it", () => {
-		const dump = writeDump("shared.md");
+		const dump = writeDump("shared.roam");
 		const command = parseImportCommand(["import", dump.path, "-p", "continue"]);
 		if (!command) throw new Error("expected an import command");
 
@@ -66,7 +64,7 @@ describe("roam import", () => {
 	});
 
 	it("refuses to combine an import with another session selection", () => {
-		const dump = writeDump("again.md");
+		const dump = writeDump("again.roam");
 		const command = parseImportCommand(["import", dump.path, "--resume"]);
 		if (!command) throw new Error("expected an import command");
 
