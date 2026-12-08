@@ -1,6 +1,7 @@
 // Extended copy of packages/tui/src/components/editor.ts: typing "/" anywhere in the line (not just at the
 // start) opens slash-command/skill autocompletion. Divergence from upstream, kept minimal:
-// - "/" auto-triggers when it starts a token at the cursor, not only at the start of the message.
+// - "/" auto-triggers when it starts a token at the cursor, not only at the start of the message; it also
+//   re-opens a symbol completion context ("@../") whose list closed on the untypable "@.." query.
 // - Tab routes to slash completion whenever the cursor is in a `/name` token, else forced file completion.
 // - Confirming a mid-text command completion keeps editing; a lone slash command still submits.
 // - isInSlashCommandContext uses the shared token helper; isSlashMenuAllowed/isAtStartOfMessage are gone.
@@ -1259,10 +1260,15 @@ export class Editor implements Component, Focusable {
 		// Check if we should trigger or update autocomplete
 		if (!this.autocompleteState) {
 			// Auto-trigger for "/" opening a slash-command token anywhere in the line ("please run /rev")
+			// or continuing a path mention whose list closed ("@../"); "/" is not a word character, so no
+			// other branch below re-opens it there.
 			if (char === "/") {
 				const currentLine = this.state.lines[this.state.cursorLine] || "";
 				const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
-				if (extractSlashCommandToken(textBeforeCursor) !== null) {
+				if (
+					extractSlashCommandToken(textBeforeCursor) !== null ||
+					this.autocompleteTriggerPattern.test(textBeforeCursor)
+				) {
 					this.tryTriggerAutocomplete();
 				}
 			}
