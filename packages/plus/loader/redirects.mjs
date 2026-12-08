@@ -14,6 +14,11 @@ export const REDIRECTS = new Map([
 	// deep-merged under the profile's settings.json (profile wins), with writes
 	// routed back per key. Only active when ROAM_BASE_AGENT_DIR is set.
 	["packages/coding-agent/src/core/settings-manager.ts", "packages/plus/src/coding-agent/core/settings-manager.ts"],
+	// Local-path package sources are persisted relative to the scope's settings
+	// base, but upstream matches inputs against the manager's cwd only — hosts
+	// that echo the listed source back from another cwd (pi-plus-desktop) could
+	// not remove or update them. The wrapper widens the matching; see its header.
+	["packages/coding-agent/src/core/package-manager.ts", "packages/plus/src/coding-agent/core/package-manager.ts"],
 	// Provider request timeouts: the socket must not cap a request at the
 	// between-bytes idle timeout (undici's headersTimeout is a first-byte budget),
 	// and the dispatcher is armed from SettingsManager.create so embedded hosts
