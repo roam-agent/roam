@@ -77,18 +77,26 @@ export function hubProfileNameFor(agentDir: string): string | undefined {
  * undefined when layering is inactive for it. Resolution order:
  * 1. ROAM_BASE_AGENT_DIR recorded by roam — authoritative, and the only
  *    way to keep an externally chosen base dir that the profile override hid.
+ *    A marker that names a profile dir itself is not a base: the profile would
+ *    get a session store and base settings of its own, so the marker is
+ *    ignored and the fallbacks below apply.
  * 2. Auto-detection: an agent dir that is itself a hub profile dir always
  *    layers, with the base being PI_CODING_AGENT_DIR when it points elsewhere
  *    and the plain default agent dir otherwise. This gives the roam-sdk
  *    (and any process pointed at a profile dir manually) roam's behavior
  *    without the marker env.
+ *
+ * Every profile of an install therefore resolves to one base agent dir, and
+ * with it one session store: no profile ever owns `<profile>/sessions`.
  */
 export function getBaseAgentDir(agentDir?: string): string | undefined {
 	const resolvedAgentDir = resolvePath(agentDir ?? getAgentDir());
 	const envDir = process.env[ENV_BASE_AGENT_DIR];
 	if (envDir) {
 		const base = resolvePath(envDir);
-		return base === resolvedAgentDir ? undefined : base;
+		// A marker naming a profile dir is not a base (see above); one naming the
+		// agent dir itself says only that nothing sits above it.
+		if (!hubProfileNameFor(base) && base !== resolvedAgentDir) return base;
 	}
 	if (!hubProfileNameFor(resolvedAgentDir)) return undefined;
 	const envAgentDir = process.env[ENV_AGENT_DIR];

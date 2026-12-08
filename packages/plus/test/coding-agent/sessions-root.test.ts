@@ -137,6 +137,23 @@ describe("sessions root resolution", () => {
 		expect(getSessionsRootDir()).toBe(path.join(markerBase, "sessions"));
 	});
 
+	it("ignores a base dir marker that names a profile", () => {
+		const workspace = createWorkspace();
+		pinProfile(workspace);
+		// A launch that records the profile itself as the base would hand every
+		// session to `<profile>/sessions`, i.e. a store per profile.
+		process.env[ENV_BASE_AGENT_DIR] = workspace.profileDir;
+
+		expect(getSessionsRootDir()).toBe(path.join(workspace.baseDir, "sessions"));
+
+		// ...and it is not a base for an isolated host either: that host keeps
+		// its own store instead of inheriting the profile's.
+		const hostDir = path.join(workspace.root, "host-agent");
+		process.env[ENV_AGENT_DIR] = hostDir;
+
+		expect(getSessionsRootDir()).toBe(path.join(hostDir, "sessions"));
+	});
+
 	it("lets an explicit session dir win over the profile and the base dir", () => {
 		const workspace = createWorkspace();
 		pinProfile(workspace);

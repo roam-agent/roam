@@ -2,11 +2,26 @@
 // commands; forced (Tab) completion still completes single-segment paths; applyCompletion distinguishes the two.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { CombinedAutocompleteProvider } from "../src/autocomplete.ts";
+
+// @-mention suggestions need fd; without it the provider returns none, so those tests skip.
+function resolveFdPath(): string | null {
+	const command = process.platform === "win32" ? "where" : "which";
+	const result = spawnSync(command, ["fd"], { encoding: "utf-8" });
+	if (result.status !== 0 || !result.stdout) {
+		return null;
+	}
+
+	const firstLine = result.stdout.split(/\r?\n/).find(Boolean);
+	return firstLine ? firstLine.trim() : null;
+}
+
+const fdPath = resolveFdPath();
 
 function makeProvider(commands: { name: string; description?: string }[]): CombinedAutocompleteProvider {
 	const dir = mkdtempSync(join(tmpdir(), "plus-tui-ac-"));
@@ -67,5 +82,47 @@ describe("mid-text slash completion", () => {
 		const provider = makeProvider(COMMANDS);
 		assert.equal(provider.shouldTriggerFileCompletion?.(["please run /rev"], 0, 15), false);
 		assert.equal(provider.shouldTriggerFileCompletion?.(["please run /usr/lo"], 0, 16), true);
+	});
+});
+
+describe("home directory completion", () => {
+	// A bare "~" is a directory, not a fuzzy query: it lists home and narrows within it.
+	test("@~ lists the home directory and @~<name> narrows within it", async (t) => {
+		if (!fdPath) {
+			t.skip("fd is not installed");
+			return;
+		}
+
+		// Pick a visible top-level home entry so the narrowing check has a concrete target.
+		const homeEntry = readdirSync(homedir()).find((name) => !name.startsWith("."));
+		if (!homeEntry) {
+			t.skip("home directory has no visible entries");
+			return;
+		}
+
+		const provider = new CombinedAutocompleteProvider([], mkdtempSync(join(tmpdir(), "plus-tui-home-")), fdPath);
+
+		const all = await provider.getSuggestions(["@~"], 0, 2, { signal: SIGNAL });
+		assert.ok(all, "a bare tilde returns home suggestions");
+		assert.equal(all.prefix, "@~");
+		assert.ok(all.items.length > 0, "home listing is not empty");
+		assert.ok(
+			all.items.every((item) => item.value.startsWith("@~/")),
+			`every suggestion is home-relative: ${all.items.map((item) => item.value).join(", ")}`,
+		);
+
+		const applied = provider.applyCompletion(["@~"], 0, 2, all.items[0], all.prefix);
+		const suffix = all.items[0].label.endsWith("/") ? "" : " ";
+		assert.equal(applied.lines[0], `${all.items[0].value}${suffix}`);
+
+		const narrowed = await provider.getSuggestions([`@~${homeEntry}`], 0, homeEntry.length + 2, {
+			signal: SIGNAL,
+		});
+		assert.ok(narrowed, `"@~${homeEntry}" returns suggestions`);
+		assert.equal(narrowed.prefix, `@~${homeEntry}`);
+		assert.ok(
+			narrowed.items.some((item) => item.value === `@~/${homeEntry}` || item.value === `@~/${homeEntry}/`),
+			`narrowed suggestions include ${homeEntry}: ${narrowed.items.map((item) => item.value).join(", ")}`,
+		);
 	});
 });

@@ -25,6 +25,7 @@
  * the pi-plus-sdk bundle via the redirect table in packages/plus/loader/redirects.mjs.
  */
 export * from "../../../../coding-agent/src/core/package-manager.ts";
+
 import { DefaultPackageManager as UpstreamDefaultPackageManager } from "../../../../coding-agent/src/core/package-manager.ts";
 import type { PackageSource } from "../../../../coding-agent/src/core/settings-manager.ts";
 
@@ -59,5 +60,7 @@ prototype.packageSourcesMatch = function (
 	// Local sources are persisted relative to the scope's settings base, which
 	// need not be this manager's cwd; also match the input when it is resolved
 	// against that base like a settings-stored source.
-	return this.getSourceMatchKeyForSettings(existingSource, scope) === this.getSourceMatchKeyForSettings(inputSource, scope);
+	return (
+		this.getSourceMatchKeyForSettings(existingSource, scope) === this.getSourceMatchKeyForSettings(inputSource, scope)
+	);
 };

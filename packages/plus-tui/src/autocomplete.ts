@@ -624,12 +624,16 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	private resolveScopedFuzzyQuery(rawQuery: string): { baseDir: string; query: string; displayBase: string } | null {
 		const normalizedQuery = toDisplayPath(rawQuery);
 		const slashIndex = normalizedQuery.lastIndexOf("/");
-		if (slashIndex === -1) {
+		// "~" is the home directory itself, so "@~" lists home and "@~doc" narrows
+		// within it, exactly like "@~/" and "@~/doc"; without this a bare tilde is
+		// a fuzzy query that matches nothing.
+		const bareTilde = slashIndex === -1 && normalizedQuery.startsWith("~");
+		if (slashIndex === -1 && !bareTilde) {
 			return null;
 		}
 
-		const displayBase = normalizedQuery.slice(0, slashIndex + 1);
-		const query = normalizedQuery.slice(slashIndex + 1);
+		const displayBase = bareTilde ? "~/" : normalizedQuery.slice(0, slashIndex + 1);
+		const query = bareTilde ? normalizedQuery.slice(1) : normalizedQuery.slice(slashIndex + 1);
 
 		let baseDir: string;
 		if (displayBase.startsWith("~/")) {
@@ -845,7 +849,12 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const fdBaseDir = scopedQuery?.baseDir ?? this.basePath;
 			const fdQuery = scopedQuery?.query ?? query;
 			const baseDirEntries = await this.getBaseDirSuggestions(fdBaseDir, fdQuery, options.signal);
-			const recursiveEntries = await walkDirectoryWithFd(fdBaseDir, this.fdPath, fdQuery, 100, options.signal);
+			// Home is far too large to walk: "@~" and "@~/doc" list and filter home's own entries, like the
+			// desktop @-menu does, instead of scanning the whole tree for a fuzzy match.
+			const recursiveEntries =
+				scopedQuery?.displayBase === "~/"
+					? []
+					: await walkDirectoryWithFd(fdBaseDir, this.fdPath, fdQuery, 100, options.signal);
 			const seenPaths = new Set(baseDirEntries.map((entry) => entry.path));
 			const entries = [
 				...baseDirEntries,
