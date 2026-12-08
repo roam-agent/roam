@@ -13,11 +13,17 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node
 import { isBuiltin } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
+// All path comparisons and lookups in this module are done on posix-normalized
+// absolute paths: esbuild reports forward-slash paths on every platform, while
+// node:path returns backslashes on Windows. Without normalization the exempt-prefix
+// check never matches there and wrappers redirect to themselves (empty `export *`).
+const toPosix = (path) => path.replaceAll("\\", "/");
+
 /** Map packages/<pkg>/src/foo.ts to packages/<pkg>/dist/foo.js, or undefined if not under a package src tree. */
 export function toDistPath(abs) {
-	const match = /^(.+\/packages\/[^/]+)\/src\/(.+)$/.exec(abs);
+	const match = /^(.+\/packages\/[^/]+)\/src\/(.+)$/.exec(toPosix(abs));
 	if (!match) return undefined;
-	return join(match[1], "dist", match[2]).replace(/\.ts$/, ".js");
+	return `${match[1]}/dist/${match[2]}`.replace(/\.ts$/, ".js");
 }
 
 /** Resolve a relative specifier target with extension/index probing; undefined when nothing matches. */
@@ -35,10 +41,11 @@ export function resolveWithExtensions(base) {
 export function buildRedirectMap(repoRoot, redirects) {
 	const redirectByFile = new Map();
 	for (const [upstream, wrapper] of redirects) {
-		const abs = join(repoRoot, upstream);
-		redirectByFile.set(abs, join(repoRoot, wrapper));
+		const abs = toPosix(join(repoRoot, upstream));
+		const target = toPosix(join(repoRoot, wrapper));
+		redirectByFile.set(abs, target);
 		const dist = toDistPath(abs);
-		if (dist) redirectByFile.set(dist, join(repoRoot, wrapper));
+		if (dist) redirectByFile.set(dist, target);
 	}
 	return redirectByFile;
 }
@@ -54,9 +61,11 @@ export function createPlusRedirectPlugin(redirectByFile, exemptPrefixes) {
 		setup(build) {
 			build.onResolve({ filter: /^\.{1,2}\// }, (args) => {
 				if (!args.importer) return undefined;
-				const abs = resolveWithExtensions(resolve(dirname(args.importer), args.path));
-				if (!abs) return undefined;
-				const importerExempt = exemptPrefixes.some((prefix) => args.importer.startsWith(prefix));
+				const resolved = resolveWithExtensions(resolve(dirname(args.importer), args.path));
+				if (!resolved) return undefined;
+				const abs = toPosix(resolved);
+				const importer = toPosix(args.importer);
+				const importerExempt = exemptPrefixes.some((prefix) => importer.startsWith(toPosix(prefix)));
 				if (!importerExempt) {
 					const wrapper = redirectByFile.get(abs);
 					if (wrapper) return { path: wrapper };
