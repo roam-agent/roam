@@ -155,6 +155,7 @@ import {
 	registerRecap,
 	registerSubagent,
 	registerTasks,
+	registerTextComment,
 	registerUserHooks,
 	registerWebSearch,
 } from "../../plus/src/extensions/index.ts";
@@ -187,6 +188,7 @@ export function createPlusSdkExtensionFactories(agentDir?: string): InlineExtens
 		{ name: "roam-hooks", factory: registerUserHooks, hidden: true },
 		{ name: "roam-context-guard", factory: registerContextGuard, hidden: true },
 		{ name: "roam-diagram", factory: registerDiagram, hidden: true },
+		{ name: "roam-text-comment", factory: registerTextComment, hidden: true },
 		{ name: "roam-cd", factory: registerCd, hidden: true },
 		{ name: "roam-init", factory: registerInit, hidden: true },
 		{ name: "roam-web-search", factory: registerWebSearch, hidden: true },

@@ -164,7 +164,7 @@ describe("api entry exports", () => {
 		expect(typeof DefaultResourceLoader).toBe("function");
 	});
 
-	it("registers exactly the twelve non-TUI roam extensions, all hidden", () => {
+	it("registers exactly the thirteen non-TUI roam extensions, all hidden", () => {
 		// InlineExtension is a union (function form or object form); this entry
 		// uses the object form, so narrow before reading name/hidden.
 		const factories = plusSdkExtensionFactories.map((extension) => {
@@ -181,6 +181,7 @@ describe("api entry exports", () => {
 			"roam-hooks",
 			"roam-context-guard",
 			"roam-diagram",
+			"roam-text-comment",
 			"roam-cd",
 			"roam-init",
 			"roam-web-search",
