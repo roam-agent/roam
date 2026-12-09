@@ -71,6 +71,15 @@ await session.prompt("Review this repository");
   like `pi mcp list`; and `loginMcpServer`/`logoutMcpServer`/`listMcpCredentials` run pi's
   OAuth sign-in (browser `openUrl` callback, loopback redirect) and credential management.
   roam disables the TUI `/mcp` commands, so this is the MCP management entry for hosts.
+- Model listing ships as a library (`src/models.ts`): `listAvailableModels({ profile }
+  | { agentDir })` is the data behind `roam --list-models` /
+  `roam --as <profile> --list-models` — it resolves a stored profile exactly like a
+  profile launch (materializing its dir, so the profile's token, `models.json` and
+  `model-input.json` overrides apply) and returns the credential-filtered models
+  pi would offer there. `searchModels(models, search?)` applies the CLI's fuzzy
+  matching and provider/rank/id ordering, and `formatModelList(models, search?)`
+  renders the CLI's table (or its "no models available" guidance) as text, so a
+  host can drive a native picker or reproduce the terminal output.
 - Provider login ships as a library (`src/auth.ts`): `loginProvider(providerId, { agentDir?, interaction?, signal?, method? })`
   runs pi's model-runtime login flow (OAuth login page / API-key setup — the same
   flow `roam profile add <name> -p <provider>` and the `--sign-in` flag on

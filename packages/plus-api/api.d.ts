@@ -738,6 +738,63 @@ export declare function removeProfileDir(name: string): void;
 export declare function syncProfilePackagesToSource(profileDir: string): boolean;
 
 /**
+ * Model availability for a host: the data behind `roam --list-models` and
+ * `roam --as <profile> --list-models`, bundled into api.js
+ * (packages/plus-api/src/models.ts). `listAvailableModels` resolves a stored
+ * profile's dir exactly like a profile launch does (materializing it), then
+ * reports what pi would offer there. The CLI prints a table; this API returns
+ * the models plus `formatModelList`, which renders the CLI's text. The model
+ * shape is declared inline because pi-ai is not a dependency of this package —
+ * keep it in sync with packages/ai/src/types.ts.
+ */
+export interface AvailableModel {
+	id: string;
+	name: string;
+	api: string;
+	provider: string;
+	baseUrl: string;
+	input: readonly ("text" | "image")[];
+	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	headers?: Record<string, string>;
+	/** Place among similar matches in model lists; lower sorts first, unset is 0. */
+	rank?: number;
+	/** Short note model lists show next to the model, such as "preset". */
+	label?: string;
+	type?: "chat";
+	reasoning: boolean;
+	contextWindow: number;
+	maxTokens: number;
+	[key: string]: unknown;
+}
+
+/** Where `listAvailableModels` reads credentials and model config from. */
+export interface ListModelsOptions {
+	/** Stored profile name; its dir is materialized on every call, as
+	 *  `roam --as <profile>` does, so its provider token, models.json and
+	 *  model-input.json overrides all apply. */
+	profile?: string;
+	/** Explicit agent dir; wins over `profile`. Defaults to pi's agent dir. */
+	agentDir?: string;
+	/** Let the model catalog refresh over the network during init. Off by
+	 *  default, as in the CLI. */
+	allowModelNetwork?: boolean;
+	/** Cancels the catalog and availability refresh. */
+	signal?: AbortSignal;
+}
+
+/** Models pi offers for that agent dir or profile: credential-filtered and
+ *  deduplicated, in registry order. */
+export declare function listAvailableModels(options?: ListModelsOptions): Promise<readonly AvailableModel[]>;
+/** Filter and order models as `roam --list-models <search>` does: fuzzy match
+ *  over provider, id and label; sorted by provider, rank, id. Without a search
+ *  the list is only sorted. */
+export declare function searchModels(models: readonly AvailableModel[], search?: string): readonly AvailableModel[];
+/** The text `roam --list-models` prints for these models: a header and one
+ *  aligned row per model, the CLI's guidance when there are no models, or
+ *  `No models matching "<search>"` when only the search comes up empty. */
+export declare function formatModelList(models: readonly AvailableModel[], search?: string): string;
+
+/**
  * Provider login: roam's programmatic provider login bundled into api.js
  * (packages/plus/src/auth/login.ts) — pi's interactive /login equivalent,
  * which roam disables in the TUI. The credential is persisted to

@@ -111,6 +111,7 @@ export {
 	TaskStore,
 } from "../../plus/src/extensions/tasks/store.ts";
 export * from "./auth.ts";
+export * from "./models.ts";
 export * from "./profiles.ts";
 
 import type { DefaultResourceLoaderOptions } from "../../coding-agent/src/core/resource-loader.ts";
