@@ -341,6 +341,71 @@ describe("turn_end: pressure micro-compact", () => {
 	});
 });
 
+describe("turn_end: earlier handlers' boundary drafts survive", () => {
+	// roam-tasks registers before roam-context-guard, so its continuation draft is
+	// already in event.entries when the guard runs. Returning a bare array used to
+	// replace that proposal, and the host then aborted the run with
+	// "turn_end requested continuation without runnable model context".
+	const continuationDraft = {
+		type: "custom_message" as const,
+		customType: "tasks:continue",
+		content: "Continue with the next open task.",
+		display: false,
+	};
+	const turnEndEvent = (entries: unknown[]) => ({ type: "turn_end", entries }) as never;
+
+	function bigResult(id: string, chars = 2000): ProjectedSessionEntry {
+		return entry(id, [
+			{
+				role: "toolResult",
+				toolCallId: `call-${id}`,
+				toolName: "bash",
+				content: [{ type: "text", text: "z".repeat(chars) }],
+				isError: false,
+				timestamp: NOW,
+			} as unknown as AgentMessage,
+		]);
+	}
+
+	it("keeps the continuation draft through a pressure micro-compact", () => {
+		process.env.PI_MICROCOMPACT_KEEP_RECENT = "1";
+		const projection = [bigResult("t1"), bigResult("t2"), bigResult("t3")];
+		const { ctx } = fakeCtx({ projection });
+		const { turnEnd } = captureGuard();
+		const result = turnEnd(turnEndEvent([continuationDraft]), ctx);
+		assert.equal(result?.entries?.length, 3);
+		assert.deepEqual(result?.entries?.[0], continuationDraft);
+		assert.deepEqual(
+			result?.entries?.slice(1).map((e) => e.targetId),
+			["t1", "t2"],
+		);
+	});
+
+	it("keeps the continuation draft through relevance pruning", () => {
+		process.env.PI_PRUNE_TAIL_TURNS = "1";
+		const projection = [
+			entry("oldtext", [userMessage("x".repeat(8000), NOW - 60_000)]),
+			bigResult("t1"),
+			bigResult("t2"),
+			entry("recent", [userMessage("latest question")]),
+		];
+		const { ctx } = fakeCtx({ projection });
+		const { turnEnd } = captureGuard();
+		const result = turnEnd(turnEndEvent([continuationDraft]), ctx);
+		assert.deepEqual(result?.entries, [
+			continuationDraft,
+			{ type: "context_edit", targetId: "oldtext", replacement: null },
+		]);
+	});
+
+	it("tolerates a handler that arrives without entries", () => {
+		const projection = [entry("e1", [toolResultMessage("small output")])];
+		const { ctx } = fakeCtx({ projection });
+		const { turnEnd } = captureGuard();
+		assert.equal(turnEnd({ type: "turn_end" } as never, ctx), undefined);
+	});
+});
+
 describe("message_end: per-message detection (thinking, tool use, response)", () => {
 	it("forces compaction at the tool result, before turn_end, and fires only once per run", () => {
 		process.env.PI_MAX_ACTIVE_MESSAGES = "3";

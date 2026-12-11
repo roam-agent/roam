@@ -157,8 +157,14 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 		}
 	});
 
-	pi.on("turn_end", (_event, ctx) => {
+	pi.on("turn_end", (event, ctx) => {
 		if (isCompactDisabled()) return;
+
+		// Boundary handlers share one proposal: `event.entries` holds the drafts earlier
+		// handlers proposed (the task queue's continuation message, for one). Returning a
+		// bare `entries` array would replace that proposal, so every return below spreads
+		// the prior drafts first — dropping them silently loses the continuation.
+		const priorEntries = event.entries ?? [];
 
 		const projection = ctx.sessionManager.buildSessionProjection();
 
@@ -189,11 +195,14 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 			const clearIds = selectToolResultsToClearUnderPressure(projection.entries, getMicroCompactKeepRecent());
 			if (clearIds.length > 0) {
 				return {
-					entries: clearIds.map((targetId) => ({
-						type: "context_edit" as const,
-						targetId,
-						replacement: { content: [{ type: "text" as const, text: TIME_BASED_MC_CLEARED_MESSAGE }] },
-					})),
+					entries: [
+						...priorEntries,
+						...clearIds.map((targetId) => ({
+							type: "context_edit" as const,
+							targetId,
+							replacement: { content: [{ type: "text" as const, text: TIME_BASED_MC_CLEARED_MESSAGE }] },
+						})),
+					],
 				};
 			}
 		}
@@ -205,7 +214,10 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 		const targets = selectPruneTargets(projection.entries, tokens, threshold, getPruneTailTurns(), Date.now());
 		if (targets.length === 0) return;
 		return {
-			entries: targets.map((targetId) => ({ type: "context_edit" as const, targetId, replacement: null })),
+			entries: [
+				...priorEntries,
+				...targets.map((targetId) => ({ type: "context_edit" as const, targetId, replacement: null })),
+			],
 		};
 	});
 
