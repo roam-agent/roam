@@ -8,7 +8,13 @@
  * A user-started run (the session was idle, so leftover tasks belong to
  * finished or abandoned work) wipes the list first unless a task is still in
  * progress, so each new job starts from a fresh batch; hosts embedding pi (the
- * roam desktop) observe the same wipe through subscribeToTasks.
+ * roam desktop) observe the same wipe through subscribeToTasks. After each
+ * completed response the extension runs one hidden check turn: the model adds,
+ * removes, or re-statuses tasks (and clears a finished list), then the list is
+ * refreshed for the CLI widget and SDK hosts. While open tasks remain, a second
+ * hidden turn starts the next one, so the run keeps working the list to
+ * completion instead of stopping after every response; the user interrupts
+ * with Esc like any other run.
  *
  * Use these to break multi-step work into trackable tasks: create the plan up
  * front, mark tasks in_progress while working on them, and complete them as
@@ -20,7 +26,9 @@ import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
 	ExtensionContext,
+	TurnEndEvent,
 } from "../../../../coding-agent/src/core/extensions/types.ts";
+import { PLAN_APPROVED_CHANNEL } from "../plan/events.ts";
 import { TaskListComponent } from "./component.ts";
 import { formatTaskLine, type Task, TaskStore } from "./store.ts";
 import { TaskCreateParams, TaskGetParams, TaskListParams, TaskUpdateParams } from "./tools.ts";
@@ -46,6 +54,10 @@ export function buildTasksSection(tasks: Task[]): string {
 		"with TaskList. Do not create tasks for trivial single-step requests. Leftover tasks " +
 		"from earlier work are cleared automatically when a new request starts (unless one is " +
 		"still in progress), so start each new job with a fresh batch.\n" +
+		"While tasks remain open the run works the list to completion: after each response it checks the list, " +
+		"then starts the next task (in_progress first, else the first pending task without open blockers) and " +
+		"keeps going without waiting for the user. Do not stop between tasks or ask for confirmation; stop only " +
+		"when every task is completed or only the user can unblock you. The user can interrupt with Esc.\n" +
 		"Available tools:\n" +
 		"- TaskCreate({ subject, description, activeForm?, owner?, async? }) — create a task; subject is a short " +
 		'imperative ("Fix auth bug"), activeForm is the progress display ("Fixing auth bug"), async marks a task ' +
@@ -74,6 +86,101 @@ function storeFor(ctx: ExtensionContext): TaskStore {
 }
 
 /**
+ * Prompt for the hidden post-response check. The model decides what the list
+ * needs: new tasks, removals, status changes, and cleanup once everything is
+ * done. Empty responses are expected when nothing needs adjusting.
+ */
+function buildTaskCheckPrompt(tasks: Task[]): string {
+	return [
+		"Task check. Before the next step, review the task list against the work you just did.",
+		"",
+		"Current tasks:",
+		tasks.map(formatTaskLine).join("\n"),
+		"",
+		"Apply the adjustments that are needed with TaskCreate / TaskUpdate:",
+		"- add tasks for work the response uncovered and still remains",
+		"- delete tasks that are no longer needed",
+		"- set statuses to match reality: in_progress for what you are working on now, completed for finished work",
+		"- if every task is completed and nothing remains, delete the completed tasks so the list starts clean",
+		"If the list already matches reality, do nothing. Do not add commentary: use the task tools only, or answer with an empty message.",
+		"The run continues by itself after this check: do not stop and do not wait for the user.",
+	].join("\n");
+}
+
+/** Stop the queue after this many automatic turns in one run (safety cap). */
+const MAX_CONTINUE_CYCLES = 30;
+
+/** Stop the queue after this many checks in a row that neither used a tool nor changed the list. */
+const MAX_STALLED_CHECKS = 2;
+
+/** The task to run next: an in-progress task first, else the first pending task without open blockers. */
+export function nextRunnableTask(tasks: Task[]): Task | undefined {
+	const byId = new Map(tasks.map((task) => [task.id, task]));
+	const blocked = (task: Task): boolean =>
+		task.blockedBy.some((id) => {
+			const blocker = byId.get(id);
+			return blocker !== undefined && blocker.status !== "completed";
+		});
+	return (
+		tasks.find((task) => task.status === "in_progress" && !blocked(task)) ??
+		tasks.find((task) => task.status === "pending" && !blocked(task))
+	);
+}
+
+interface OpenTask {
+	id: string;
+	status: Task["status"];
+	subject: string;
+}
+
+function openTasksOf(tasks: Task[]): OpenTask[] {
+	return tasks
+		.filter((task) => task.status !== "completed")
+		.map((task) => ({ id: task.id, status: task.status, subject: task.subject }));
+}
+
+/** Field-by-field compare: a check only counts as progress when it changed an open task. */
+function sameOpenTasks(a: OpenTask[], b: OpenTask[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		const other = b[i];
+		if (
+			other === undefined ||
+			a[i].id !== other.id ||
+			a[i].status !== other.status ||
+			a[i].subject !== other.subject
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Prompt for the hidden turn that starts the next task. It names the one task to
+ * do now and the rules that keep the queue moving: no stopping between tasks,
+ * no waiting for confirmation, and a stop only when only the user can unblock.
+ */
+function buildTaskQueuePrompt(tasks: Task[], next: Task): string {
+	return [
+		`Task queue. Continue with the next task: #${next.id} ${next.subject}`,
+		...(next.description ? ["", `What it asks for: ${next.description}`] : []),
+		"",
+		"Current tasks:",
+		tasks.map(formatTaskLine).join("\n"),
+		"",
+		"Rules:",
+		"- mark this task in_progress with TaskUpdate before you start, unless it already is",
+		"- do the work now, end to end, then mark it completed the moment it is done",
+		"- then continue with the next task right away: do not stop, do not ask for confirmation, do not wait for the user",
+		"- if the task turns out to be unnecessary, delete it and continue",
+		"- if new work appears, add it with TaskCreate",
+		"- if only the user can unblock you, say what you need and stop",
+		"The run keeps going automatically until every task is completed; the user can interrupt it at any time.",
+	].join("\n");
+}
+
+/**
  * Push the task list into the pinned widget (above the editor) and the footer
  * status row. Both are no-ops outside the interactive TUI (print/rpc/SDK
  * hosts), so this is safe to call from every mode.
@@ -96,8 +203,18 @@ async function showTaskOverlay(ctx: ExtensionCommandContext | ExtensionContext):
 		ctx.ui.notify(tasks.length === 0 ? "No tasks." : tasks.map((t) => formatTaskLine(t)).join("\n"), "info");
 		return;
 	}
-	await ctx.ui.custom<void>((_tui, theme, _kb, done) => {
-		return new TaskListComponent(tasks, theme, () => done());
+	await ctx.ui.custom<void>((tui, theme, _kb, done) => {
+		// Live overlay: the task check and the queue run repaint it while it is open.
+		let unsubscribe = (): void => {};
+		const component = new TaskListComponent(tasks, theme, () => {
+			unsubscribe();
+			done();
+		});
+		unsubscribe = store.subscribe((next) => {
+			component.setTasks(next);
+			tui.requestRender();
+		});
+		return component;
 	});
 }
 
@@ -113,6 +230,17 @@ export interface RegisterTasksOptions {
 
 export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = {}): void {
 	const { tui = true } = options;
+	// Per-run state for the post-response task check and the task queue.
+	// `phase` names the hidden turn in flight: "checking" while the check prompt
+	// runs, "working" while the queue prompt runs. `checkedForResponse` keeps it
+	// to one check per response, and the counters bound the automatic loop.
+	let phase: "idle" | "checking" | "working" = "idle";
+	let checkedForResponse = false;
+	let approvedThisRun = false;
+	let continueCycles = 0;
+	let stalledChecks = 0;
+	let workedSinceContinue = false;
+	let lastOpenTasks: OpenTask[] = [];
 	// Prompt nudge + current-list recall, mirroring the memory extension.
 	// Stale cleanup: a user-started run means the session was idle, so any
 	// leftover list belongs to finished or abandoned work — wipe it unless a
@@ -120,6 +248,13 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 	// continue). Custom triggerTurn runs (mid-run compaction resume) never
 	// clear, and the section below is built from the post-cleanup list.
 	pi.on("before_agent_start", async (event, ctx) => {
+		phase = "idle";
+		checkedForResponse = false;
+		approvedThisRun = false;
+		continueCycles = 0;
+		stalledChecks = 0;
+		workedSinceContinue = false;
+		lastOpenTasks = [];
 		const store = storeFor(ctx);
 		if (event.messageType === "user") {
 			const tasks = await store.list();
@@ -128,6 +263,130 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 			}
 		}
 		event.systemPromptOptions.sections[TASKS_SECTION_NAME] = buildTasksSection(await store.list());
+	});
+
+	pi.events.on(PLAN_APPROVED_CHANNEL, () => {
+		approvedThisRun = true;
+	});
+
+	/**
+	 * Runs after a check turn: re-reads the list, then starts the next task or
+	 * stops the queue. Returns the hidden queue turn (`continue: true`) while
+	 * open work remains, so the run never settles between tasks.
+	 */
+	async function continueTaskQueue(
+		event: TurnEndEvent,
+		ctx: ExtensionContext,
+		store: TaskStore,
+	): Promise<{ entries: TurnEndEvent["entries"]; continue: true } | undefined> {
+		const tasks = await store.list();
+		const next = nextRunnableTask(tasks);
+		const open = tasks.filter((task) => task.status !== "completed");
+		const snapshot = openTasksOf(tasks);
+		// Progress means the check changed the open list or the queue turn did real
+		// work; a model that only answers without tools and without list changes
+		// gets two checks before the queue stops instead of looping forever.
+		const stalled = !workedSinceContinue && sameOpenTasks(snapshot, lastOpenTasks);
+		lastOpenTasks = snapshot;
+		workedSinceContinue = false;
+		stalledChecks = stalled ? stalledChecks + 1 : 0;
+		checkedForResponse = false;
+
+		if (open.length === 0) return undefined;
+		if (!next) {
+			ctx.ui.notify("Task queue paused: every open task is blocked by another open task.", "warning");
+			return undefined;
+		}
+		if (stalledChecks >= MAX_STALLED_CHECKS) {
+			ctx.ui.notify(
+				`Task queue paused: no progress after ${MAX_STALLED_CHECKS} checks. Send a message to continue.`,
+				"warning",
+			);
+			return undefined;
+		}
+		if (continueCycles >= MAX_CONTINUE_CYCLES) {
+			ctx.ui.notify(
+				`Task queue paused after ${MAX_CONTINUE_CYCLES} automatic turns. Send a message to continue.`,
+				"warning",
+			);
+			return undefined;
+		}
+		continueCycles++;
+		phase = "working";
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "custom_message",
+					customType: "tasks:continue",
+					content: buildTaskQueuePrompt(tasks, next),
+					display: false,
+				},
+			],
+			continue: true,
+		};
+	}
+
+	// Post-response loop: at the final answer of a turn, check the list (add,
+	// remove, re-status, clean up), then start the next open task. Both steps are
+	// hidden continuation turns in the same run; a run only settles when nothing
+	// open remains, the user interrupts, or a guard stops it.
+	pi.on("turn_end", async (event, ctx) => {
+		const store = storeFor(ctx);
+		if (event.outcome !== "completed") {
+			phase = "idle";
+			return;
+		}
+		if (phase === "checking") {
+			// The check turn is still applying task tools.
+			if (event.toolResults.length > 0) return;
+			phase = "idle";
+			// Refresh right after the check so the CLI widget and SDK hosts
+			// (roam desktop) repaint, then hand out the next task.
+			await store.refresh();
+			return continueTaskQueue(event, ctx, store);
+		}
+		if (phase === "working") {
+			if (event.toolResults.length > 0) {
+				workedSinceContinue = true;
+				return;
+			}
+			phase = "idle";
+		} else if (event.toolResults.length > 0) {
+			return;
+		}
+		// Final answer of a user-started run or of a queue turn: check first.
+		if (checkedForResponse) return;
+		const tasks = await store.list();
+		if (tasks.length === 0 && !approvedThisRun) return;
+		checkedForResponse = true;
+		approvedThisRun = false;
+		phase = "checking";
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "custom_message",
+					customType: "tasks:check",
+					content:
+						tasks.length > 0
+							? buildTaskCheckPrompt(tasks)
+							: "Task check. The approved plan has no task list yet. Create it now: call TaskCreate once per implementation step in the approved plan (subject = the step, description = what to do and why), mark the task you are working on in_progress, then continue. Do not add commentary.",
+					display: false,
+				},
+			],
+			continue: true,
+		};
+	});
+
+	// An interrupted run (Esc) or one that ends inside a hidden turn resets the
+	// queue; the refresh drops whatever the last turn left for the UI, and the
+	// next user message starts a fresh cycle.
+	pi.on("agent_end", async (_event, ctx) => {
+		const pending = phase !== "idle";
+		phase = "idle";
+		checkedForResponse = false;
+		if (pending) await storeFor(ctx).refresh();
 	});
 
 	// Pinned task widget above the editor: subscribe to the session's list and

@@ -207,6 +207,7 @@ describe("api entry exports", () => {
 			registerCommand: (name: string) => commands.push(name),
 			registerShortcut: (shortcut: string) => shortcuts.push(shortcut),
 			on: () => {},
+			events: { on: () => () => {}, emit: () => {} },
 		};
 		entry.factory(pi as unknown as ExtensionAPI);
 		expect(commands).toEqual(["tasks"]);

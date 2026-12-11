@@ -280,19 +280,32 @@ export class TaskStore {
 	private notify(): void {
 		if (this.listeners.size === 0) return;
 		void this.list().then(
-			(tasks) => {
-				for (const listener of [...this.listeners]) {
-					try {
-						listener(tasks);
-					} catch {
-						/* listener errors must not break task operations */
-					}
-				}
-			},
+			(tasks) => this.fanOut(tasks),
 			() => {
 				/* a failed re-read skips this notification round */
 			},
 		);
+	}
+
+	private fanOut(tasks: Task[]): void {
+		for (const listener of [...this.listeners]) {
+			try {
+				listener(tasks);
+			} catch {
+				/* listener errors must not break task operations */
+			}
+		}
+	}
+
+	/**
+	 * Re-read the list and notify subscribers even when this process made no
+	 * mutation: the refresh hook hosts call after a task check.
+	 */
+	refresh(): Promise<Task[]> {
+		return this.list().then((tasks) => {
+			this.fanOut(tasks);
+			return tasks;
+		});
 	}
 
 	/**
@@ -355,4 +368,14 @@ export function subscribeToTasks(listId: string, listener: TaskListListener): ()
 		/* the initial snapshot is best-effort; mutations still notify later */
 	});
 	return store.subscribe(listener);
+}
+
+/**
+ * Refresh a list's subscribers: re-read the files and fan out the current
+ * list. The tasks extension calls this after a post-response task check so
+ * the CLI widget and SDK hosts (roam desktop) repaint; hosts may also call it
+ * when the list may have changed outside the store's mutation path.
+ */
+export function refreshTasks(listId: string): Promise<Task[]> {
+	return TaskStore.forList(listId).refresh();
 }

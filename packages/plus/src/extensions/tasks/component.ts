@@ -92,4 +92,10 @@ export class TaskListComponent {
 		this.cachedWidth = undefined;
 		this.cachedLines = undefined;
 	}
+
+	/** Replace the rendered list and drop the render cache (live refresh). */
+	setTasks(tasks: Task[]): void {
+		this.tasks = tasks;
+		this.invalidate();
+	}
 }

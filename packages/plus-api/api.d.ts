@@ -867,6 +867,71 @@ export declare function loginProvider(providerId: string, options?: LoginProvide
 export declare function createTerminalAuthInteraction(): AuthInteraction;
 
 // ---------------------------------------------------------------------------
+// task lists — file-backed per-session lists shared by the task tools, the CLI
+// widget and SDK hosts (roam desktop). Re-exported from
+// packages/plus/src/extensions/tasks/store.ts.
+// ---------------------------------------------------------------------------
+
+export type TaskStatus = "pending" | "in_progress" | "completed";
+
+export interface Task {
+	id: string;
+	subject: string;
+	description: string;
+	activeForm?: string;
+	owner?: string;
+	async?: boolean;
+	status: TaskStatus;
+	blocks: string[];
+	blockedBy: string[];
+	metadata?: Record<string, unknown>;
+}
+
+export interface TaskCreateInput {
+	subject: string;
+	description: string;
+	activeForm?: string;
+	owner?: string;
+	async?: boolean;
+}
+
+export interface TaskUpdateInput {
+	subject?: string;
+	description?: string;
+	activeForm?: string;
+	owner?: string;
+	async?: boolean;
+	status?: TaskStatus | "deleted";
+	addBlocks?: string[];
+	addBlockedBy?: string[];
+}
+
+export type TaskUpdateResult =
+	| { task: Omit<Task, "status"> & { status: TaskStatus | "deleted" }; updatedFields: string[] }
+	| { error: string };
+
+/** Listener notified with the full post-mutation task list. */
+export type TaskListListener = (tasks: Task[]) => void;
+
+export declare class TaskStore {
+	static forList(listId: string): TaskStore;
+	static forDir(listDir: string): TaskStore;
+	create(input: TaskCreateInput): Promise<Task>;
+	update(id: string, input: TaskUpdateInput): Promise<TaskUpdateResult>;
+	get(id: string): Promise<Task | null>;
+	clear(): Promise<number>;
+	list(): Promise<Task[]>;
+	/** Re-read the list and notify subscribers even when this process made no mutation. */
+	refresh(): Promise<Task[]>;
+	subscribe(listener: TaskListListener): () => void;
+}
+
+/** Subscribe to a list: an initial snapshot (best effort) and every mutation. */
+export declare function subscribeToTasks(listId: string, listener: TaskListListener): () => void;
+/** Re-read the list and fan it out to subscribers; hosts call this to refresh the UI. */
+export declare function refreshTasks(listId: string): Promise<Task[]>;
+
+// ---------------------------------------------------------------------------
 // roam settings store — the `roam` block of the base agent
 // ~/.pi/agent/settings.json (resolved through the hub-profile layering, so CLI
 // and embedded hosts share exactly one store). Auto-compaction threshold

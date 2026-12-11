@@ -104,6 +104,7 @@ export {
 	subscribeToRecapFailures,
 } from "../../plus/src/extensions/recap/events.ts";
 export {
+	refreshTasks,
 	subscribeToTasks,
 	type Task,
 	type TaskListListener,

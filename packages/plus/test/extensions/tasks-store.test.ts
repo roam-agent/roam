@@ -303,6 +303,17 @@ describe("subscribeToTasks", () => {
 	});
 });
 
+describe("refresh", () => {
+	it("re-reads the list and notifies subscribers without a mutation", async () => {
+		await store.create({ subject: "A", description: "a" });
+		const notifications: string[][] = [];
+		const unsubscribe = store.subscribe((list) => notifications.push(list.map((task) => task.subject)));
+		await store.refresh();
+		unsubscribe();
+		assert.deepEqual(notifications, [["A"]]);
+	});
+});
+
 describe("TaskStore.forList agent dir", () => {
 	it("uses the base agent dir when a profile layer is active", async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-tasks-base-"));

@@ -37,6 +37,7 @@ import { Text } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext } from "../../../../coding-agent/src/core/extensions/types.ts";
 import type { PermissionMode, PermissionModeState } from "../permissions/index.ts";
 import { PLAN_ENTRY_TYPE, PlanEntryComponent, type PlanEntryData } from "./entry.ts";
+import { PLAN_APPROVED_CHANNEL } from "./events.ts";
 import { PLAN_REVIEW_CHOICES, type PlanReviewDialogChoice, PlanReviewPromptComponent } from "./review-prompt.ts";
 
 export type { PlanReviewDialogChoice };
@@ -382,6 +383,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 
 			if (choice === "approve") {
 				deactivate(permissionMode);
+				pi.events.emit(PLAN_APPROVED_CHANNEL, undefined);
 				const modeNote =
 					permissionMode === "acceptEdits"
 						? ' The user chose "approve & auto-accept edits": permission mode is now acceptEdits — file edits run without asking; shell and other tools still ask first.'
@@ -397,9 +399,9 @@ export function registerPlan(pi: ExtensionAPI): void {
 							text:
 								"User has approved your plan. Plan mode is now OFF and you have full tool access." +
 								modeNote +
-								" Implement the approved plan exactly as written:\n\n" +
+								" Before implementing, create the task list from the plan: call TaskCreate once per implementation step in the plan's Tasks section (subject = the step, description = what to do and why), then mark the first task in progress. Keep the task list in step with the work as you go. Then implement the approved plan exactly as written:\n\n" +
 								plan +
-								"\n\nBegin implementation now.",
+								"\n\nCreate the tasks now, then begin implementation.",
 						},
 					],
 					details: undefined,

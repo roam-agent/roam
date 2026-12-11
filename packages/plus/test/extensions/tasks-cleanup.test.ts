@@ -35,6 +35,7 @@ function captureHandler(): BeforeAgentStartHandler {
 		on: (event: string, fn: BeforeAgentStartHandler) => {
 			if (event === "before_agent_start") handler = fn;
 		},
+		events: { on: () => () => {}, emit: () => {} },
 	};
 	registerTasks(pi as unknown as ExtensionAPI);
 	if (!handler) throw new Error("before_agent_start handler was not registered");

@@ -32,6 +32,7 @@ function capture(options?: { tui?: boolean }): Captured {
 		},
 		registerShortcut: (shortcut: string) => captured.shortcuts.push(shortcut),
 		on: (event: string) => captured.events.push(event),
+		events: { on: () => () => {}, emit: () => {} },
 	};
 	registerTasks(pi as unknown as ExtensionAPI, options);
 	return captured;
