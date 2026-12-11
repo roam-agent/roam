@@ -126,3 +126,47 @@ describe("home directory completion", () => {
 		);
 	});
 });
+
+describe("absolute root completion", () => {
+	// An absolute mention is the filesystem root, not a fuzzy query over the whole tree:
+	// "@/" lists root's own entries and "@/<name>" narrows within it.
+	test("@/ lists the filesystem root and @/<name> narrows within it", async (t) => {
+		if (!fdPath) {
+			t.skip("fd is not installed");
+			return;
+		}
+
+		const rootEntry = readdirSync("/", { withFileTypes: true })
+			.map((entry) => entry.name)
+			.filter((name) => !name.startsWith("."))
+			.sort()[0];
+		if (!rootEntry) {
+			t.skip("filesystem root has no visible entries");
+			return;
+		}
+
+		const provider = new CombinedAutocompleteProvider([], mkdtempSync(join(tmpdir(), "plus-tui-root-")), fdPath);
+
+		const all = await provider.getSuggestions(["@/"], 0, 2, { signal: SIGNAL });
+		assert.ok(all, "a bare @/ returns root suggestions");
+		assert.equal(all.prefix, "@/");
+		assert.ok(all.items.length > 0, "root listing is not empty");
+		assert.ok(
+			all.items.every((item) => item.value.startsWith("@/")),
+			`every suggestion is absolute: ${all.items.map((item) => item.value).join(", ")}`,
+		);
+		// Only root's own children: a recursive walk from / adds /usr/..., /opt/... entries.
+		assert.ok(
+			all.items.every((item) => (item.description ?? "").split("/").filter(Boolean).length === 1),
+			`every suggestion is a direct child of the root: ${all.items.map((item) => item.description).join(", ")}`,
+		);
+
+		const narrowed = await provider.getSuggestions([`@/${rootEntry}`], 0, rootEntry.length + 2, { signal: SIGNAL });
+		assert.ok(narrowed, `"@/${rootEntry}" returns suggestions`);
+		assert.equal(narrowed.prefix, `@/${rootEntry}`);
+		assert.ok(
+			narrowed.items.some((item) => item.value === `@/${rootEntry}` || item.value === `@/${rootEntry}/`),
+			`narrowed suggestions include ${rootEntry}: ${narrowed.items.map((item) => item.value).join(", ")}`,
+		);
+	});
+});

@@ -849,10 +849,11 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const fdBaseDir = scopedQuery?.baseDir ?? this.basePath;
 			const fdQuery = scopedQuery?.query ?? query;
 			const baseDirEntries = await this.getBaseDirSuggestions(fdBaseDir, fdQuery, options.signal);
-			// Home is far too large to walk: "@~" and "@~/doc" list and filter home's own entries, like the
-			// desktop @-menu does, instead of scanning the whole tree for a fuzzy match.
+			// Home and the filesystem root are far too large to walk: "@~" and "@~/doc" (and the
+			// same for "@/") list and filter that directory's own entries, like the desktop @-menu
+			// does, instead of scanning the whole tree for a fuzzy match.
 			const recursiveEntries =
-				scopedQuery?.displayBase === "~/"
+				scopedQuery?.displayBase === "~/" || scopedQuery?.displayBase === "/"
 					? []
 					: await walkDirectoryWithFd(fdBaseDir, this.fdPath, fdQuery, 100, options.signal);
 			const seenPaths = new Set(baseDirEntries.map((entry) => entry.path));
