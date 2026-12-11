@@ -14,7 +14,11 @@
  * refreshed for the CLI widget and SDK hosts. While open tasks remain, a second
  * hidden turn starts the next one, so the run keeps working the list to
  * completion instead of stopping after every response; the user interrupts
- * with Esc like any other run.
+ * with Esc like any other run. The check only runs at a final answer, so a long
+ * stretch of tool rounds could leave a task in_progress for its whole duration:
+ * every few rounds that touched no task, a short hidden reminder carries the
+ * current list back so statuses are corrected while the work happens, not
+ * batched at the end.
  *
  * Use these to break multi-step work into trackable tasks: create the plan up
  * front, mark tasks in_progress while working on them, and complete them as
@@ -49,7 +53,8 @@ export function buildTasksSection(tasks: Task[]): string {
 		"with TaskCreate up front (typically 2-5 tasks covering the whole job). When creating a batch, decide " +
 		"which tasks are independent of each other and can run in parallel (e.g. fanned out to sub-agents) and " +
 		"mark those with async: true. Mark a task " +
-		"in_progress when you start it and completed immediately when it finishes. Use " +
+		"in_progress when you start it and completed immediately when it finishes (in the same round as the " +
+		"work, never batched at the end). Use " +
 		"TaskUpdate for corrections and blocks/blockedBy when order matters; check state " +
 		"with TaskList. Do not create tasks for trivial single-step requests. Leftover tasks " +
 		"from earlier work are cleared automatically when a new request starts (unless one is " +
@@ -109,6 +114,18 @@ function buildTaskCheckPrompt(tasks: Task[]): string {
 
 /** Stop the queue after this many automatic turns in one run (safety cap). */
 const MAX_CONTINUE_CYCLES = 30;
+
+/**
+ * Tool rounds that may pass without touching the list before a status reminder
+ * rides the next round. The post-response check only runs at a final answer, so
+ * without this a single long working turn can hold one task in_progress for
+ * hundreds of rounds while the rest of the list never moves. Three rounds keeps
+ * the list no further than a step or two behind the work.
+ */
+const ROUNDS_PER_STATUS_REMINDER = 3;
+
+/** Tool calls that change the list; a round with one of these resets the reminder counter. */
+const TASK_MUTATION_TOOLS = new Set(["TaskCreate", "TaskUpdate"]);
 
 /** Stop the queue after this many checks in a row that neither used a tool nor changed the list. */
 const MAX_STALLED_CHECKS = 2;
@@ -181,6 +198,27 @@ function buildTaskQueuePrompt(tasks: Task[], next: Task): string {
 }
 
 /**
+ * Prompt for the hidden reminder that rides a tool round when the list has not
+ * been touched for a while: the check turn only runs at a final answer, so a
+ * long working turn would otherwise keep one task in_progress from first tool
+ * call to last and leave the rest of the list untouched until the run settles.
+ */
+function buildStatusReminder(tasks: Task[], rounds: number): string {
+	const current = tasks.find((task) => task.status === "in_progress");
+	return [
+		`Task status reminder: ${rounds} tool rounds since the last task update.`,
+		"",
+		"Current tasks:",
+		tasks.map(formatTaskLine).join("\n"),
+		"",
+		current
+			? `If the work you just did finished #${current.id} ${current.subject}, mark it completed now, and mark the task you are starting in_progress — in this round, before the next step.`
+			: "Mark the task you are working on in_progress, and mark each task completed the moment its work is done — in this round, before the next step.",
+		"Update statuses where the work happens; never batch them to the end of the run.",
+	].join("\n");
+}
+
+/**
  * Push the task list into the pinned widget (above the editor) and the footer
  * status row. Both are no-ops outside the interactive TUI (print/rpc/SDK
  * hosts), so this is safe to call from every mode.
@@ -241,6 +279,9 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 	let stalledChecks = 0;
 	let workedSinceContinue = false;
 	let lastOpenTasks: OpenTask[] = [];
+	// Tool rounds since the last TaskCreate/TaskUpdate, so a long working turn
+	// gets a status reminder instead of holding stale statuses until the check.
+	let roundsWithoutTaskMutation = 0;
 	// Prompt nudge + current-list recall, mirroring the memory extension.
 	// Stale cleanup: a user-started run means the session was idle, so any
 	// leftover list belongs to finished or abandoned work — wipe it unless a
@@ -255,6 +296,7 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 		stalledChecks = 0;
 		workedSinceContinue = false;
 		lastOpenTasks = [];
+		roundsWithoutTaskMutation = 0;
 		const store = storeFor(ctx);
 		if (event.messageType === "user") {
 			const tasks = await store.list();
@@ -335,26 +377,46 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 		const store = storeFor(ctx);
 		if (event.outcome !== "completed") {
 			phase = "idle";
+			roundsWithoutTaskMutation = 0;
+			return;
+		}
+		if (event.toolResults.length > 0) {
+			// A working round (the model called tools) keeps the run going by itself,
+			// so nothing here ends the turn — but the check only runs at a final
+			// answer, so a long stretch of tool work would leave the list stale the
+			// whole time. Count the rounds that left the list alone and carry a short
+			// reminder into the next one instead of waiting for the run to settle.
+			const touched = event.toolResults.some((result) => TASK_MUTATION_TOOLS.has(result.toolName ?? ""));
+			roundsWithoutTaskMutation = touched ? 0 : roundsWithoutTaskMutation + 1;
+			if (phase === "working") workedSinceContinue = true;
+			const rounds = roundsWithoutTaskMutation;
+			if (phase !== "checking" && rounds >= ROUNDS_PER_STATUS_REMINDER) {
+				const tasks = await store.list();
+				roundsWithoutTaskMutation = 0;
+				if (tasks.some((task) => task.status !== "completed")) {
+					return {
+						entries: [
+							...event.entries,
+							{
+								type: "custom_message",
+								customType: "tasks:status",
+								content: buildStatusReminder(tasks, rounds),
+								display: false,
+							},
+						],
+					};
+				}
+			}
 			return;
 		}
 		if (phase === "checking") {
-			// The check turn is still applying task tools.
-			if (event.toolResults.length > 0) return;
 			phase = "idle";
 			// Refresh right after the check so the CLI widget and SDK hosts
 			// (roam desktop) repaint, then hand out the next task.
 			await store.refresh();
 			return continueTaskQueue(event, ctx, store);
 		}
-		if (phase === "working") {
-			if (event.toolResults.length > 0) {
-				workedSinceContinue = true;
-				return;
-			}
-			phase = "idle";
-		} else if (event.toolResults.length > 0) {
-			return;
-		}
+		if (phase === "working") phase = "idle";
 		// Final answer of a user-started run or of a queue turn: check first.
 		if (checkedForResponse) return;
 		const tasks = await store.list();
