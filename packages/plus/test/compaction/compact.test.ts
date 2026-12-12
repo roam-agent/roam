@@ -252,6 +252,48 @@ describe("compact", () => {
 		assert.deepEqual((result.details as { readFiles: string[] }).readFiles, [...readFiles].sort());
 	});
 
+	it("replaces a file over the per-file token cap with CC's reference note, consuming a slot", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
+		const smallFile = join(dir, "small.ts");
+		writeFileSync(smallFile, "export const small = 1;\n");
+		// Over CC's POST_COMPACT_MAX_TOKENS_PER_FILE (5000 tokens ~ 20000 chars).
+		const bigFile = join(dir, "big.ts");
+		const bigBody = `${Array.from({ length: 900 }, (_, i) => `export const line${i} = ${i};`).join("\n")}\n`;
+		writeFileSync(bigFile, `// BIG_HEAD\n${bigBody}// BIG_TAIL\n`);
+		assert.ok(bigBody.length > 20_000);
+
+		const prep = preparation({
+			messagesToSummarize: [
+				userMessage("first request"),
+				assistantReadCall(smallFile, 1_700_000_000_000),
+				assistantReadCall(bigFile, 1_700_000_001_000),
+				assistantMessage("done"),
+			],
+			fileOps: { read: new Set([smallFile, bigFile]), written: new Set(), edited: new Set() },
+		});
+		const result = await compact(
+			prep,
+			MODEL,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], []),
+		);
+
+		// CC's compact_file_reference: the path, never a partial excerpt.
+		assert.ok(result.summary.includes(`### \`${bigFile}\``));
+		assert.ok(result.summary.includes(`Note: ${bigFile} was read before the last conversation was summarized`));
+		assert.ok(result.summary.includes("Use the read tool if you need to access it."));
+		assert.ok(!result.summary.includes("BIG_HEAD"), "no head slice of an over-cap file");
+		assert.ok(!result.summary.includes("BIG_TAIL"));
+		assert.ok(!result.summary.includes("… [truncated]"), "no truncation marker: the file is referenced, not cut");
+		// The reference still consumes one of the 5 restore slots.
+		assert.ok(result.summary.includes(`### \`${smallFile}\``));
+		assert.ok(result.summary.includes("export const small = 1;"));
+	});
+
 	it("counts nested (codemode) read calls toward re-injection and skips files later modified", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
 		const nestedFile = join(dir, "nested.ts");

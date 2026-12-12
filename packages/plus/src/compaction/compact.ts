@@ -56,7 +56,9 @@ import { markNoReasoning } from "../reasoning/effort.ts";
 import { formatCompactSummary, getCompactPrompt } from "./prompt.ts";
 
 const MAX_PTL_RETRIES = 3;
-const POST_COMPACT_TOKEN_BUDGET = 50_000;
+// CC's POST_COMPACT_MAX_TOKENS_PER_FILE. 5 files x 20k chars (25k tokens) stays
+// below CC's POST_COMPACT_TOKEN_BUDGET of 50k, so only the per-file cap binds and
+// the total budget needs no accounting of its own.
 const TOKENS_PER_FILE_CAP = 5_000;
 // CC's POST_COMPACT_MAX_FILES_TO_RESTORE (services/compact/compact.ts): at most
 // the 5 most-recently-read files are re-injected, newest first.
@@ -473,32 +475,36 @@ function collectReadFilesByRecency(messages: readonly AgentMessage[], exclude: R
 /**
  * Re-inject the read files into the summary text, matching CC's post-compact
  * attachments: the newest 5 files (CC's POST_COMPACT_MAX_FILES_TO_RESTORE),
- * ~5k tokens per file, 50k total. Skipped files (binary, unreadable) do not
- * consume a slot. Unlike CC, files already visible in the kept tail may be
+ * ~5k tokens per file (its POST_COMPACT_MAX_TOKENS_PER_FILE). Skipped files
+ * (binary, unreadable) do not consume a slot. A file over the per-file cap is
+ * not cut down to a fragment: CC's generateFileAttachment answers
+ * MaxFileReadTokenExceededError in compact mode with a path-only reference
+ * (compact_file_reference), never partial content, so the slot carries the
+ * reference note instead of an excerpt that looks complete but is not (a head
+ * slice also drops the tail silently, which is exactly what a model cannot
+ * detect). Unlike CC, files already visible in the kept tail may be
  * re-injected: compact() only receives the summarized messages, so it cannot
  * diff against what survived the cut.
  */
 function buildRecentFilesSection(candidates: string[]): string {
 	if (candidates.length === 0) return "";
 
-	let totalChars = 0;
-	let injected = 0;
-	const maxTotalChars = POST_COMPACT_TOKEN_BUDGET * CHARS_PER_TOKEN;
+	let slots = 0;
+	const perFileCap = TOKENS_PER_FILE_CAP * CHARS_PER_TOKEN;
 	const sections: string[] = [];
 
 	for (const file of candidates) {
-		if (injected >= POST_COMPACT_MAX_FILES_TO_RESTORE) break;
-		const remaining = maxTotalChars - totalChars;
-		const perFileCap = Math.min(TOKENS_PER_FILE_CAP * CHARS_PER_TOKEN, remaining);
-		if (perFileCap <= 0) break;
+		if (slots >= POST_COMPACT_MAX_FILES_TO_RESTORE) break;
 		try {
 			const buffer = readFileSync(file);
 			if (!isTextContent(file, buffer)) continue;
 			const content = buffer.toString("utf8");
-			const excerpt = content.length > perFileCap ? `${content.slice(0, perFileCap)}\n… [truncated]` : content;
-			totalChars += excerpt.length;
-			injected++;
-			sections.push(`### \`${file}\`\n\n\`\`\`\n${excerpt}\n\`\`\``);
+			slots++;
+			sections.push(
+				content.length > perFileCap
+					? `### \`${file}\`\n\n${tooLargeFileNote(file)}`
+					: `### \`${file}\`\n\n\`\`\`\n${content}\n\`\`\``,
+			);
 		} catch {
 			// Unreadable file (deleted, permission): skip, matching CC's tolerant restore.
 		}
@@ -506,6 +512,14 @@ function buildRecentFilesSection(candidates: string[]): string {
 
 	if (sections.length === 0) return "";
 	return `\n\n## Recently Read Files (post-compact context)\n\n${sections.join("\n\n")}`;
+}
+
+/** CC's compact_file_reference wording, adapted to pi's tool name. */
+function tooLargeFileNote(file: string): string {
+	return (
+		`Note: ${file} was read before the last conversation was summarized, but the contents are ` +
+		"too large to include. Use the read tool if you need to access it."
+	);
 }
 
 /**
