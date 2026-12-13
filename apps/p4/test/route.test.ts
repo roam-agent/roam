@@ -1,14 +1,19 @@
-// The page's address (`src/api/v1/route.ts`): `routeOf` reads home with its app and its piece after `-`, `/me`, a
-// target at its full path of workspace ids in a face (Settings, an app, a view, nothing named) with its piece after
-// `-` (a Settings face carrying a choice marked stray), and nothing else (both `?app=` and `?view=` anywhere, a
-// person's or group's Settings face, a reserved segment out of place, a home piece without `-`);
-// `targetPath` and `homePath` write them back, so every address round-trips (a view's or an app's id as it is in the
-// query, `:` as it is in a segment); a malformed escape is no address; the reserved segments are the base's.
+// The page's address (`src/api/v1/web/route.ts`): `routeOf` reads home with its app (`?app=`) and its piece after `-`,
+// `/me`, a target at its full path of workspace ids in a face (Settings, an app, a view, nothing named) with its piece
+// after `-` (a Settings face carrying a choice marked stray), and nothing else (both `?app=` and `?view=` anywhere, a
+// person's or group's Settings face, a reserved segment out of place, a home piece without `-`); an old `?pick=` is
+// no choice (another query);
+// an arrival address (`/at/w/<ws>…`: a target by its ids alone, in a face, with `?from=` or a choice, and its piece),
+// only in the forms a link writes (one choice at most, `from` bare or with Settings, never with a piece; a Settings face
+// with no other choice; none for a person or a group); `targetPath`, `atPath` and `homePath` write them back, so every
+// address round-trips (a view's or an app's id as it is in the query, `:` as it is in a segment); a malformed escape is
+// no address; the reserved segments are the base's.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ids } from "@earendil-works/p4/v1/testing";
-import { homePath, RESERVED_SEGMENTS, type Route, routeOf, targetPath, VIEW_ID } from "../src/api/v1/route.ts";
+import { homePath, type Route } from "@earendil-works/p4/v1/web";
+import { atPath, RESERVED_SEGMENTS, routeOf, targetPath, VIEW_ID } from "../src/api/v1/web/route.ts";
 
 /** `route`'s address, as the formatters write it. */
 function pathOf(route: Route): string {
@@ -19,6 +24,8 @@ function pathOf(route: Route): string {
 			return "/me";
 		case "target":
 			return targetPath(route.path, route.target, route.face, route.piece);
+		case "at":
+			return atPath(route);
 		case "unknown":
 			return "";
 	}
@@ -27,16 +34,18 @@ function pathOf(route: Route): string {
 describe("routeOf", () => {
 	it("reads home with the app `?app=` names and its piece after `-`", () => {
 		assert.deepEqual(routeOf("/"), { kind: "home", app: undefined, piece: [] });
-		assert.deepEqual(routeOf("/?app=pi.admin.app"), {
+		assert.deepEqual(routeOf("/?app=acme.board.app"), {
 			kind: "home",
-			app: "pi.admin.app",
+			app: { kind: "app", app: "acme.board.app" },
 			piece: [],
 		});
-		assert.deepEqual(routeOf("/-/w.coding~v.notes.notes/n1?app=pi.admin.app"), {
+		assert.deepEqual(routeOf("/-/w.coding~v.notes.notes/n1?app=acme.board.app"), {
 			kind: "home",
-			app: "pi.admin.app",
+			app: { kind: "app", app: "acme.board.app" },
 			piece: ["w.coding~v.notes.notes", "n1"],
 		});
+		// The switcher's old sticky pick is gone: `?pick=` names nothing, and the page resolves what draws.
+		assert.deepEqual(routeOf("/-/x?pick=pi.coding.app"), { kind: "home", app: undefined, piece: ["x"] });
 	});
 
 	it("reads a home piece without `-`, /me with more and a bare /w as no address", () => {
@@ -63,6 +72,9 @@ describe("routeOf", () => {
 			piece: [],
 			stray: false,
 		});
+		assert.deepEqual((routeOf("/w/pi/f?pick=pi.coding.app") as Extract<Route, { kind: "target" }>).face, {
+			kind: "none",
+		});
 		assert.deepEqual((routeOf("/w/pi/f") as Extract<Route, { kind: "target" }>).face, { kind: "none" });
 		assert.equal((routeOf("/w/pi/f/p/leo") as Extract<Route, { kind: "target" }>).target.kind, "person");
 		assert.equal((routeOf("/w/pi/f/g/kids") as Extract<Route, { kind: "target" }>).target.kind, "group");
@@ -79,7 +91,9 @@ describe("routeOf", () => {
 		});
 		const stray = routeOf("/w/pi/f/t/n/settings/-/x?app=a") as Extract<Route, { kind: "target" }>;
 		assert.deepEqual([stray.face, stray.piece, stray.stray], [{ kind: "settings" }, ["x"], true]);
+		assert.equal((routeOf("/w/pi/f/settings?view=a") as Extract<Route, { kind: "target" }>).stray, true);
 		// Only `?app=` and `?view=` are a choice: another query is no stray choice (Opus, round 1, N1).
+		assert.equal((routeOf("/w/pi/f/settings?pick=a") as Extract<Route, { kind: "target" }>).stray, false);
 		assert.equal((routeOf("/w/pi/f/settings?utm=x") as Extract<Route, { kind: "target" }>).stray, false);
 		assert.equal((routeOf("/w/pi/f?view=v") as Extract<Route, { kind: "target" }>).stray, false);
 	});
@@ -87,7 +101,8 @@ describe("routeOf", () => {
 	// Astra, round 1, should 6: home and /me read both as well.
 	it("reads both `?app=` and `?view=` anywhere, and a reserved segment out of place, as no address", () => {
 		for (const at of ["/w/pi/f", "/", "/-/x", "/me"]) {
-			assert.deepEqual(routeOf(`${at}?app=a&view=b`), { kind: "unknown" }, at);
+			for (const query of ["app=a&view=b", "view=b&app=a"])
+				assert.deepEqual(routeOf(`${at}?${query}`), { kind: "unknown" }, `${at}?${query}`);
 		}
 		assert.deepEqual(routeOf("/w/t/x"), { kind: "unknown" });
 		assert.deepEqual(routeOf("/w/pi/t"), { kind: "unknown" });
@@ -124,6 +139,65 @@ describe("routeOf", () => {
 		assert.equal(parsed.kind === "target" && parsed.stray, true, "a malformed choice on Settings is stray");
 	});
 
+	it("reads an arrival address: a target by its ids, its face, `?from=` or a choice, and its piece", () => {
+		assert.deepEqual(routeOf("/at/w/s1?from=pi.coding.app"), {
+			kind: "at",
+			target: { kind: "workspace", workspace: "s1" },
+			face: { kind: "none" },
+			from: "pi.coding.app",
+			piece: [],
+		});
+		assert.deepEqual(routeOf("/at/w/s1/t/n1/settings?from=acme.herd.app"), {
+			kind: "at",
+			target: { kind: "thing", workspace: "s1", thing: "n1" },
+			face: { kind: "settings" },
+			from: "acme.herd.app",
+			piece: [],
+		});
+		assert.deepEqual(routeOf("/at/w/s1/-/~space/tasks?app=acme.herd.app"), {
+			kind: "at",
+			target: { kind: "workspace", workspace: "s1" },
+			face: { kind: "app", app: "acme.herd.app" },
+			from: undefined,
+			piece: ["~space", "tasks"],
+		});
+		assert.deepEqual(routeOf("/at/w/s1/p/leo?view=pi.things.person"), {
+			kind: "at",
+			target: { kind: "person", workspace: "s1", person: "leo" },
+			face: { kind: "view", view: "pi.things.person" },
+			from: undefined,
+			piece: [],
+		});
+		assert.deepEqual(routeOf("/at/w/s1/g/ops"), {
+			kind: "at",
+			target: { kind: "group", workspace: "s1", group: "ops" },
+			face: { kind: "none" },
+			from: undefined,
+			piece: [],
+		});
+	});
+
+	it("reads an arrival address no link writes as no address", () => {
+		for (const path of [
+			"/at",
+			"/at/w",
+			"/at/s1",
+			"/at/w/t",
+			"/at/w/s1/x",
+			"/at/w/s1/t",
+			"/at/w/s1?from=a.b&app=c.d",
+			"/at/w/s1?from=a.b&view=c.d",
+			"/at/w/s1?app=a.b&view=c.d",
+			"/at/w/s1/-/x?from=a.b",
+			"/at/w/s1/settings?app=a.b",
+			"/at/w/s1/settings?view=a.b",
+			"/at/w/s1/p/leo/settings",
+			"/at/w/s1/g/ops/settings",
+		]) {
+			assert.deepEqual(routeOf(path), { kind: "unknown" }, path);
+		}
+	});
+
 	it("reads a malformed escape as no address", () => {
 		assert.deepEqual(routeOf("/w/%E0%A4%A"), { kind: "unknown" });
 	});
@@ -131,10 +205,10 @@ describe("routeOf", () => {
 	it("round-trips every address the formatters write, ids with any characters", () => {
 		for (const path of [
 			"/",
-			"/?app=pi.admin.app",
-			"/-/w.coding~v.pi.notes.notes?app=pi.admin.app",
+			"/?app=acme.board.app",
+			"/-/w.coding~v.pi.notes.notes?app=acme.board.app",
 			"/me",
-			"/w/pi?app=pi.admin.app",
+			"/w/pi?app=acme.board.app",
 			"/w/pi/coding/p3/deploy-fix?app=pi.coding.app",
 			"/w/pi/coding/p3/deploy-fix/-/checklist/item-4?app=pi.coding.app",
 			"/w/pi/f/settings",
@@ -143,6 +217,14 @@ describe("routeOf", () => {
 			"/w/pi/f/p/leo?view=test.person",
 			"/w/pi/a%2Fb/x%20y?view=test.app",
 			"/w/pi/f/-/a:b/c%40d",
+			"/at/w/s1?from=pi.coding.app",
+			"/at/w/s1/settings?from=pi.coding.app",
+			"/at/w/s1/t/n1/settings",
+			"/at/w/s1/-/inside?app=acme.herd.app",
+			"/at/w/s1?app=acme.herd.app",
+			"/at/w/s1/t/n1/-/a:b?view=pi.notes.notes",
+			"/at/w/s1/p/leo",
+			"/at/w/a%2Fb",
 		]) {
 			assert.equal(pathOf(routeOf(path)), path, path);
 		}

@@ -48,7 +48,7 @@ import {
  */
 export type RunnerRuntime = Pick<
 	ServerRuntime,
-	"dataDir" | "worker" | "workerIdleMs" | "workerScripts" | "workerReported"
+	"dataDir" | "cacheDir" | "worker" | "workerIdleMs" | "workerScripts" | "workerReported"
 > & {
 	readonly store: Pick<ChordStore, "settled">;
 	readonly sessions: Pick<RouteHandle<typeof Session>, "suspend" | "retry" | "recover">;
@@ -71,7 +71,7 @@ type WorkerRuns =
  * answers, or one queued after it).
  */
 type ReloadReply =
-	| Extract<FromWorker, { readonly kind: "reloaded" | "reload_failed" }>
+	| Extract<FromWorker, { readonly kind: "reloaded" | "reload_failed" | "ending" }>
 	| { readonly kind: "unsent"; readonly error: Error }
 	| { readonly kind: "exited" };
 
@@ -132,7 +132,7 @@ export class WorkerProcess {
 		// `fork` hands its options to `spawn`, which takes `windowsHide`; Node's types leave it out of `ForkOptions`.
 		const options: ForkOptions & Pick<SpawnOptions, "windowsHide"> = {
 			execArgv: [...runtime.worker.execArgv],
-			env: { ...process.env, NODE_COMPILE_CACHE: join(runtime.dataDir, "cache", "node") },
+			env: { ...process.env, NODE_COMPILE_CACHE: join(runtime.cacheDir, "node") },
 			detached: true,
 			windowsHide: true,
 			serialization: "advanced",
@@ -303,6 +303,8 @@ export class WorkerProcess {
 				return { kind: "failed", host, error: uncrossed(reply.error) };
 			case "unsent":
 				return { kind: "failed", host, error: reply.error };
+			case "ending":
+				return { kind: "stopped", host };
 			case "exited":
 				return this.#exit?.kind === "crash"
 					? {
@@ -349,6 +351,10 @@ export class WorkerProcess {
 				return;
 			case "reload_failed":
 				this.#runs = { kind: "said", runs: message.runs };
+				this.#reloaded?.(message);
+				return;
+			case "ending":
+				// It takes no reload while it ends: the rollout goes on, its session's next worker runs the new code.
 				this.#reloaded?.(message);
 		}
 	}

@@ -1,44 +1,49 @@
 // The backup plugin's page side (`web.tsx`, `backup-settings.tsx`) in a browser on the real store, at the phone's and
 // the desktop's widths, light and dark: the owner opens the backup thing's Settings (its Settings part in the generic
 // Settings view, as any app's settings screen embeds it; a fixed thing of Pi, so no Remove or Delete), turns the Pi's
-// backup on, picks This device and a folder and saves it; a folder that does not open is refused with why, the choice
-// kept; the counts by state show, and a state folds open its sessions, each by its name. Skipped without
-// `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
+// backup on, picks a folder of This device in the folder picker (Browse… and Use), the pick saved at once; a folder
+// that does not open (gone between the listing and the pick) is refused with why, nothing chosen; the counts by state
+// show, a state folds open its sessions, each by its name; Clear chooses nowhere. Read only (seen from a place below
+// Pi), the same rows with nothing to change. Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
-	BackupKind,
 	BACKGROUND_CONTEXT as context,
 	epochNow,
 	type KindName,
 	sessionOf,
 	type ThingId,
-	ThisDevice,
 	until,
 } from "@earendil-works/p4/v1";
+import { ThisDevice } from "@earendil-works/p4/v1/environments";
 import { OneThing } from "@earendil-works/p4/v1/server";
-import { BROWSER_SKIP, ids, SHOTS } from "@earendil-works/p4/v1/testing";
-import { eventually, within } from "../../../test/until.ts";
-import { ThingsStore } from "../../things/contract.server.ts";
-import { BY } from "../../things/test/kind-server.ts";
-import { LOOKS, type PageWorld, pageWorld } from "../../things/test/page-world.ts";
-import { SessionBackup } from "../contract.ts";
+import {
+	BROWSER_SKIP,
+	DESKTOP,
+	ids,
+	type PageWorld,
+	PHONE,
+	pageWorld,
+	SHOTS,
+	thingsStore,
+	within,
+} from "@earendil-works/p4/v1/testing";
+import { LOOKS, THINGS_PROBE } from "../../../test/page-tools.ts";
+import { BY } from "../../../test/things/kind-server.ts";
+import { eventually } from "../../../test/until.ts";
+import { BackupKind } from "../contract.ts";
+import { SessionBackup } from "../own.ts";
 import { BackupStore } from "../store.ts";
 
-/**
- * A script setting input `selector`'s value to `value` as typing would: through the element's own value setter, then
- * an input event (what React hears).
- */
-function setValue(selector: string, value: string): string {
-	return `(() => {
-		const input = document.querySelector(${JSON.stringify(selector)});
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(value)});
-		input.dispatchEvent(new Event("input", { bubbles: true }));
-	})()`;
+/** The where-backups-go row's picker. */
+const PICKER = "[data-backup-target] [data-sessions-location]";
+
+/** An expression for `Browser.wait`: the folder picker shows the listing of `path`, drawn. */
+function listed(path: string): string {
+	return `document.querySelector('[data-files-picker-at=${JSON.stringify(path)}] [data-files-rows]') !== null`;
 }
 
 /** The one thing of `kind` in `w`'s Pi, once made. */
@@ -51,8 +56,9 @@ describe("the backup plugin's page side", { skip: BROWSER_SKIP }, () => {
 	for (const { viewport, colorScheme } of LOOKS) {
 		const look = `${viewport.phone ? "phone" : "desktop"}, ${colorScheme}`;
 		it(`the owner turns backup on and chooses a folder in its Settings (${look})`, async () => {
-			const w = await pageWorld({ as: "owner", viewport, colorScheme });
-			const folder = await mkdtemp(join(tmpdir(), "p4-backup-web-"));
+			const w = await pageWorld({ plugins: [THINGS_PROBE], as: "owner", viewport, colorScheme });
+			const { browser } = w.page;
+			const folder = join(w.page.server.home, "backups");
 			try {
 				const [backup, device] = [await one(w, BackupKind.name), await one(w, ThisDevice.name)];
 				const store = await w.page.server.host.get(BackupStore, {}, context);
@@ -63,23 +69,34 @@ describe("the backup plugin's page side", { skip: BROWSER_SKIP }, () => {
 				assert.equal(await w.gone("[data-things-delete]"), true);
 				await w.page.browser.click("[data-backup-enabled]");
 				await until(store.enabled, (on) => on, within("backup on", context));
-				await w.page.browser.click("[data-backup-machine]");
-				await w.shows(`[data-backup-machine-item="${device}"]`);
-				await w.page.browser.click(`[data-backup-machine-item="${device}"]`);
-				// A folder that is not there (the test's folder without its last character): refused with why, nothing
-				// chosen.
-				await w.page.browser.type("[data-backup-path]", folder.slice(0, -1));
-				await w.page.browser.click("[data-backup-save]");
+				assert.equal(
+					await browser.evaluate(`document.querySelector(${JSON.stringify(PICKER)}).textContent`),
+					"Choose",
+				);
+				// A folder gone between its listing and the pick: refused with why, nothing chosen.
+				await mkdir(folder);
+				await browser.click(PICKER);
+				await browser.click("[data-sessions-location-browse]");
+				await browser.wait(listed(w.page.server.home));
+				await browser.click('[data-files-entry="backups"]');
+				await browser.wait(listed(folder));
+				await rm(folder, { recursive: true });
+				await browser.click("[data-files-use]");
 				await w.shows("[data-backup-settings] [role=alert]");
 				assert.equal(store.target.value, null);
-				// The field set to the test's folder as typing would (React hears the input event), saved.
-				await w.page.browser.evaluate(setValue("[data-backup-path]", folder));
-				await w.page.browser.click("[data-backup-save]");
+				// The folder there again, picked the same way: saved at once.
+				await mkdir(folder);
+				await browser.click(PICKER);
+				await browser.click("[data-sessions-location-browse]");
+				await browser.wait(listed(w.page.server.home));
+				await browser.click('[data-files-entry="backups"]');
+				await browser.wait(listed(folder));
+				await browser.click("[data-files-use]");
 				const chosen = await until(store.target, (target) => target !== null, within("the target", context));
 				assert.deepEqual(chosen?.settings, { machine: device, path: folder });
 				// A session backed up: its fold opens on its name, read through the session's own hold.
 				const session = await w.page.server.host.root(async (ctx) => {
-					const things = await ctx.get(ThingsStore, {});
+					const things = await thingsStore(w.page.server.host, ctx);
 					const input = { model: null, location: null };
 					return sessionOf(
 						await things.makeWorkspace(
@@ -104,7 +121,7 @@ describe("the backup plugin's page side", { skip: BROWSER_SKIP }, () => {
 					{ principal: { kind: "worker", session } },
 				);
 				await w.page.browser.wait(`document.querySelector('[data-backup-count="synced"]')?.textContent === "1"`);
-				await w.page.browser.click('[data-backup-state="synced"] button');
+				await w.page.browser.click('[data-backup-state="synced"]');
 				const row = `document.querySelector('[data-backup-session="${session}"]')`;
 				await w.page.browser.wait(`${row}?.textContent?.includes("Tax notes") === true`);
 				// The server store's own backup synced (its first flush after the place was saved): the shot shows it.
@@ -112,14 +129,51 @@ describe("the backup plugin's page side", { skip: BROWSER_SKIP }, () => {
 					`document.querySelector("[data-backup-server]")?.textContent === ${JSON.stringify("Backed up")}`,
 				);
 				await w.page.browser.screenshot(join(SHOTS, `backup-settings-${look.replace(", ", "-")}.png`));
-				// The refusal goes with the next good save.
+				assert.equal(
+					await browser.evaluate(`document.querySelector(${JSON.stringify(PICKER)}).textContent`),
+					"~/backups · This device",
+				);
+				// The refusal goes with the next good pick.
 				await eventually(
 					() => w.gone("[data-backup-settings] [role=alert]"),
 					(gone) => gone,
 				);
+				// Back closes the sessions' sheet; Clear chooses nowhere.
+				await browser.back();
+				await browser.wait(`document.querySelector('[data-backup-session="${session}"]') === null`);
+				await browser.click("[data-backup-clear]");
+				await until(store.target, (target) => target === null, within("no target", context));
+				await browser.wait(`document.querySelector(${JSON.stringify(PICKER)})?.textContent === "Choose"`);
+				assert.deepEqual(browser.errors, []);
 			} finally {
 				await w.close();
-				await rm(folder, { recursive: true, force: true });
+			}
+		});
+	}
+});
+
+describe("the backup thing's Settings part read only", { skip: BROWSER_SKIP }, () => {
+	for (const viewport of [DESKTOP, PHONE]) {
+		it(`shows the owner its rows with nothing to change (${viewport.phone ? "phone" : "desktop"})`, async () => {
+			const w = await pageWorld({ plugins: [THINGS_PROBE], as: "owner", viewport });
+			try {
+				const backup = await one(w, BackupKind.name);
+				// Team, a place below Pi: the backup comes down from Pi, its part read only here.
+				await w.probe("settings-part-read-only", { t: backup });
+				await w.shows("[data-backup-settings] [data-sessions-location-words]");
+				assert.equal(
+					await w.page.browser.evaluate(
+						`document.querySelector("[data-backup-enabled]")?.hasAttribute("data-disabled") === true`,
+					),
+					true,
+					"the switch read only",
+				);
+				for (const absent of [PICKER, "[data-backup-radius]", "[data-backup-clear]"])
+					assert.equal(await w.gone(absent), true, absent);
+				await w.shows('[data-backup-state="synced"]');
+				assert.deepEqual(w.page.browser.errors, []);
+			} finally {
+				await w.close();
 			}
 		});
 	}

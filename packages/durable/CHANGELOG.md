@@ -4,6 +4,37 @@
 
 ### Added
 
+- Code mode parks while its script waits on nothing but parked nested calls (a call a gate holds for a person's answer, a call that sleeps on a signal; by the call's `pi.live` slot, `sleeping` or `waiting`): the VM stops, no outcome is written, and the call waits on those calls' tasks (policy `any`), so `wake()` is inactive and the process may exit. A wake replays the script from its journal and reattaches its calls by key; calls that ended while no VM ran are delivered first, in the order they ended (`endedAt`, then call ID). A script with `timeout_ms` parks beside a `pi.codemode.deadline` task, installed by `createCodemodeExtension()`, which ends it at its original deadline and is disarmed when the call decides its outcome; with only the code mode tool installed, a timed script does not park ([#12026](https://github.com/earendil-works/pi/issues/12026))
+
+### Changed
+
+- A code mode script whose deadline passed while it did not run ends with "Script timed out: its deadline passed while it was not running." (was "... while it was interrupted."), followed by the calls it made, as a failed script lists them, and its `details` list them too (they were empty)
+
+### Fixed
+
+- Fixed the `read`, `edit` and `write` tools dropping a leading `@` from paths, so `@types/global.d.ts` resolved to `types/global.d.ts` ([#12758](https://github.com/earendil-works/pi/issues/12758))
+
+## [1.10.0] - 2026-12-11
+
+### Added
+
+- Pending namespaces: `ToolNamespace.pending` marks a namespace whose tools may still arrive (an MCP server connecting), and `Extension.namespaces` declares namespaces besides an extension's own and its tools'. Code mode lists a pending namespace without tools as connecting and lets a script call `<namespace>__<tool>` before it is registered, through `executeTool()`'s new `namespace` option (`NestedCallOptions`): the name resolves among the namespace's tools, also spelled otherwise, and the call runs, and hooks see it, under the tool's name; while the namespace is pending the call waits for the tool, a minute at most, then fails `tool_unavailable` saying whether the namespace is still connecting or has no such tool. `pi.tool` is version 5. `NestedToolExecutionResult.structured` says whether a nested result's `structuredOutput` is the tool's value
+
+## [1.9.1] - 2026-12-10
+
+### Added
+
+- Optional `FileSystem.openFileSearch` (`FileSearch`, `FileSearchOptions`, `FileSearchResult`): a fuzzy search below a directory whose walk runs in the background while queries rank what it found so far, for completion
+- A tool may declare its own code-mode namespace (`ToolRegistration.namespace`), over its extension's: one extension can group its tools in several namespaces, such as one per MCP server
+
+### Changed
+
+- An untagged prompt section's (`tag: false`) key may be any non-empty text, such as a file's path; only a tagged section's key, which becomes its tag, must match `^[a-z][a-z0-9_-]*$`. An empty key is refused
+
+## [1.9.0] - 2026-12-09
+
+### Added
+
 - Code mode scripts can call `api(...)`: a namespace's signatures (an index of its tools when large), tools by name in any spelling (`github`, `mcp__github__get_me`, `github.get_me`), or a search (`{ query, namespace? }`), as compact TypeScript. Discovery globals are answered by pi-codemode's `discover()`, and the copy of the coding agent's ranker is gone
 - `discoveryCatalog(agent)` from `@earendil-works/pi-durable/codemode`: what `api()` answers from for an agent, so a subagent tool can start a child with the APIs its task needs (`discover(discoveryCatalog(parent), "api", namespaces)`, example 21)
 

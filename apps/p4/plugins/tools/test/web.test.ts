@@ -4,21 +4,21 @@
 // read-only (`readOnly`, a level's screen showing a thing from above) even the owner can't switch. The make form
 // (Override here at Team, of Pi's with bash off): it starts from Pi's switches, bash off, the rest on; write switched
 // off too, Make: the thing made has both off, also when the place went quiet while the sheet was open (the form keeps
-// what it read); all on when the source can't be read from the start; made from "+ New"'s list, starting from Pi's
+// what it read); all on when the source can't be read from the start; made from the add sheet's list, starting from Pi's
 // (bash off), write switched off in its form. Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
-import { BROWSER_SKIP, DESKTOP, ids, PHONE } from "@earendil-works/p4/v1/testing";
+import { BROWSER_SKIP, DESKTOP, ids, PHONE, pageWorld } from "@earendil-works/p4/v1/testing";
 import {
 	gatedFrames,
 	gateFrames,
-	pageWorld,
 	recordAttribute,
 	recordFrames,
 	releaseFrames,
-} from "../../things/test/page-world.ts";
+	THINGS_PROBE,
+} from "../../../test/page-tools.ts";
 import { CodingToolsKind } from "../contract.ts";
 import { CodingToolsStore } from "../server.ts";
 import { seeded, stored, switchesShown } from "./tools-page.ts";
@@ -28,7 +28,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 		const look = viewport.phone ? "phone" : "desktop";
 
 		it(`an Editor of Pi switches bash off at once (${look})`, async () => {
-			const w = await pageWorld({ viewport });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
 			try {
 				const tools = await seeded(w);
 				await w.role(w.party, "editor", { workspace: w.pi });
@@ -51,7 +51,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 		});
 
 		it(`a flip keeps another person's flip of another switch made meanwhile (${look})`, async () => {
-			const w = await pageWorld({ viewport });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
 			try {
 				const tools = await seeded(w);
 				await w.role(w.party, "editor", { workspace: w.pi });
@@ -79,7 +79,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 		});
 
 		it(`shown read-only, the owner sees the switches and can't switch them (${look})`, async () => {
-			const w = await pageWorld({ as: "owner", viewport });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], as: "owner", viewport });
 			try {
 				await w.probe("settings-part-read-only", { w: w.pi, t: await seeded(w) });
 				await switchesShown(w, false);
@@ -90,8 +90,8 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 			}
 		});
 
-		it(`"+ New" starts coding tools from Pi's (bash off) and makes them with what its form switched off (${look})`, async () => {
-			const w = await pageWorld({ viewport });
+		it(`the add sheet starts coding tools from Pi's (bash off) and makes them with what its form switched off (${look})`, async () => {
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
 			try {
 				const store = await w.page.server.host.get(CodingToolsStore, {}, context);
 				await store.set({ codingTools: await seeded(w), disabled: ["bash"] }, context);
@@ -101,7 +101,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 				await switchesShown(w, true, ["bash"]);
 				await w.page.browser.click('[data-tools-switch="write"]');
 				await w.shows('[data-tools-switch="write"][data-unchecked]');
-				await w.page.browser.click("[data-tools-make-next]");
+				await w.page.browser.click("[data-things-make-go]");
 				await w.page.browser.wait(`document.querySelector("[data-added]").textContent !== ""`);
 				const made = await w.page.browser.text("[data-added]");
 				assert.deepEqual(
@@ -117,7 +117,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 		});
 
 		it(`the make form starts from the switches of the coding tools it overrides, and hands its own on (${look})`, async () => {
-			const w = await pageWorld({ viewport });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
 			try {
 				const pi = await seeded(w);
 				const store = await w.page.server.host.get(CodingToolsStore, {}, context);
@@ -127,7 +127,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 				await switchesShown(w, true, ["bash"]);
 				await w.page.browser.click('[data-tools-switch="write"]');
 				await w.shows('[data-tools-switch="write"][data-unchecked]');
-				await w.page.browser.click("[data-tools-make-next]");
+				await w.page.browser.click("[data-things-make-go]");
 				await w.page.browser.wait(`document.querySelector("[data-added]").textContent !== ""`);
 				const made = await w.page.browser.text("[data-added]");
 				// The switches are written by its making, before the commit that made it.
@@ -145,7 +145,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 
 		// Astra, prefill review: the place going quiet while the sheet is open took the form away.
 		it(`the make form keeps what it read once its source can't be read any more (${look})`, async () => {
-			const w = await pageWorld({ viewport });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
 			try {
 				const pi = await seeded(w);
 				const store = await w.page.server.host.get(CodingToolsStore, {}, context);
@@ -159,11 +159,11 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 				// The page's hold of Pi's coding tools is denied now.
 				await w.page.browser.wait(`document.querySelector('[data-tools-override-source="denied"]') !== null`);
 				assert.equal(
-					await w.page.browser.evaluate(`document.querySelector("[data-tools-make-next]") !== null`),
+					await w.page.browser.evaluate(`document.querySelector("[data-tools-switches]") !== null`),
 					true,
 					"the form kept once its source stopped answering",
 				);
-				await w.page.browser.click("[data-tools-make-next]");
+				await w.page.browser.click("[data-things-make-go]");
 				await w.page.browser.wait(`document.querySelector("[data-added]").textContent !== ""`);
 				const made = await w.page.browser.text("[data-added]");
 				assert.deepEqual(
@@ -180,7 +180,7 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 
 		// roles-1503, 4a review: a refused source left the sheet blank.
 		it(`the make form starts all on when the thing it overrides can't be read from the start, and Make works (${look})`, async () => {
-			const w = await pageWorld({ viewport });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
 			try {
 				const pi = await seeded(w);
 				const store = await w.page.server.host.get(CodingToolsStore, {}, context);
@@ -190,12 +190,12 @@ describe("the coding tools' page side", { skip: BROWSER_SKIP }, () => {
 				await w.probe("add-override", { kind: CodingToolsKind.name, t: pi });
 				await w.page.browser.wait(`document.querySelector('[data-tools-override-source="denied"]') !== null`);
 				assert.equal(
-					await w.page.browser.evaluate(`document.querySelector("[data-tools-make-next]") !== null`),
+					await w.page.browser.evaluate(`document.querySelector("[data-tools-switches]") !== null`),
 					true,
 					"the form shown though its source is refused",
 				);
 				await switchesShown(w, true);
-				await w.page.browser.click("[data-tools-make-next]");
+				await w.page.browser.click("[data-things-make-go]");
 				await w.page.browser.wait(`document.querySelector("[data-added]").textContent !== ""`);
 				const made = await w.page.browser.text("[data-added]");
 				assert.deepEqual(await stored(w, ids.thing(made, CodingToolsKind)), [], "made all on");

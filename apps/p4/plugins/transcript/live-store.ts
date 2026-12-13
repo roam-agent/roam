@@ -39,8 +39,11 @@ export type LiveSlices = {
 	readonly nested: ReadonlyMap<string, readonly LiveNestedSlot[]>;
 };
 
-/** A slice's key: one of the whole slices, or one call's slot or nested slots. */
-export type SliceKey = Exclude<keyof LiveSlices, "slots" | "nested"> | `slot:${string}` | `nested:${string}`;
+/**
+ * A slice's key: one of the whole slices (`slots` and `nested` change at every frame a call's output does: for what
+ * follows every call, such as the calls ending), or one call's slot or nested slots.
+ */
+export type SliceKey = keyof LiveSlices | `slot:${string}` | `nested:${string}`;
 
 /** Runs `flush` at the next frame; the returned function cancels it. */
 export type Schedule = (flush: () => void) => () => void;
@@ -103,7 +106,7 @@ export class LiveStore {
 			nested: nestedTools === undefined ? NO_NESTED : nestedOf(nestedTools, before.nested),
 		};
 		this.#next = next;
-		for (const key of ["answer", "busy", "failure", "compactions", "queued"] as const) {
+		for (const key of ["answer", "busy", "failure", "compactions", "queued", "slots", "nested"] as const) {
 			if (next[key] !== before[key]) this.#dirty.add(key);
 		}
 		markChanged(before.slots, next.slots, "slot:", this.#dirty);
@@ -171,7 +174,10 @@ function slotsOf(tools: readonly LiveSlot[], before: ReadonlyMap<string, LiveSlo
 	return new Map(tools.map((slot) => [slot.callId, slot]));
 }
 
-/** The nested slots by the calling call's id, each group kept as it was when none of its slots changed. */
+/**
+ * The nested slots by the calling call's id, each group kept as it was when none of its slots changed, and `before`
+ * itself when every group was.
+ */
 function nestedOf(
 	slots: readonly LiveNestedSlot[],
 	before: ReadonlyMap<string, readonly LiveNestedSlot[]>,
@@ -183,11 +189,15 @@ function nestedOf(
 		else group.push(slot);
 	}
 	const kept = new Map<string, readonly LiveNestedSlot[]>();
+	let same = grouped.size === before.size;
 	for (const [parent, group] of grouped) {
 		const old = before.get(parent);
-		kept.set(parent, old !== undefined && sameItems(old, group) ? old : group);
+		const groupKept = old !== undefined && sameItems(old, group) ? old : group;
+		if (groupKept !== old) same = false;
+		kept.set(parent, groupKept);
 	}
-	return kept;
+	// Every group kept: the map before itself, so the `nested` slice is unchanged (no listener hears of it).
+	return same ? before : kept;
 }
 
 /** Marks `prefix + id` dirty for every id whose value differs between `before` and `next`. */

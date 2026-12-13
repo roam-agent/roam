@@ -1,13 +1,24 @@
 // What a transcript's rows share, given once per transcript (a stable value, so no row re-renders when the transcript
-// does): the conversation's model (its live slices and its feed), where it is, the open activities' toggle, the
-// tracker of answers on screen and the host's quote (when it quotes into a composer); and the hook a row reads one
-// live slice with (it re-renders at the frames that change that slice alone).
+// does): the conversation's model (its live slices and its feed), where it is, the tracker of answers on screen, the
+// texts' reveals, the waiting lines an answer takes the place of, the host's quote (when it quotes into a composer),
+// its model pick (when it opens its composer's model picker), the feed's `withdraw` (with Send: the reader's own queued
+// messages are taken back through it), the handle of its picture viewer and its pictures' bytes; and the hook a row
+// reads one live slice with (it re-renders at the frames that change that slice alone), or one part of one
+// (`useLiveSelection`: it re-renders only when the part it selects changes), and a call's status (`useCallStatus`: a
+// settled call's is its result's, following nothing live).
 
-import type { ConversationKey, SessionId } from "@earendil-works/p4/v1";
-import { createContext, useContext, useSyncExternalStore } from "react";
-import type { Quote } from "./contract.web.ts";
+import type { ImageViewerHandle, ImageViewerItem } from "@earendil-works/elanor-react";
+import type { Context, SessionId } from "@earendil-works/p4/v1";
+import type { ConversationKey } from "@earendil-works/p4/v1/harness";
+import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import { callStatus } from "./cards.ts";
+import type { CallStatus, Quote } from "./contract.web.ts";
 import type { ConversationModel } from "./conversation-model.ts";
+import type { WaitingLines } from "./in-place.ts";
 import type { SliceKey, SliceOf } from "./live-store.ts";
+import type { PictureUrls } from "./picture-urls.ts";
+import type { Reveals } from "./reveals.ts";
+import type { CallRef } from "./rows.ts";
 import type { ShownTracker } from "./shown.ts";
 
 /** A transcript's shared parts (see the file's head). */
@@ -15,11 +26,21 @@ export type TranscriptShared = {
 	readonly model: ConversationModel;
 	readonly session: SessionId;
 	readonly conversation: ConversationKey;
-	/** Opens or closes the activity of `key`. */
-	readonly toggle: (key: string, open: boolean) => void;
 	readonly shown: ShownTracker;
+	/** The reveals of the texts written while the transcript shows. */
+	readonly reveals: Reveals;
+	/** The run's lines on screen that wait for a first step, which an answer may take the place of. */
+	readonly waiting: WaitingLines;
 	/** Quotes into the host's composer (`TranscriptProps.onQuote`); none when the host gave none. */
 	readonly quote: ((quote: Quote) => void) | undefined;
+	/** Opens the host's model picker (`TranscriptProps.onPickModel`); none when the host gave none. */
+	readonly pickModel: (() => void) | undefined;
+	/** Takes back the reader's own queued message `item` (the feed's `withdraw`); none without Send. */
+	readonly withdraw: ((item: number, context: Context) => Promise<"withdrawn" | "gone">) | undefined;
+	/** Opens the transcript's picture viewer: a press on a picture of its rows. */
+	readonly pictures: ImageViewerHandle<ImageViewerItem>;
+	/** The transcript's pictures' bytes, held by its grids and its viewer. */
+	readonly pictureUrls: PictureUrls;
 };
 
 /** The transcript's shared parts, for its rows. */
@@ -40,3 +61,40 @@ export function useLiveSlice<K extends SliceKey>(key: K): SliceOf<K> {
 		() => live.get(key),
 	);
 }
+
+/**
+ * What `select` picks of live slice `key` (one call's nested slot, one part of the streaming answer), re-rendering only
+ * when that changes: `select` answers a part the store keeps while unchanged (an object of the replica, a scalar), so a
+ * frame that changes a sibling renders nothing here.
+ */
+export function useLiveSelection<K extends SliceKey, T>(key: K, select: (slice: SliceOf<K>) => T): T {
+	const { live } = useTranscript().model;
+	return useSyncExternalStore(
+		(listener) => live.subscribe(key, listener),
+		() => select(live.get(key)),
+	);
+}
+
+/**
+ * `call`'s status (`callStatus`): a settled call's from its result, following nothing (a later run's start or end
+ * renders it not); a running one's from its own slot and whether a run goes on.
+ */
+export function useCallStatus(call: CallRef): CallStatus {
+	const { live } = useTranscript().model;
+	const settled = call.result !== undefined;
+	const slot = `slot:${call.toolCall}` as const;
+	const subscribe = useCallback(
+		(listener: () => void) => {
+			if (settled) return NOTHING_FOLLOWED;
+			const stops = [live.subscribe(slot, listener), live.subscribe("busy", listener)];
+			return () => {
+				for (const stop of stops) stop();
+			};
+		},
+		[live, slot, settled],
+	);
+	return useSyncExternalStore(subscribe, () => callStatus(call, live.get(slot), live.get("busy")));
+}
+
+/** What a settled call's status follows: nothing. */
+const NOTHING_FOLLOWED = (): void => {};

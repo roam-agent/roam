@@ -1,12 +1,14 @@
 // What the page holds of one conversation, shared by every part that shows it (the transcript and the composer hold
-// the same feed through `useHeld`): Durable's `ConversationTranscript`, into which every view value is merged (entries
-// never change once committed, so it only grows, and a merge that adds nothing keeps the previous items), its earlier
-// pages and gaps loaded through the feed's `entries`, and the live slices (`LiveStore`). Components subscribe to the
-// items (a commit, a page) or to one live slice; nothing they hear of re-renders the others. One model per held feed,
-// kept by the facet's `ConversationModels` while the feed lives; it follows the view while something subscribes.
+// the same feed through `useHeld`, each with its snapshot of Read): Durable's `ConversationTranscript`, into which
+// every view value is merged (entries never change once committed, so it only grows, and a merge that adds nothing
+// keeps the previous items), its earlier pages and gaps loaded through the feed's `entries`, the conversation's spend
+// ledger (Durable's `pi.usage`, changed only by the commits that record a response), and the live slices
+// (`LiveStore`). Components subscribe to the items (a commit, a page) and the ledger, or to one live slice; nothing
+// they hear of re-renders the others. One model per held feed, kept by the facet's `ConversationModels` while the feed
+// lives; it follows the view while something subscribes.
 
-import type { EntriesPage, EntriesQuery, ImageRef } from "@earendil-works/p4/v1";
 import { BACKGROUND_CONTEXT, type Context, reportError, withAbortSignal } from "@earendil-works/p4/v1";
+import type { EntriesPage, EntriesQuery, ImageRef } from "@earendil-works/p4/v1/sessions";
 import {
 	ConversationTranscript,
 	type ConversationView,
@@ -14,10 +16,11 @@ import {
 	type EntryRecord,
 	type TranscriptItem,
 } from "@earendil-works/p4/v1/web";
+import type { UsageLedger } from "./conversation-figures.ts";
 import { LiveStore, type Schedule } from "./live-store.ts";
 import type { Gap } from "./rows.ts";
 
-/** The parts of a feed's reference the model uses (granted Read). */
+/** The parts of a feed the model uses (Read's): its view, one object for the reference's life, and two methods. */
 export type FeedRef = {
 	readonly view: { watch(context: Context): Promise<FeedWatch> };
 	entries(query: EntriesQuery, context: Context): Promise<EntriesPage>;
@@ -46,6 +49,7 @@ export class ConversationModel {
 	readonly feed: FeedRef;
 	readonly #transcript: ConversationTranscript;
 	#items: readonly TranscriptItem[] = [];
+	#ledger: UsageLedger | undefined;
 	#earlier: Earlier = "start";
 	#state: ModelState = "waiting";
 	readonly #listeners = new Set<() => void>();
@@ -62,6 +66,11 @@ export class ConversationModel {
 		return this.#items;
 	}
 
+	/** The conversation's spend ledger (`pi.usage`): the same object until a commit records a response; none yet. */
+	ledger(): UsageLedger | undefined {
+		return this.#ledger;
+	}
+
 	/** Whether the first view arrived, and whether it said the conversation isn't there (a key of no conversation). */
 	state(): ModelState {
 		return this.#state;
@@ -73,9 +82,9 @@ export class ConversationModel {
 	}
 
 	/**
-	 * Calls `listener` when the items, `state` or `earlier` change; the first subscriber starts following the view. One
-	 * function for the model's life (`useSyncExternalStore` subscribes again whenever its `subscribe` changes: a new one
-	 * per render would let go of the view and follow it again after every render).
+	 * Calls `listener` when the items, the ledger, `state` or `earlier` change; the first subscriber starts following
+	 * the view. One function for the model's life (`useSyncExternalStore` subscribes again whenever its `subscribe`
+	 * changes: a new one per render would let go of the view and follow it again after every render).
 	 */
 	readonly subscribe = (listener: () => void): (() => void) => {
 		this.#listeners.add(listener);
@@ -150,8 +159,12 @@ export class ConversationModel {
 		const view = value as ConversationView;
 		const merged = this.#transcript.merge(view);
 		this.live.set(view.docs);
+		// Durable's document, which the view carries as plain JSON (`UsageState` of its `harness/usage.ts`).
+		const ledger = view.docs["pi.usage"] as unknown as UsageLedger | undefined;
+		const spent = ledger !== this.#ledger;
+		this.#ledger = ledger;
 		if (this.#state === "ready") {
-			this.#take(merged.items);
+			if (!this.#take(merged.items) && spent) this.#notify();
 			return;
 		}
 		this.#state = "ready";
@@ -160,14 +173,18 @@ export class ConversationModel {
 		this.#notify();
 	}
 
-	/** Takes the transcript's items after a merge or a load: listeners hear of a change of the items or of `earlier`. */
-	#take(items: readonly TranscriptItem[]): void {
+	/**
+	 * Takes the transcript's items after a merge or a load: listeners hear of a change of the items or of `earlier`.
+	 * Answers whether they did.
+	 */
+	#take(items: readonly TranscriptItem[]): boolean {
 		// A merge while earlier entries load keeps "loading"; the load's own items end it.
 		const earlier = earlierOf(items, items === this.#items && this.#earlier === "loading" ? "loading" : "more");
-		if (items === this.#items && earlier === this.#earlier) return;
+		if (items === this.#items && earlier === this.#earlier) return false;
 		this.#items = items;
 		this.#earlier = earlier;
 		this.#notify();
+		return true;
 	}
 
 	#notify(): void {
@@ -180,9 +197,12 @@ function earlierOf(items: readonly TranscriptItem[], held: "more" | "loading"): 
 	return items[0]?.kind === "earlier" ? held : "start";
 }
 
-/** The models of the feeds the page holds, one per feed (weak: a feed let go of takes its model along). */
+/**
+ * The models of the feeds the page holds, one per feed, by its `view` (the reference's own member, one object for its
+ * life, whatever snapshot of it a holder has; weak: a feed let go of takes its model along).
+ */
 export class ConversationModels {
-	readonly #models = new WeakMap<FeedRef, ConversationModel>();
+	readonly #models = new WeakMap<FeedRef["view"], ConversationModel>();
 	readonly #schedule: Schedule;
 
 	constructor(schedule: Schedule) {
@@ -191,10 +211,10 @@ export class ConversationModels {
 
 	/** `feed`'s model. */
 	of(feed: FeedRef): ConversationModel {
-		let model = this.#models.get(feed);
+		let model = this.#models.get(feed.view);
 		if (model === undefined) {
 			model = new ConversationModel(feed, this.#schedule);
-			this.#models.set(feed, model);
+			this.#models.set(feed.view, model);
 		}
 		return model;
 	}

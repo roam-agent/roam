@@ -8,7 +8,8 @@
 // (uninstalled), and at the keeper's end (the environments plugin reloaded, the server closing); a connect in flight
 // when its connection is dropped is closed when it resolves, never kept, and its callers are refused at the drop.
 // Another kind's connector changing keeps it. Nothing happens for a machine with none, and a dropped connection is let
-// go (GC). A second contribution to `MachineConnections` is reported, the keeper's kept.
+// go (GC). A machine's home (`machineHome`, the keeper's `home`) is its kept host's. A second contribution to
+// `MachineConnections` is reported, the keeper's kept.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -16,32 +17,28 @@ import {
 	BACKGROUND_CONTEXT as context,
 	contribute,
 	defineFacet,
-	type MachineId,
-	MachineV1,
 	plugin,
-	ThisDevice,
 	until,
 	withCancel,
 } from "@earendil-works/p4/v1";
+import { makeThing, OneThing, Things } from "@earendil-works/p4/v1/server";
+import { ids, thingsStore, within } from "@earendil-works/p4/v1/testing";
+import { BOX_HOME, BoxConnects, connectedBoxes, TestBox } from "../../../test/test-machine.ts";
+import { BY } from "../../../test/things/kind-server.ts";
+import { type World, world } from "../../../test/things/world.ts";
+import { collected, eventually } from "../../../test/until.ts";
 import {
 	MachineConnections,
 	type MachineConnector,
 	type MachineHost,
 	MachineHosts,
 	machineGone,
-	makeThing,
-	OneThing,
+	machineHome,
 	reachMachine,
 	reconnectMachine,
-	Things,
-} from "@earendil-works/p4/v1/server";
-import { ids } from "@earendil-works/p4/v1/testing";
-import { collected, eventually, within } from "../../../test/until.ts";
-import { ThingsStore } from "../../things/contract.server.ts";
-import { BY } from "../../things/test/kind-server.ts";
-import { type World, world } from "../../things/test/world.ts";
+} from "../contract.server.ts";
+import { type MachineId, MachineV1, ThisDevice } from "../contract.ts";
 import environmentsServer from "../server.ts";
-import { BoxConnects, connectedBoxes, TestBox } from "./test-machine.ts";
 
 /** The environments plugin as a test host loads it. */
 const ENVIRONMENTS = { name: "pi.environments", facet: environmentsServer };
@@ -210,7 +207,7 @@ describe("a dropped connection", () => {
 		const release = boxes.hold();
 		const waiting = reachBox(within("the refusal at the drop", context));
 		await connectsReach(3);
-		const store = await w.host.get(ThingsStore, {}, context);
+		const store = await thingsStore(w.host, context);
 		const things = await w.host.get(Things, {}, context);
 		await store.remove({ workspace: await things.pi({}, context), thing: box }, context);
 		// The box's `deleted` refuses the caller waiting on its connect at the drop.
@@ -352,6 +349,23 @@ describe("a dropped connection", () => {
 		await asServer((ctx) => machineGone(box, ctx));
 		boxes.made.length = 0;
 		assert.ok(await collected([ref]), "the dropped host is collected");
+	});
+});
+
+describe("a machine's home (machineHome)", () => {
+	it("is its host's, through the kept connection; none for a thing that is no machine; a failed connect rejects", async () => {
+		await asServer(async (ctx) => {
+			const pi = await (await ctx.get(Things, {})).pi({}, ctx);
+			assert.equal(await machineHome(pi, box, ctx), BOX_HOME, "the box's home");
+			assert.equal(await machineHome(pi, ids.thing("no-such-thing", MachineV1), ctx), null);
+		});
+		assert.equal(boxes.connects, 1, "one connect: the keeper's, kept");
+		await asServer((ctx) => reconnectMachine(box, ctx));
+		boxes.failing = true;
+		await assert.rejects(
+			asServer(async (ctx) => void (await machineHome(await (await ctx.get(Things, {})).pi({}, ctx), box, ctx))),
+			/the box can't be reached/,
+		);
 	});
 });
 

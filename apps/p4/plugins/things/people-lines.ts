@@ -4,12 +4,10 @@
 // while the hold loads), and the join of such a list's rows by id (one entry per group or person).
 
 import type { PluginName } from "@earendil-works/p4/v1";
-import { useMessages, useMessageText, useRegistry, useWatch } from "@earendil-works/p4/v1/web";
-import type { ManagedBy, Source } from "./contract.ts";
-import { compareNames, type Named } from "./fold.ts";
+import { compareNames, type ManagedBy, type Named, type Source } from "@earendil-works/p4/v1";
+import { PluginTitles, useMessages, useMessageText, useNames, useRegistry } from "@earendil-works/p4/v1/web";
 import { page } from "./page-messages.ts";
-import { PluginTitles, useThingHold } from "./thing-page.ts";
-import { Workspace } from "./workspace.ts";
+import { useWorkspaceInfo } from "./workspace-info.ts";
 
 /** The words of a people list's secondary lines: who manages a group, how someone came into one. */
 export type PeopleTexts = {
@@ -71,15 +69,13 @@ export function usePeopleTexts(): PeopleTexts {
 
 /**
  * The name of the workspace managing a group, from its own hold: a workspace on the reader's own paths answers present
- * or inert with its name; `undefined` off them (denied), while it loads, and for a manager that is no workspace (no
- * hold).
+ * or inert with its name (the root's word for the root); `undefined` off them (denied), while it loads, and for a manager
+ * that is no workspace (no hold).
  */
 export function useManagingWorkspace(managedBy: ManagedBy): string | undefined {
-	const held = useThingHold(
-		Workspace,
-		managedBy.kind === "workspace" ? { workspace: managedBy.workspace } : undefined,
-	);
-	return useWatch(held.kind === "ready" ? held.ref.info : undefined)?.name;
+	const info = useWorkspaceInfo(managedBy.kind === "workspace" ? managedBy.workspace : undefined);
+	const names = useNames();
+	return info === undefined ? undefined : names.place(info.kind, info.name);
 }
 
 /** One entry of a list joined by id: its first row and every source among its rows. */

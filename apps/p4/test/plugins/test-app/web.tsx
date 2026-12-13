@@ -1,45 +1,77 @@
 // The test app's page (the proof of the route API; test code, plain elements with `data-` hooks; the page's one slot is
-// `test-frame`'s, or the chrome's in the chrome's tests): the anchored app `p4-test-app.app` (root kind
-// `p4-test-app.app`), the anchored app `p4-test-app.nested` (root kind `p4-test-app.nested`) and the global app
-// `p4-test-app.global` (home's first by plugin name; `test-home` brings a second), each printing its `AppProps` and
-// hosting the all-workspace view `p4-test-app.items` (a nested pane layout of two panes) for a workspace focus: the
-// app's tab, then the items' focused pane, in one address; each with an opening probe (`openTarget` and
-// `useOpenWorkspace` of an id typed in). The child's own view (with the opening probe too); the all-workspace views
-// `p4-test-app.wide`, `p4-test-app.tabs` (a host of tabs by target: the focused tab's piece from the address, the
-// others' from the stored grid), `p4-test-app.solo` (never nests), `p4-test-app.sheets` (two nested sheets and a pick
-// that finishes them, `useSheet`), `p4-test-app.whole` (the whole page), `p4-test-app.throws` (it throws while it
-// renders), and `p4-test-app.kids`, offered on `p4-test-app.child` workspaces only (`kinds`). Persons and groups open
-// in the things plugin's own views (`pi.things.person`, `pi.things.group`). The global
-// app and the tabs host put a marker into the top bar's slot (`TopBarSlot`).
+// `test-frame`'s, or the chrome's in the chrome's tests): the app `p4-test-app.unlisted` (registered first, not listed:
+// no switcher, tile or Opens with offers it, nor is it home's first app), the app `p4-test-app.global` (home's first by
+// plugin name; `test-home` brings a second), the app `p4-test-app.app`, which its workspace kind `p4-test-app.app`
+// opens with (its `making`, `server.ts`) and which shows only targets with a workspace of that kind on their path
+// (elsewhere `AppCannotShow`), the app `p4-test-app.kiosk` (not listed; it decides on the chrome, `frame: "app"`:
+// hidden at its piece `hidden`, shown at `shown`, never said at `silent`), the app `p4-test-app.own` (not listed; it
+// places the chrome's items itself, `frame: "own"`: the chrome's `AppSwitcher` and `ChromeMenu` in a title bar item at
+// "leading", `Account` at "trailing", and its title, `TitleBarTitle`; at its piece `second` a second title after it;
+// it throws at its piece `throws`), and
+// the app `p4-test-app.nested`, which `p4-test-app.nested` workspaces open with (its Settings piece `settings`, drawing
+// the focus's Settings face), each
+// printing its `AppProps` and hosting the all-workspace view `p4-test-app.items` (a nested pane layout of two panes;
+// a title bar item and title of its own, shown only while it is the page's top view) for a workspace focus: the
+// app's tab, then the items' focused pane, in one address; each with an opening probe
+// (`useLinks().open` of an id typed in, naming no destination, the view `p4-test-app.wide`, the target's defaults or
+// its Settings face; `useLinks().replace` naming none). The
+// child's own view (with the opening probe too); the all-workspace views `p4-test-app.wide`, `p4-test-app.tabs` (a host
+// of tabs by target: the focused tab's piece from the address, the others' from the stored grid), `p4-test-app.solo`
+// (never nests), `p4-test-app.sheets` (two nested sheets and a pick that finishes them, `useSheet`),
+// `p4-test-app.whole` (the whole page), `p4-test-app.throws` (it throws while it renders), and `p4-test-app.kids`,
+// offered on `p4-test-app.child` workspaces only (`kinds`). Persons and groups open in the things plugin's own views
+// (`pi.things.person`, `pi.things.group`). The global app and the tabs host put a marker into the top bar's slot
+// (`TopBarSlot`).
 
 import { defineFacet, type PersonId, Translations, type ViewId, type WorkspaceId } from "@earendil-works/p4/v1";
 import {
+	AppCannotShow,
 	type AppProps,
-	activatePane,
 	appView,
-	closePanes,
 	FolderIcon,
-	groupOf,
 	HostedView,
 	type OnPiece,
+	type RouteShape,
+	Settings,
+	type Target,
+	useLinks,
+	useSheet,
+	type WorkspaceViewProps,
+	workspacePage,
+	workspaceView,
+} from "@earendil-works/p4/v1/web";
+import {
+	Account,
+	AppSwitcher,
+	ChromeMenu,
+	TitleBarItem,
+	TitleBarTitle,
+	TopBarSlot,
+	useChrome,
+} from "@earendil-works/p4/v1/web/chrome";
+import {
+	activatePane,
+	closePanes,
+	groupOf,
 	type PaneId,
 	PaneLayout,
 	type PaneNode,
 	paneTree,
 	parsePaneTree,
-	type RouteShape,
 	startPaneDrag,
-	type Target,
-	TopBarSlot,
-	useOpenWorkspace,
-	useSheet,
 	useStoredGrid,
-	useViewHost,
-	type WorkspaceViewProps,
-	workspacePage,
-	workspaceView,
-} from "@earendil-works/p4/v1/web";
-import { TestApp, TestChild, TestNested, TestOther } from "./contract.ts";
+} from "@earendil-works/p4/v1/web/layout";
+import type { ReactNode } from "react";
+import {
+	TestApp,
+	TestAppApp,
+	TestChild,
+	TestKioskApp,
+	TestNested,
+	TestNestedApp,
+	TestOther,
+	TestOwnApp,
+} from "./contract.ts";
 import { testAppPlugin } from "./plugin.ts";
 
 /** The test app's titles, a catalog of its own, so a page that renders them (Settings' Opens with) reports nothing. */
@@ -50,14 +82,17 @@ const messages = testAppPlugin.messages({
 		global: "Global",
 		items: "Items",
 		kids: "Kids",
+		kiosk: "Kiosk",
 		nested: "Nested",
 		other: "Other",
+		own: "Own",
 		sheets: "Sheets",
 		solo: "Solo",
 		tabs: "Tabs",
 		wide: "Wide",
 		whole: "Whole page",
 		throws: "Throws",
+		unlisted: "Unlisted",
 	},
 });
 
@@ -66,45 +101,69 @@ const title = (key: Parameters<typeof messages.message>[0]) => messages.message(
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	// An app no switcher, tile or Opens with lists, registered first: home's first app is the first listed one.
 	appView(self, {
-		app: testAppPlugin.app("app"),
-		title: title("app"),
-		Icon: FolderIcon,
-		root: TestApp,
-		View: AnchoredApp,
+		id: testAppPlugin.app("unlisted"),
+		title: title("unlisted"),
+		icon: FolderIcon,
+		component: UnlistedApp,
 		route: ONE,
+		listed: false,
 	});
+	// The global app: home's first app by plugin name.
 	appView(self, {
-		app: testAppPlugin.app("nested"),
-		title: title("nested"),
-		Icon: FolderIcon,
-		root: TestNested,
-		View: NestedApp,
-		route: ONE,
-	});
-	appView(self, {
-		app: testAppPlugin.app("global"),
+		id: testAppPlugin.app("global"),
 		title: title("global"),
-		Icon: FolderIcon,
-		View: GlobalApp,
+		icon: FolderIcon,
+		component: GlobalApp,
 		route: ONE,
 	});
-	workspacePage(self, TestApp, { title: title("app"), Icon: FolderIcon });
-	workspacePage(self, TestNested, { title: title("nested"), Icon: FolderIcon });
+	appView(self, { id: TestAppApp, title: title("app"), icon: FolderIcon, component: KindApp, route: ONE });
+	// The nested app shows a Settings face in its own piece (`settings`), so an open of one stays in it.
+	appView(self, {
+		id: TestNestedApp,
+		title: title("nested"),
+		icon: FolderIcon,
+		component: NestedApp,
+		route: ONE,
+		settingsPiece: "settings",
+	});
+	// It decides on the chrome by its piece; not listed, so no switcher or tile of another test shows it.
+	appView(self, {
+		id: TestKioskApp,
+		title: title("kiosk"),
+		icon: FolderIcon,
+		component: KioskApp,
+		route: ONE,
+		listed: false,
+		frame: "app",
+	});
+	// It places the chrome's items in the title bar itself at both widths.
+	appView(self, {
+		id: TestOwnApp,
+		title: title("own"),
+		icon: FolderIcon,
+		component: OwnBar,
+		route: ONE,
+		listed: false,
+		frame: "own",
+	});
+	workspacePage(self, TestApp, { title: title("app"), icon: FolderIcon });
+	workspacePage(self, TestNested, { title: title("nested"), icon: FolderIcon });
 	workspacePage(self, TestChild, {
 		title: title("child"),
-		Icon: FolderIcon,
-		views: [{ view: testAppPlugin.view("child"), title: title("child"), View: ChildOwn }],
+		icon: FolderIcon,
+		views: [{ id: testAppPlugin.view("child"), title: title("child"), component: ChildOwn }],
 	});
-	workspacePage(self, TestOther, { title: title("other"), Icon: FolderIcon });
-	workspaceView(self, { view: testAppPlugin.view("wide"), title: title("wide"), View: Wide });
-	workspaceView(self, { view: testAppPlugin.view("items"), title: title("items"), View: Items, route: ONE });
-	workspaceView(self, { view: testAppPlugin.view("tabs"), title: title("tabs"), View: Tabs, route: TAB });
-	workspaceView(self, { view: testAppPlugin.view("solo"), title: title("solo"), View: Wide, nests: false });
-	workspaceView(self, { view: testAppPlugin.view("sheets"), title: title("sheets"), View: Sheets, route: ONE });
-	workspaceView(self, { view: testAppPlugin.view("whole"), title: title("whole"), View: Whole, area: "page" });
-	workspaceView(self, { view: testAppPlugin.view("throws"), title: title("throws"), View: Throws });
-	workspaceView(self, { view: testAppPlugin.view("kids"), title: title("kids"), View: Kids, kinds: [TestChild] });
+	workspacePage(self, TestOther, { title: title("other"), icon: FolderIcon });
+	workspaceView(self, { id: testAppPlugin.view("wide"), title: title("wide"), component: Wide });
+	workspaceView(self, { id: testAppPlugin.view("items"), title: title("items"), component: Items, route: ONE });
+	workspaceView(self, { id: testAppPlugin.view("tabs"), title: title("tabs"), component: Tabs, route: TAB });
+	workspaceView(self, { id: testAppPlugin.view("solo"), title: title("solo"), component: Wide, nests: false });
+	workspaceView(self, { id: testAppPlugin.view("sheets"), title: title("sheets"), component: Sheets, route: ONE });
+	workspaceView(self, { id: testAppPlugin.view("whole"), title: title("whole"), component: Whole, area: "page" });
+	workspaceView(self, { id: testAppPlugin.view("throws"), title: title("throws"), component: Throws });
+	workspaceView(self, { id: testAppPlugin.view("kids"), title: title("kids"), component: Kids, kinds: [TestChild] });
 });
 
 /** One optional segment of an id's characters: a focused pane, a selected item. */
@@ -118,14 +177,86 @@ const ONE: RouteShape<string | undefined> = {
 	format: (value) => (value === undefined ? [] : [value]),
 };
 
-/** The anchored app. */
-function AnchoredApp(props: AppProps<string | undefined>) {
-	return <AppProbe {...props} app="p4-test-app.app" />;
+/**
+ * The app bound to its kind: a place with no workspace of `p4-test-app.app` on its path (the focus, else the path's own
+ * workspace at the app's start), it can't show; home (no path) it shows.
+ */
+function KindApp(props: AppProps<string | undefined>) {
+	const { focus, path } = props;
+	const at = path.at(-1);
+	if (at !== undefined && !path.some(({ kind }) => kind === TestApp.name))
+		return <AppCannotShow app={TestAppApp} target={focus ?? { kind: "workspace", workspace: at.workspace }} />;
+	return <AppProbe {...props} app={TestAppApp} />;
 }
 
-/** The nested anchored app. */
+/** The unlisted app. */
+function UnlistedApp(props: AppProps<string | undefined>) {
+	return <AppProbe {...props} app="p4-test-app.unlisted" />;
+}
+
+/** The nested app. */
 function NestedApp(props: AppProps<string | undefined>) {
-	return <AppProbe {...props} app="p4-test-app.nested" />;
+	const probe = <AppProbe {...props} app={TestNestedApp} />;
+	const { focus } = props;
+	// Its Settings piece draws the focus's Settings face, as an app declaring one does.
+	if (props.route.value !== "settings" || (focus?.kind !== "workspace" && focus?.kind !== "thing")) return probe;
+	return (
+		<>
+			{probe}
+			<Settings target={focus} />
+		</>
+	);
+}
+
+/** The kiosk app: the chrome shown at its piece `shown`, hidden at `hidden`, never said at `silent` (or none). */
+function KioskApp(props: AppProps<string | undefined>) {
+	const said = props.route.value;
+	const probe = <AppProbe {...props} app={TestKioskApp} />;
+	return said === "shown" || said === "hidden" ? <SaysChrome visible={said === "shown"}>{probe}</SaysChrome> : probe;
+}
+
+/** A title and a subtitle longer than any bar. */
+const LONG = "A rather long name for a screen, ".repeat(8);
+
+/**
+ * The app placing the chrome's items itself: the chrome's switcher and menu at "leading" (`data-own-bar`, a marker
+ * `data-own-extra` in it at its piece `extra`), a second "leading" item after it (`data-own-lead2`), its title, the
+ * account at "trailing", over its probe; at its piece `second` a second title (`data-own-second`), at its piece `long`
+ * a long title and subtitle; it throws while it renders at its piece `throws`.
+ */
+function OwnBar(props: AppProps<string | undefined>) {
+	if (props.route.value === "throws") throw new Error(`${TestOwnApp} threw`);
+	return (
+		<>
+			<TitleBarItem slot="leading">
+				<span data-own-bar="">
+					<AppSwitcher />
+					<ChromeMenu />
+				</span>
+				{props.route.value === "extra" ? <span data-own-extra="">extra</span> : null}
+			</TitleBarItem>
+			<TitleBarItem slot="leading">
+				<span data-own-lead2="">lead 2</span>
+			</TitleBarItem>
+			<TitleBarTitle
+				subtitle={<span data-own-subtitle="">{props.route.value === "long" ? LONG : "sub"}</span>}
+				title={<span data-own-title="">{props.route.value === "long" ? LONG : "Own"}</span>}
+			/>
+			{props.route.value === "second" ? <TitleBarTitle title={<span data-own-second="">Second</span>} /> : null}
+			<TitleBarItem slot="trailing">
+				<span data-own-trailing="">
+					<Account />
+				</span>
+			</TitleBarItem>
+			<AppProbe {...props} app={TestOwnApp} />
+		</>
+	);
+}
+
+/** Says whether the chrome shows, around `children`. */
+function SaysChrome({ visible, children }: { readonly visible: boolean; readonly children: ReactNode }) {
+	useChrome(visible);
+	return children;
 }
 
 /** The global app, with a marker in the top bar's slot. */
@@ -141,15 +272,17 @@ function GlobalApp(props: AppProps<string | undefined>) {
 }
 
 /**
- * An app as the tests read it: its id, root, path (inert rows in parentheses), focus and tab as `data-`; the opening
- * probe; two tabs; for a workspace focus, the items view hosted with the rest of the piece.
+ * An app as the tests read it: its id, how the address names it (`app` or `pick`), root, path (inert rows in
+ * parentheses), focus and tab as `data-`; the opening probe; two tabs; for a workspace focus, the items view hosted
+ * with the rest of the piece.
  */
-function AppProbe({ app, root, path, focus, route }: AppProps<string | undefined> & { readonly app: string }) {
+function AppProbe({ app, choice, root, path, focus, route }: AppProps<string | undefined> & { readonly app: string }) {
 	const tab = route.value;
 	const onItems: OnPiece = (inner, how) => (how === "push" ? route.go(tab, inner) : route.replace(tab, inner));
 	return (
 		<section
 			data-app={app}
+			data-choice={choice.kind}
 			data-focus={focus === null ? "" : keyOf(focus)}
 			data-path={path.map(({ workspace, present }) => (present ? workspace : `(${workspace})`)).join("/")}
 			data-root={root ?? ""}
@@ -188,13 +321,13 @@ function SheetProbe() {
 }
 
 /**
- * The opening probe: the workspace id typed in (`data-open-id`) opened through the view host (`data-open-target`), left
- * for (`data-go-to`, `useOpenWorkspace`), or opened in its Settings face (`data-open-settings`), or that of the person
- * typed in beside it (`data-open-person`) as seen there.
+ * The opening probe: the workspace id typed in (`data-open-id`) opened through the view host (`useLinks().open`) naming
+ * no destination (`data-open-target`), the same in place of the current entry (`data-replace-target`), the view
+ * `p4-test-app.wide` (`data-open-view`), its defaults (`data-go-to`), or its Settings face (`data-open-settings`), or
+ * that of the person typed in beside it (`data-open-person`) as seen there.
  */
 function OpenProbe() {
-	const host = useViewHost();
-	const goTo = useOpenWorkspace();
+	const links = useLinks();
 	// The id typed in the page: made here, as the address's are.
 	const typed = (button: HTMLElement) =>
 		(button.parentElement!.querySelector("[data-open-id]") as HTMLInputElement).value as WorkspaceId;
@@ -204,11 +337,36 @@ function OpenProbe() {
 			<button
 				data-open-target=""
 				type="button"
-				onClick={(event) => host.openTarget({ kind: "workspace", workspace: typed(event.currentTarget) })}
+				onClick={(event) => links.open({ kind: "workspace", workspace: typed(event.currentTarget) })}
 			>
 				open
 			</button>
-			<button data-go-to="" type="button" onClick={(event) => goTo(typed(event.currentTarget))}>
+			<button
+				data-replace-target=""
+				type="button"
+				onClick={(event) => links.replace({ kind: "workspace", workspace: typed(event.currentTarget) })}
+			>
+				replace
+			</button>
+			<button
+				data-open-view=""
+				type="button"
+				onClick={(event) =>
+					links.open(
+						{ kind: "workspace", workspace: typed(event.currentTarget) },
+						{ kind: "view", view: testAppPlugin.view("wide") },
+					)
+				}
+			>
+				open wide
+			</button>
+			<button
+				data-go-to=""
+				type="button"
+				onClick={(event) =>
+					links.open({ kind: "workspace", workspace: typed(event.currentTarget) }, { kind: "default" })
+				}
+			>
 				go to
 			</button>
 			<input data-open-person="" />
@@ -220,10 +378,9 @@ function OpenProbe() {
 					const person = (
 						event.currentTarget.parentElement!.querySelector("[data-open-person]") as HTMLInputElement
 					).value as PersonId;
-					host.openTarget(
-						person === "" ? { kind: "workspace", workspace } : { kind: "person", workspace, person },
-						{ kind: "settings" },
-					);
+					links.open(person === "" ? { kind: "workspace", workspace } : { kind: "person", workspace, person }, {
+						kind: "settings",
+					});
 				}}
 			>
 				settings
@@ -316,11 +473,25 @@ function Items({ workspace, route }: WorkspaceViewProps<string | undefined>) {
 		parse: parsePaneTree,
 		initial: paneTree(ITEMS),
 	});
-	const panes = ITEMS.map((pane) => ({ pane, title: pane, closable: true, render: () => <p data-item={pane} /> }));
+	// p1 with an icon, p2 without: a tab draws both.
+	const panes = ITEMS.map((pane) => ({
+		pane,
+		title: pane,
+		Icon: pane === "p1" ? FolderIcon : undefined,
+		closable: true,
+		render: () => <p data-item={pane} />,
+	}));
 	// The address's piece names one of the items: a pane's id, read back as one.
 	const focused = route.value as PaneId | undefined;
 	return (
 		<div data-items={workspace} data-focused={route.value ?? ""} style={{ height: 300 }}>
+			{/* In the window's title bar only as the page's top view: hosted in an app, nothing. */}
+			<TitleBarItem slot="trailing">
+				<button data-items-trailing={workspace} type="button">
+					items
+				</button>
+			</TitleBarItem>
+			<TitleBarTitle title={<span data-items-title={workspace}>Items</span>} />
 			<PaneLayout
 				panes={panes}
 				tree={tree}

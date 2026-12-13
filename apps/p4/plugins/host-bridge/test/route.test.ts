@@ -39,8 +39,11 @@ describe("the page's route", { skip: BROWSER_SKIP }, () => {
 			await app.ready();
 			const told = await browser.evaluate<PageMessage[]>("window.__told");
 			for (const message of told) assert.equal(checkValue(PageMessage, message), undefined, JSON.stringify(message));
-			// The address opened, reported first (home; the page may move on from it as it renders).
-			assert.deepEqual(told[0], { kind: "route", version: VERSION, key: "/", title: "Pi", entry: "replace" });
+			// The page's address, reported first: home as opened, or as the page named its screen already (`?app=`, a
+			// replace in place that can land before the bridge's first report).
+			const first = told[0];
+			assert.ok(first?.kind === "route" && ["/", "/?app=pi.home.app"].includes(first.key), JSON.stringify(first));
+			assert.deepEqual(first, { kind: "route", version: VERSION, key: first.key, title: "Pi", entry: "replace" });
 		});
 	});
 
@@ -78,11 +81,9 @@ describe("the page's route", { skip: BROWSER_SKIP }, () => {
 			await shell.posted(`m.kind === "ready"`);
 			await browser.evaluate(`__post({ kind: "navigate", version: 1, key: "/me?tab=1", entry: "push" })`);
 			await shell.posted(`m.kind === "route" && m.key === "/me?tab=1"`);
-			// The switcher's Home, a link the page follows itself (the base's listener).
-			await shell.frameWait(`document.querySelector("[data-switcher]") !== null`);
-			await shell.inFrame(`document.querySelector("[data-switcher]").click()`);
-			await shell.frameWait(`document.querySelector("[data-switcher-home]") !== null`);
-			await shell.inFrame(`document.querySelector("[data-switcher-home]").click()`);
+			// The switcher's π, Home, a link the page follows itself (the base's listener).
+			await shell.frameWait(`document.querySelector("[data-switcher-pi]") !== null`);
+			await shell.inFrame(`document.querySelector("[data-switcher-pi]").click()`);
 			// Home names its app in place (the home app, a fresh Pi's default): a replace before Back.
 			await shell.frameWait(`location.pathname + location.search === "/?app=pi.home.app"`);
 			await shell.inFrame("history.back()");

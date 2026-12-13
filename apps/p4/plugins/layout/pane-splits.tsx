@@ -1,13 +1,19 @@
-// The pane layout from 48rem (`PaneLayout`): the tree's splits side by side or stacked, each divider dragged (pointer)
-// or stepped (arrow keys) to resize; each group its tab bar (`tab-bar.tsx`), its active pane's header and its body. A
-// tab is dragged within its bar to reorder, onto another group's bar to move there, onto a group's body near an edge to
-// split that group on that side, onto its middle to move into it; the drop's place is previewed and a ghost follows the
-// pointer, Escape cancels. Drops land only on this layout's own groups (`dropAt` with this layout's root), so a drag
-// never crosses into a nested layout; a drag from outside (`startPaneDrag`) is previewed and taken where the host
-// accepts outside drops. Each group's active pane is rendered at one place for the layout's life (a portal
-// into its own element, which the group's body holds), so a pane whose group moves in the tree (the other side of its
-// split closed, a split around it) keeps its mounted view and state; switching a group's tab still mounts the other. The divider, the preview and the ghost's placement are design tokens over plain elements (not
-// in Elanor 0.1.3); the ghost itself is Elanor's chip.
+// The pane layout from 48rem (`PaneLayout`): the tree's splits side by side or stacked, each divider (a hairline with a
+// wider strip that takes the pointer) dragged or stepped (arrow keys) to resize (a drag shows its sizes live from the
+// layout's own state and hands the host the tree once, as it ends, so a host storing it writes once per drag); each
+// group its band of tabs
+// (`tab-bar.tsx`), its active pane's header and its body. A tab is dragged within its band to reorder, onto another
+// group's band to move there, onto a group's body near an edge to split that group on that side, onto its middle to
+// move into it; the drop's place is previewed and a ghost (the pane's icon and title) follows the pointer, Escape
+// cancels. Every group has its band, a group of one pane its one tab (dragged as any tab is), also a pane alone in the
+// layout that can't close, so the layout always names what it shows. Which group holds the focused pane shows only on
+// its band (its tab in use at full strength), so a lone group has no mark of its own. Drops land only on this layout's
+// own groups (`dropAt` with this layout's root), so a drag never crosses into a nested layout; a drag from outside
+// (`startPaneDrag`) is previewed and taken where the host accepts outside drops. Each group's active pane is rendered
+// at one place for the layout's life (a portal into its own element, which the group's body holds), so a pane whose
+// group moves in the tree (the other side of its split closed, a split around it) keeps its mounted view and state;
+// switching a group's tab still mounts the other. The divider, the preview and the ghost's placement are design tokens
+// over plain elements (not in Elanor); the ghost itself is Elanor's chip.
 
 import { Chip } from "@earendil-works/elanor-react";
 import { createPortal, useMessages } from "@earendil-works/p4/v1/web";
@@ -57,6 +63,8 @@ type Shared = {
 	readonly startDrag: (pane: PaneId, event: ReactPointerEvent) => void;
 	/** Each active pane's own element, which its group's body holds and its content is portalled into. */
 	readonly bodyOf: (pane: PaneId) => HTMLElement;
+	/** Shows `tree` while a divider is dragged (`undefined`: the host's again). */
+	readonly resizing: (tree: PaneNode | undefined) => void;
 };
 
 /** The split form of the layout, `root` being the layout's root element (its drops' scope). */
@@ -70,6 +78,8 @@ export function PaneSplits(props: PaneLayoutProps & { readonly root: RefObject<H
 		readonly target: DropTarget | undefined;
 		readonly ghost: Ghost | undefined;
 	}>(NONE);
+	// The tree a divider's drag shows until it ends; the host's otherwise.
+	const [resized, setResized] = useState<PaneNode | undefined>(undefined);
 	const { root } = props;
 	const accepts = props.onExternalDrop !== undefined;
 	useEffect(() => {
@@ -96,13 +106,14 @@ export function PaneSplits(props: PaneLayoutProps & { readonly root: RefObject<H
 	const startDrag = (pane: PaneId, event: ReactPointerEvent) => {
 		if (event.button !== 0) return;
 		const title = panes.get(pane)?.title ?? pane;
+		const Icon = panes.get(pane)?.Icon;
 		const own = (x: number, y: number) => {
 			const hit = dropAt(x, y);
 			return hit?.root === root.current ? hit.target : undefined;
 		};
 		followDrag(
 			event,
-			(x, y) => setDrag({ target: own(x, y), ghost: { title, x, y } }),
+			(x, y) => setDrag({ target: own(x, y), ghost: { title, Icon, x, y } }),
 			(at) => {
 				setDrag(undefined);
 				const target = at === undefined ? undefined : own(at.x, at.y);
@@ -113,10 +124,18 @@ export function PaneSplits(props: PaneLayoutProps & { readonly root: RefObject<H
 	const ghost = drag?.ghost ?? outside.ghost;
 	const active = groupsOf(props.tree).flatMap((group) => (group.active === null ? [] : [group.active]));
 	const bodyOf = usePaneBodies(active);
-	const shared: Shared = { props, latest, panes, target: drag?.target ?? outside.target, startDrag, bodyOf };
+	const shared: Shared = {
+		props,
+		latest,
+		panes,
+		target: drag?.target ?? outside.target,
+		startDrag,
+		bodyOf,
+		resizing: setResized,
+	};
 	return (
 		<div className={styles.root} data-dragging={drag === undefined ? undefined : ""}>
-			<NodeView node={props.tree} path={[]} shared={shared} />
+			<NodeView node={resized ?? props.tree} path={[]} shared={shared} />
 			{/* After the tree: a group's body holds its pane's element before the pane's own effects run. */}
 			{active.map((id) => {
 				const pane = panes.get(id);
@@ -129,6 +148,11 @@ export function PaneSplits(props: PaneLayoutProps & { readonly root: RefObject<H
 					variant="soft"
 					data-pane-ghost=""
 				>
+					{ghost.Icon === undefined ? null : (
+						<Chip.Icon>
+							<ghost.Icon />
+						</Chip.Icon>
+					)}
 					<Chip.Label>{ghost.title}</Chip.Label>
 				</Chip.Root>
 			)}
@@ -231,10 +255,18 @@ function Divider(props: {
 		const size = row ? container.width : container.height;
 		const from = row ? event.clientX : event.clientY;
 		const base = shared.latest.current.tree;
+		// Shown live from the layout's state, handed to the host once, as the drag ends (cancelled: the sizes it reached).
+		let last: PaneNode | undefined;
 		followDrag(
 			event,
-			(x, y) => shared.latest.current.onChange(resizeSplit(base, path, index, ((row ? x : y) - from) / size)),
-			() => {},
+			(x, y) => {
+				last = resizeSplit(base, path, index, ((row ? x : y) - from) / size);
+				shared.resizing(last);
+			},
+			() => {
+				if (last !== undefined) shared.latest.current.onChange(last);
+				shared.resizing(undefined);
+			},
 		);
 	};
 	return (
@@ -262,7 +294,7 @@ function Divider(props: {
 	);
 }
 
-/** A group: its tab bar, its active pane's header and body, and the drop's preview while something is dragged over. */
+/** A group: its band of tabs, its active pane's header and body, the drop's preview while something is dragged over. */
 function GroupView(props: { readonly group: PaneGroup; readonly shared: Shared }) {
 	const { group, shared } = props;
 	const target = shared.target?.paneGroup === group.paneGroup ? shared.target : undefined;
@@ -270,6 +302,8 @@ function GroupView(props: { readonly group: PaneGroup; readonly shared: Shared }
 	const focused = shared.props.focused !== undefined && group.tabs.includes(shared.props.focused);
 	const show = (pane: PaneId) => {
 		const latest = shared.latest.current;
+		// A press on the tab of the focused pane, shown, changes nothing: no tree to store, no focus to move.
+		if (latest.focused === pane && groupOf(latest.tree, pane)?.active === pane) return;
 		latest.onChange(activatePane(latest.tree, pane));
 		latest.onFocus(pane);
 	};
@@ -286,6 +320,7 @@ function GroupView(props: { readonly group: PaneGroup; readonly shared: Shared }
 	return (
 		<section className={styles.group} data-focused={focused ? "" : undefined} data-pane-group={group.paneGroup}>
 			<TabBar
+				focused={focused}
 				group={group}
 				insertAt={target?.kind === "tabs" ? target.index : undefined}
 				onClose={(panes) => shared.latest.current.onClose(panes)}

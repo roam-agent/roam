@@ -4,9 +4,9 @@
 // host, serves `WorkerRuntime` (with the worker's one image processor and code mode's thread entry) and `WorkerBusy`,
 // loads the shipped plugins, says `ready` with what it runs and applies reloads, each answered with what it runs then
 // (`PluginRuntime.runs`). It stops on `WorkerRuntime.close` (saying `closed` first: a clean exit) or after
-// `WorkerRuntime.end`'s step (an ending worker takes no reload), `shutdown`, a disconnect or a signal: it closes its
+// `WorkerRuntime.end`'s step (an ending worker takes no reload: it answers `ending` at once), `shutdown`, a disconnect or a signal: it closes its
 // host, then its store (which settles the queued commits), and exits 0, non-zero when a close failed or did not finish
-// in 3 s. Control messages travel beside the link's frames on the same IPC channel (`api/v1/control.ts`).
+// in 3 s. Control messages travel beside the link's frames on the same IPC channel (`api/v1/shared/control.ts`).
 
 import { flushCompileCache } from "node:module";
 import { join } from "node:path";
@@ -19,8 +19,8 @@ import { reportError, Session } from "@earendil-works/p4/v1";
 import * as v1worker from "@earendil-works/p4/v1/worker";
 import { WorkerBusy, WorkerRuntime } from "@earendil-works/p4/v1/worker";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import { type FromWorker, type ToWorker, workerControl, workerMessage } from "./api/v1/control.ts";
-import type { SessionId } from "./api/v1/ids.ts";
+import { type FromWorker, type ToWorker, workerControl, workerMessage } from "./api/v1/shared/control.ts";
+import type { SessionId } from "./api/v1/shared/ids.ts";
 import { callerKey, type P4Principal, SERVER, workerPrincipal } from "./app.ts";
 import { openPrivateStore, privateDirectory } from "./files.ts";
 
@@ -110,8 +110,12 @@ function runWorker(): void {
 	};
 	// The runner sends a reload only once the previous one was answered, and the plugin runtime queues a host's reloads.
 	const reload = async (scripts: readonly PluginScript[]): Promise<void> => {
-		// An ending worker takes no reload: its session's next worker runs the new code.
-		if (started === undefined || stopping || started.ending) return;
+		if (started === undefined) return;
+		// An ending worker takes no reload: it says so at once (its session's next worker runs the new code).
+		if (stopping || started.ending) {
+			void sent({ kind: "ending" });
+			return;
+		}
 		try {
 			const report = await runtime.reload(started.host, scripts, context);
 			void sent({ kind: "reloaded", report: crossedReport(report), runs: runtime.runs(started.host) });

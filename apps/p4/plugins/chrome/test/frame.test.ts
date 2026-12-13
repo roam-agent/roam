@@ -1,22 +1,21 @@
 // The frame (`frame.tsx`) in a browser: the page host asked once, the bar around the main area, the view keeping its
-// place, inset as the bar is (a whole-page view to the window's edges), at both widths; `/me` and an unknown path the
-// chrome's own; home without an app says there is nothing yet, its address as it is; the things plugin's page hold of
-// the install's default app is held from the page's start, whatever the address (the page's holds across navigations:
-// `workspace-switcher.test.ts`, `hold-boundary.test.ts`). The page's view host is bound to the chrome's own pages too:
-// a page-level open pending on `/me` is dropped at Back, and its refusal shows there until the next move; one owner
-// binds it, so another reader of the page, mounted or gone, changes nothing. In an app (ERNDL-1209) the bar, the
-// desktop's and the phone's, keeps to the titlebar area: at its top, its height but at least a touch target's, its
-// content inside it and centred in it, marked for dragging; a whole-page view's area starts at the area's top; in a
-// browser the bar is full width at its own height. The main area's scrolling (ERNDL-1186): `frame-scroll*.test.ts`.
-// Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
+// place, inset as the bar is (a whole-page view and an app placing the chrome's items to the window's edges), at both
+// widths; `/me` and an unknown path the chrome's own; home without an app says there is nothing yet, its address as it
+// is; the things plugin's page hold of the install's default app is held from the page's start, whatever the address
+// (the page's holds across navigations: `workspace-switcher.test.ts`, `hold-boundary.test.ts`). The page's view host is
+// bound to the chrome's own pages too: an open from `/me` pushes the target's arrival address, Back returns to `/me`
+// while its read is out (the late answer moves nothing), and a refusal shows Not available at the arrival address; one
+// owner binds it, so another reader of the page, mounted or gone, changes nothing. In an
+// app (ERNDL-1209) the bar, the desktop's and the phone's, keeps to the titlebar area: at its top, its height but at
+// least a touch target's, its content inside it and centred in it, marked for dragging; a whole-page view's area starts
+// at the area's top; in a browser the bar is full width at its own height. The main area's scrolling (ERNDL-1186):
+// `frame-scroll*.test.ts`. Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
 import { BROWSER_SKIP, DESKTOP, ids, type OpenedPage, openPage, PHONE, SHOTS } from "@earendil-works/p4/v1/testing";
-import { WITHOUT_APPS } from "../../../test/support.ts";
-import { eventually } from "../../../test/until.ts";
 import {
 	gatedFrames,
 	gateFrames,
@@ -25,9 +24,12 @@ import {
 	releaseFrames,
 	sentFrames,
 	sentHolds,
-} from "../../things/test/page-world.ts";
-import { at, chromePage, pathTo } from "./chrome-page.ts";
-import { setTitlebarArea, titlebarAreas, token } from "./titlebar-area.ts";
+} from "../../../test/page-tools.ts";
+import { TestKioskApp } from "../../../test/plugins/test-app/contract.ts";
+import { WITHOUT_APPS } from "../../../test/support.ts";
+import { setTitlebarArea, titlebarAreas, token } from "../../../test/titlebar-area.ts";
+import { eventually } from "../../../test/until.ts";
+import { at, chromePage, PAINTED, pathTo } from "./chrome-page.ts";
 
 describe("the frame", { skip: BROWSER_SKIP }, () => {
 	it("shows the bar around the page's view", async () => {
@@ -87,7 +89,7 @@ describe("the frame", { skip: BROWSER_SKIP }, () => {
 		["desktop", DESKTOP],
 		["phone", PHONE],
 	] as const) {
-		it(`insets a main-area view as the bar is, and a whole-page view not at all (${width})`, async () => {
+		it(`insets a main-area view as the bar is, a whole-page view and an app placing the chrome's items not at all (${width})`, async () => {
 			await chromePage(
 				"anna",
 				async (page, { pi, A }) => {
@@ -114,6 +116,75 @@ describe("the frame", { skip: BROWSER_SKIP }, () => {
 					await page.browser.wait(`document.querySelector("[data-whole]") !== null`);
 					const whole = await page.browser.evaluate<{ inline: string; block: string }>(padding);
 					assert.deepEqual([whole.inline, whole.block], ["0px", "0px"]);
+					// No bar of the chrome's to inset it as: the app insets what it draws.
+					await page.open("/?app=p4-test-app.own");
+					await page.browser.wait(`document.querySelector("[data-own-bar] [data-switcher]") !== null`);
+					const own = await page.browser.evaluate<{ inline: string; end: string; block: string }>(padding);
+					assert.deepEqual(
+						[own.inline, own.end, own.block],
+						["0px", "0px", "0px"],
+						"an app placing the chrome's items",
+					);
+				},
+				{ viewport },
+			);
+		});
+	}
+
+	// An app deciding on the chrome (`frame: "app"`, the game lab's: hidden for a child, shown for a parent).
+	for (const [width, viewport] of [
+		["desktop", DESKTOP],
+		["phone", PHONE],
+	] as const) {
+		it(`keeps the chrome hidden around an app deciding on it until it says, then as it says (${width})`, async () => {
+			await chromePage(
+				"anna",
+				async (page, { pi, A }, writes) => {
+					const { browser } = page;
+					const chrome = `document.querySelector("[data-top-bar], [data-corner-button]") !== null`;
+					const drawn = (piece: string) =>
+						browser.wait(
+							`document.querySelector("[data-app='${TestKioskApp}']")?.dataset.tab === ${JSON.stringify(piece)}`,
+						);
+					// Every document of the page notes whether the chrome was ever in it.
+					await browser.call("Page.addScriptToEvaluateOnNewDocument", {
+						source: `window.sawChrome = false; new MutationObserver(() => {
+							if (${chrome}) window.sawChrome = true;
+						}).observe(document, { childList: true, subtree: true });`,
+					});
+					await writes.store((s, ctx) =>
+						s.setOpensWith({ workspace: A, opensWith: { kind: "app", app: TestKioskApp } }, ctx),
+					);
+					// Not said yet: the whole page is the app's, and the chrome never showed.
+					await page.open(`/w/${pi}/${A}/-/silent`);
+					await drawn("silent");
+					assert.equal(await browser.evaluate(`document.querySelector("[data-frame]").dataset.area`), "page");
+					assert.equal(await browser.evaluate(chrome), false);
+					// Said hidden at the first load: never a frame with the chrome.
+					await page.open(`/w/${pi}/${A}/-/hidden`);
+					await drawn("hidden");
+					await browser.evaluate(PAINTED);
+					assert.equal(await browser.evaluate("window.sawChrome"), false);
+					await browser.screenshot(join(SHOTS, `chrome-app-hidden-${width}.png`));
+					// Said shown: the chrome comes, live, and goes again when the app says so.
+					await browser.evaluate(
+						`navigation.navigate(location.pathname.replace("/-/hidden", "/-/shown") + location.search)`,
+					);
+					await drawn("shown");
+					await browser.wait(chrome);
+					await browser.screenshot(join(SHOTS, `chrome-app-shown-${width}.png`));
+					await browser.evaluate(
+						`navigation.navigate(location.pathname.replace("/-/shown", "/-/hidden") + location.search)`,
+					);
+					await drawn("hidden");
+					await browser.wait(`!(${chrome})`);
+					// Said shown at the first load: the chrome from the first frame the app is in.
+					await page.open(`/w/${pi}/${A}/-/shown`);
+					await drawn("shown");
+					assert.equal(await browser.evaluate(chrome), true);
+					// A page no app with the option draws keeps the chrome as always.
+					await page.open(`/w/${pi}/${A}?view=p4-test-app.wide`);
+					await browser.wait(`document.querySelector("[data-wide]") !== null && (${chrome})`);
 				},
 				{ viewport },
 			);
@@ -151,7 +222,7 @@ describe("the frame in an app's window (ERNDL-1209)", { skip: BROWSER_SKIP }, ()
 						[own.y, own.width, own.height],
 						[0, width, await token(browser, "--semantic-dimension-size-top-navigation")],
 					);
-					assert.equal((await browser.box("[data-wordmark]")).x, padding);
+					assert.equal((await browser.box("[data-top-bar] [data-switcher-pi]")).x, padding);
 					assert.equal(await end("[data-top-bar] [data-account-menu]"), width - padding);
 					assert.equal(
 						await browser.evaluate(
@@ -169,14 +240,18 @@ describe("the frame in an app's window (ERNDL-1209)", { skip: BROWSER_SKIP }, ()
 						assert.deepEqual([bar.y, bar.height], [area.y, Math.max(area.height, least)], where);
 						assert.equal((await browser.box("[data-frame] > main")).y, bar.y + bar.height, where);
 						// The content inside the area: the bar's own padding only where the area reaches the window's edge.
-						assert.equal((await browser.box("[data-wordmark]")).x, Math.max(padding, area.x), where);
+						assert.equal(
+							(await browser.box("[data-top-bar] [data-switcher-pi]")).x,
+							Math.max(padding, area.x),
+							where,
+						);
 						assert.equal(
 							await end("[data-top-bar] [data-account-menu]"),
 							Math.min(width - padding, area.x + area.width),
 							where,
 						);
 						// The content in the bar's middle, which is the area's row where the area is high enough.
-						for (const selector of ["[data-wordmark]", "[data-top-bar] [data-account-menu]"]) {
+						for (const selector of ["[data-top-bar] [data-switcher-pi]", "[data-top-bar] [data-account-menu]"]) {
 							const off = Math.abs((await middle(selector)) - (bar.y + bar.height / 2));
 							assert.ok(off <= 2, `${where}: ${selector}`);
 						}
@@ -209,7 +284,7 @@ describe("the page's view host on the chrome's own pages", { skip: BROWSER_SKIP 
 	}
 
 	// Astra, round 2: on `/me` nothing bound the page's host to the screen, so Back lost to the late answer.
-	it("drops a page-level open pending on /me at Back to another chrome page: its late answer moves nothing", async () => {
+	it("an open from /me arriving, Back returns to /me: the arrival's late answer moves nothing", async () => {
 		await chromePage(
 			"anna",
 			async (page, { N }) => {
@@ -224,8 +299,9 @@ describe("the page's view host on the chrome's own pages", { skip: BROWSER_SKIP 
 				await gatedFrames(page);
 				const [pending] = await heldFrames(page);
 				if (pending?.kind !== "hold") throw new Error("the gate holds no Locate hold first");
+				// The open pushed the arrival address; Back returns to /me while its Locate is held back.
 				await page.browser.back();
-				await page.browser.wait(NOT_FOUND);
+				await page.browser.wait(ME);
 				await releaseFrames(page);
 				await eventually(
 					() => sentFrames(page),
@@ -237,14 +313,14 @@ describe("the page's view host on the chrome's own pages", { skip: BROWSER_SKIP 
 				await page.browser.evaluate(
 					"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
 				);
-				assert.equal(await page.browser.evaluate("location.pathname"), "/no-such-screen");
+				assert.equal(await page.browser.evaluate("location.pathname"), "/me");
 			},
 			{ plugins: ["test/plugins/page-opener"] },
 		);
 	});
 
 	// Astra, round 2: a refusal on `/me` showed nothing.
-	it("shows a page-level open's refusal on /me as Not available in place, until the next move", async () => {
+	it("shows an open's refusal from /me as Not available at the arrival address, Back returning to /me", async () => {
 		await chromePage(
 			"anna",
 			async (page) => {
@@ -253,11 +329,9 @@ describe("the page's view host on the chrome's own pages", { skip: BROWSER_SKIP 
 				const before = await page.browser.history();
 				await open(page, "missing-id");
 				await page.browser.wait(`document.querySelector("[data-things-not-available]") !== null`);
-				await at(page, "/me");
-				assert.deepEqual((await page.browser.history()).urls, before.urls);
-				// The next move (Me again, a new entry) shows the page.
-				await page.browser.click("[data-account-menu]");
-				await page.browser.click("[data-account-me]");
+				await at(page, "/at/w/missing-id");
+				assert.equal((await page.browser.history()).urls.length, before.urls.length + 1, "one step");
+				await page.browser.back();
 				await page.browser.wait(ME);
 				assert.equal(
 					await page.browser.evaluate(`document.querySelector("[data-things-not-available]") === null`),

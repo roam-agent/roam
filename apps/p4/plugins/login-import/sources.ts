@@ -1,160 +1,84 @@
-// Reading a machine's logins (`readMachine`): through its connection's environment (`ExecutionEnv`, the same on this
-// device and over SSH), its environment variables as the person's own programs get them, asked once (a desktop app's
-// server has none of them), and pi's API keys in its `auth.json` (in `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`, both
-// as that machine's variables say). Each provider's key is what pi takes from that environment (pi-ai's variable names
-// per provider, `findEnvKeys`); every other variable is dropped as soon as it is read. Nothing is logged: a shell or
-// file that can't be read gives no candidates, never an error with its content. By the machine's `platform`: on POSIX
-// (macOS, Linux) its login shell (`.zprofile`, `.zshrc`, `.bash_profile` read) prints `env -0`; on Windows, where a
-// variable is set in the system's settings and no profile script sets one, PowerShell prints the system's and the
-// user's variables (the user's over the system's), its home `%USERPROFILE%`.
+// Reading the logins of the machine the server runs on (`readLogins`): each provider's API key in an environment
+// variable, pi-ai's names per provider as pi takes them (`apiKeyVariables`), from the login shell there (the shell
+// environment plugin's read: what a terminal the owner opens has, so a Pi started as an app finds them too), then
+// from the server's own `process.env`; and pi's API keys in its `auth.json` (in `$PI_CODING_AGENT_DIR`, else
+// `~/.pi/agent`, as pi finds it). Each is pi-ai's API key; where it was says what its login is: one from the login
+// shell's variable follows it there; one from the server's own environment is a copy (the login shell is started with
+// a minimal environment, so it never sees what was exported where Pi started, and following would hand the login the
+// shell's value, another key, or none); one from `auth.json` is a copy. Only API keys are read: a subscription in
+// `auth.json` is left where it is. Every other variable is never kept. Nothing is logged: a shell or a file that can't
+// be read gives no candidates, never an error with its content.
 
-import type { Context, ProviderTypeId, ThingId } from "@earendil-works/p4/v1";
-import { type ExecutionEnv, findEnvKeys, type MachinePlatform } from "@earendil-works/p4/v1/server";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
+import type { ProviderTypeId } from "@earendil-works/p4/v1/providers";
+import { apiKeyVariables } from "./env-variables.ts";
 import type { Candidate } from "./found.ts";
 
-/** How long the machine may take to print its environment (a profile may be slow, or wait for input). */
-const SHELL_MS = 10_000;
+/** Reads `names` in the login shell: the values of those set, by name. */
+export type ReadShell = (names: string[]) => Promise<Readonly<Record<string, string>>>;
 
 /**
- * The credentials of the providers `providerTypes` on machine `machine` (its connection's `env`, its operating system
- * `platform`): its environment's keys first, then `auth.json`'s entries.
+ * The API keys of the providers `providerTypes` on the server's machine: the login shell's (read with `readShell`),
+ * the server's own environment's, then pi's.
  */
-export async function readMachine(
-	env: ExecutionEnv,
-	platform: MachinePlatform,
-	machine: ThingId,
-	providerTypes: readonly ProviderTypeId[],
-	context: Context,
-): Promise<Candidate[]> {
-	const variables = await environment(env, platform, context);
+export async function readLogins(providerTypes: readonly ProviderTypeId[], readShell: ReadShell): Promise<Candidate[]> {
+	const variables = new Map(providerTypes.map((providerType) => [providerType, apiKeyVariables(providerType)]));
+	const shell = await loginShellValues([...new Set([...variables.values()].flat())], readShell);
 	const found: Candidate[] = [];
-	for (const providerType of providerTypes) {
-		// pi-ai's variables of the provider that hold a value: its lookup also reads this server's own environment, so
-		// only those the machine's environment has count, read from its variables alone.
-		const names = findEnvKeys(providerType, variables)?.filter((name) => variables[name] !== undefined) ?? [];
-		// pi's rule: Anthropic's ANTHROPIC_AUTH_TOKEN is a proxy's bearer, never an API key.
-		const variable = names.find((name) => !(providerType === "anthropic" && name === "ANTHROPIC_AUTH_TOKEN"));
-		const key = variable === undefined ? undefined : variables[variable];
-		if (variable === undefined || key === undefined || key === "") continue;
-		found.push({ providerType, source: { kind: "env", machine, variable }, key });
+	for (const [values, kind] of [
+		[shell, "shell"],
+		[process.env, "server"],
+	] as const) {
+		for (const [providerType, names] of variables) {
+			const variable = names.find((name) => Object.hasOwn(values, name) && values[name] !== "");
+			const key = variable === undefined ? undefined : values[variable];
+			if (variable === undefined || key === undefined) continue;
+			const credential = { type: "api_key", key };
+			found.push({ providerType, source: { kind, variable }, secret: key, credential });
+		}
 	}
-	const dir = agentDir(variables, platform);
-	const path = dir === undefined ? undefined : `${dir}${PATHS[platform].separator}auth.json`;
-	if (path !== undefined) found.push(...(await piLogins(env, machine, path, providerTypes, context)));
+	found.push(...(await piLogins(join(agentDir(), "auth.json"), providerTypes)));
 	return found;
 }
 
-/** Each platform's home variable and path separator. */
-const PATHS = {
-	posix: { home: "HOME", separator: "/" },
-	windows: { home: "USERPROFILE", separator: "\\" },
-} as const satisfies Record<MachinePlatform, { home: string; separator: string }>;
+/** The values of `names` in the login shell; none when it can't be read. */
+async function loginShellValues(
+	names: string[],
+	readShell: ReadShell,
+): Promise<Readonly<Record<string, string | undefined>>> {
+	try {
+		return await readShell(names);
+	} catch {
+		return {};
+	}
+}
 
 /**
- * Pi's agent directory as the machine's `variables` name it, by pi's rule (`getAgentDir`): `$PI_CODING_AGENT_DIR` when
- * set and not empty, a leading `~` its home; else `~/.pi/agent`. Unknown without a home to place it.
+ * Pi's agent directory by pi's rule (`getAgentDir`): `$PI_CODING_AGENT_DIR` when set and not empty, a leading `~` the
+ * home; else `~/.pi/agent`.
  */
-function agentDir(variables: Record<string, string>, platform: MachinePlatform): string | undefined {
-	const set = variables.PI_CODING_AGENT_DIR;
-	const home = variables[PATHS[platform].home];
-	const { separator } = PATHS[platform];
-	if (set === undefined || set === "")
-		return home === undefined ? undefined : `${home}${separator}.pi${separator}agent`;
-	if (set === "~" || set.startsWith("~/") || (platform === "windows" && set.startsWith("~\\"))) {
-		return home === undefined ? undefined : `${home}${set.slice(1)}`;
-	}
+function agentDir(): string {
+	const set = process.env.PI_CODING_AGENT_DIR;
+	if (set === undefined || set === "") return join(homedir(), ".pi", "agent");
+	if (set === "~" || set.startsWith("~/") || set.startsWith(`~${sep}`)) return join(homedir(), set.slice(1));
 	return set;
 }
 
-/** The markers around the environment in the output: an interactive shell may print before and after it. */
-const START = "\u001eP4ENV\u001e";
-const END = "\u001eP4END\u001e";
-
-/** Starts the user's login shell, interactive, with no input, running the script it gets as `$0`. */
-// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, expanded by `sh`, not a JavaScript template.
-const LOGIN_SHELL = 'exec "${SHELL:-/bin/sh}" -l -i -c "$0" </dev/null';
-
 /**
- * Windows: the system's variables, then the user's over them (PowerShell's table ignores case, as Windows does), and
- * the user's `USERPROFILE` (no setting holds it), each `name=value` ended by a NUL, between the markers.
+ * pi's API keys in `auth.json` at `path`, for the providers `providerTypes`, as pi-ai's credentials. An entry naming
+ * only environment variables holds no key, and one that is no API key (a subscription) is not read: both left out. A
+ * file that is missing or not pi's shape gives none.
  */
-const WINDOWS_SCRIPT = [
-	"$all = @{}",
-	"foreach ($scope in 'Machine', 'User') { $set = [Environment]::GetEnvironmentVariables($scope); foreach ($name in $set.Keys) { $all[$name] = $set[$name] } }",
-	"$all['USERPROFILE'] = $env:USERPROFILE",
-	"$out = [char]30 + 'P4ENV' + [char]30",
-	"foreach ($name in $all.Keys) { $out += $name + '=' + $all[$name] + [char]0 }",
-	"[Console]::Out.Write($out + [char]30 + 'P4END' + [char]30)",
-].join("; ");
-
-/** Each platform's command printing its environment between the markers (argv, no shell parsing of our own). */
-const PRINT_ENVIRONMENT = {
-	// `sh` starts the user's shell, which runs the script passed as its `$0`.
-	posix: ["/bin/sh", "-c", LOGIN_SHELL, `printf '${START}'; env -0; printf '${END}'`],
-	// Encoded (UTF-16LE, base64): no quoting of the script through Windows' command line.
-	windows: [
-		"powershell.exe",
-		"-NoProfile",
-		"-NonInteractive",
-		"-EncodedCommand",
-		Buffer.from(WINDOWS_SCRIPT, "utf16le").toString("base64"),
-	],
-} as const satisfies Record<MachinePlatform, readonly string[]>;
-
-/**
- * The environment of `env`'s user on a `platform` machine, read once with no input and a timeout; empty when it can't
- * be read.
- */
-async function environment(
-	env: ExecutionEnv,
-	platform: MachinePlatform,
-	context: Context,
-): Promise<Record<string, string>> {
-	let out = "";
-	const ran = await env.exec(
-		PRINT_ENVIRONMENT[platform],
-		{
-			timeout: SHELL_MS,
-			onOutput: (text, _ctx, info) => {
-				if (info.stream === "stdout") out += text;
-			},
-		},
-		context,
-	);
-	if (!ran.ok) return {};
-	const from = out.indexOf(START);
-	const to = out.indexOf(END, from);
-	if (from < 0 || to < 0) return {};
-	const variables: Record<string, string> = {};
-	for (const pair of out.slice(from + START.length, to).split("\0")) {
-		const equals = pair.indexOf("=");
-		if (equals > 0) variables[pair.slice(0, equals)] = pair.slice(equals + 1);
-	}
-	return variables;
-}
-
-/**
- * pi's API keys in `auth.json` at `path` on `env`'s machine, for the providers `providerTypes`. Its subscriptions
- * (OAuth tokens) are left out: a refresh token rotates, so pi 1.0 and p4 sharing one would sign each other out; p4 signs
- * in to a subscription on its own. An entry naming only environment variables holds no key: left out too. A file
- * that is missing or not pi's shape gives none.
- */
-async function piLogins(
-	env: ExecutionEnv,
-	machine: ThingId,
-	path: string,
-	providerTypes: readonly ProviderTypeId[],
-	context: Context,
-): Promise<Candidate[]> {
-	const read = await env.readTextFile(path, context);
-	if (!read.ok) return [];
+async function piLogins(path: string, providerTypes: readonly ProviderTypeId[]): Promise<Candidate[]> {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(read.value);
+		parsed = JSON.parse(await readFile(path, "utf8"));
 	} catch {
 		return [];
 	}
-	// A trust boundary: a file people and pi 1.0 write.
+	// A trust boundary: a file people and pi write.
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
 	const found: Candidate[] = [];
 	for (const [name, entry] of Object.entries(parsed)) {
@@ -163,7 +87,8 @@ async function piLogins(
 		if (providerType === undefined || typeof entry !== "object" || entry === null) continue;
 		const value = entry as Record<string, unknown>;
 		if (value.type !== "api_key" || typeof value.key !== "string" || value.key === "") continue;
-		found.push({ providerType, source: { kind: "pi", machine }, key: value.key });
+		const credential = { type: "api_key", key: value.key };
+		found.push({ providerType, source: { kind: "pi" }, secret: value.key, credential });
 	}
 	return found;
 }

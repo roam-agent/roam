@@ -10,7 +10,6 @@
 // file: the failed removal is reported. Someone who replaced the temp file by that name meanwhile loses it: a residual
 // race, as whoever can do it has a shell there.
 
-import { randomUUID } from "node:crypto";
 import {
 	BACKGROUND_CONTEXT,
 	type Context,
@@ -21,17 +20,12 @@ import {
 	type P4Principal,
 	type Reference,
 	reportError,
+	uuidv7,
 } from "@earendil-works/p4/v1";
-import {
-	Http,
-	type HttpRequest,
-	type HttpResponse,
-	MachineConnections,
-	type MachineHost,
-	type MachineKeep,
-	Things,
-} from "@earendil-works/p4/v1/server";
-import { FILES_UPLOAD_MAX, UPLOAD_PATH } from "./contract.ts";
+import { Http, type HttpRequest, type HttpResponse, Things } from "@earendil-works/p4/v1/server";
+import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/p4/v1/server/environments";
+import { FILES_UPLOAD_MAX } from "./contract.ts";
+import { UPLOAD_PATH } from "./own.ts";
 import { joined, must, placedIn } from "./places.ts";
 import { filesPlugin } from "./plugin.ts";
 import { startTransfer } from "./transfer.ts";
@@ -95,7 +89,7 @@ export async function land(
 	working: Context,
 ): Promise<void> {
 	// A fixed length, whatever the target's name: any name up to the machine's longest fits.
-	const temp = joined(target.folder, `.p4-upload-${randomUUID()}`);
+	const temp = joined(target.folder, `.p4-upload-${uuidv7()}`);
 	try {
 		must(await at.env.writeFile(temp, new Uint8Array(), working));
 		for await (const chunk of body) {

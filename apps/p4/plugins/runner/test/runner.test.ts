@@ -12,7 +12,8 @@
 // (`WORKER` of p4's base) with the fixture plugins in `workers/`, built by `workerScripts` as a Pi builds them, which
 // tell the test over the same socket where they are: no test reads a process's state from `/proc`. What it reports of
 // its workers' plugins (their `ready`, each reload's answer, their exit) reaches the base in that order, each report
-// naming its worker's number, higher for each next worker of a session (also one a new runner starts).
+// naming its worker's number, higher for each next worker of a session (also one a new runner starts). Workers start
+// with Node's compile cache in the Pi's cache directory.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -36,8 +37,7 @@ import {
 } from "@earendil-works/p4/v1";
 import { type PluginScript, processLock, type WorkerIncarnation } from "@earendil-works/p4/v1/server";
 import { ids, workerScripts } from "@earendil-works/p4/v1/testing";
-import { WORKER } from "../../../src/install.ts";
-import { FORCED_EXIT_MS } from "../../../src/worker.ts";
+import { FORCED_EXIT_MS, WORKER } from "../../../test/base.ts";
 import { collected, eventually } from "../../../test/until.ts";
 import { LocalRunner, START_MS } from "../local-runner.ts";
 import { GRACE_MS, type RunnerRuntime } from "../worker-process.ts";
@@ -122,6 +122,8 @@ async function rig(worker?: RunnerRuntime["worker"], idleMs = 60_000): Promise<R
 	// What the runner reads of the server's runtime: of its store only the queued commits, of the route its controls.
 	const runtime: RunnerRuntime = {
 		dataDir,
+		// Not in the data directory, as a Pi's is not: the workers' compile cache follows this, not the data directory.
+		cacheDir: join(dataDir, "elsewhere", "cache"),
 		store: { settled: () => t.settled() },
 		// The stand-in imports the base's control messages from source, as the real worker of a checkout does.
 		worker: worker ?? { entry: STAND_IN, execArgv: ["--conditions=source", "--disable-warning=ExperimentalWarning"] },
@@ -415,7 +417,7 @@ describe("the local runner's rollouts", () => {
 		assert.deepEqual(await worker.next(), { event: "reload", scripts: "1,1" });
 	});
 
-	// D144 for p4's runner (Chord's workers decide the same): a rollout decides a starting worker from the set it was
+	// As Chord's workers decide it: a rollout decides a starting worker from the set it was
 	// started with, so an apply waits for no `ready`; a plugin that then fails at the start is shipped by the next apply.
 	it("an apply of the start's set while the worker starts ships nothing at once; a plugin failing at the start ships next", async () => {
 		t.scripts = async () => scriptsWith({ p: "1", q: "1" });
@@ -535,6 +537,24 @@ describe("the local runner's rollouts", () => {
 		}
 		for (let i = 0; i < 3; i++) await t.runner.reload(cancellable);
 		assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
+	});
+});
+
+describe("the local runner's worker processes", () => {
+	let t: Rig;
+	beforeEach(async () => {
+		t = await rig();
+	});
+	afterEach(() => t.close());
+
+	it("start with Node's compile cache in the Pi's cache directory", async () => {
+		const { worker } = await ready(t);
+		worker.say("cache");
+		assert.deepEqual(
+			await worker.next(),
+			{ event: "cache", scripts: join(t.runtime.cacheDir, "node") },
+			"the workers' compile cache is in the Pi's cache directory",
+		);
 	});
 });
 
@@ -1098,7 +1118,7 @@ describe("the local runner with the real worker", () => {
 		assert.ok(Date.now() - began >= FORCED_EXIT_MS - 100);
 		assert.deepEqual(t.runner.state()[A], { status: "failed", reason: "exited (code 1)" });
 	});
-	it("an ending worker takes no reload while its end's step runs, then stops: a rollout finds it stopped", async () => {
+	it("an ending worker takes no reload while its end's step runs, answering at once: a rollout finds it stopped", async () => {
 		const ending = only(await workerScripts(WORKERS, context), "ending");
 		t.scripts = async () => ending;
 		await t.runner.start(Session({ session: A }), context);
@@ -1107,15 +1127,18 @@ describe("the local runner with the real worker", () => {
 		assert.deepEqual(await worker.next(), { event: "started", scripts: "" });
 		worker.say("end");
 		assert.deepEqual(await worker.next(), { event: "ending", scripts: "" });
-		// A changed set while it ends (the gated plugin added): the reload reaches the process, which answers none, and
-		// the rollout settles with its exit.
+		// A changed set while it ends (the gated plugin added): the reload reaches the process, which answers that it ends
+		// at once, its end's step still running, so the rollout finds it stopped without waiting for its exit.
 		const gated = only(await workerScripts(WORKERS, context), "gated");
 		t.scripts = async () => [...ending, ...gated];
 		const shipping = rollout(t);
 		assert.deepEqual(await worker.next(), { event: "reload", scripts: "" });
-		worker.say("go");
 		assert.deepEqual(await shipping, [{ kind: "stopped", host: "a" }]);
-		assert.deepEqual(t.runner.state(), {}, "a clean exit");
+		worker.say("go");
+		await eventually(
+			() => t.runner.state(),
+			(state) => Object.keys(state).length === 0,
+		);
 		assert.equal(await storeClosed(t), true, "its store was closed");
 	});
 
@@ -1130,7 +1153,6 @@ describe("the local runner with the real worker", () => {
 			const fixtures = await workerScripts(WORKERS, context);
 			const plugins = [
 				...only(built, "runner"),
-				...only(built, "things"),
 				...only(built, "harness"),
 				...only(fixtures, "joining"),
 				...only(fixtures, "ending"),

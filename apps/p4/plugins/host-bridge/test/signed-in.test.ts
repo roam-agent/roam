@@ -5,8 +5,12 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
-import { BROWSER_SKIP, type Browser, DESKTOP } from "@earendil-works/p4/v1/testing";
+import { MyPreferences } from "@earendil-works/p4/v1/preferences";
+import { BROWSER_SKIP, type Browser, DESKTOP, owner, PHONE } from "@earendil-works/p4/v1/testing";
+import { Theme } from "@earendil-works/p4/v1/web/chrome";
+import { recordFrames } from "../../../test/page-tools.ts";
 import { eventually } from "../../../test/until.ts";
+import type { Appearance } from "../spec/schemas.ts";
 import { VERSION } from "../spec/wire.ts";
 import { AppPage, areas, change, expected, READY, show } from "./app-page.ts";
 import { AREAS, ShellPage } from "./shell-page.ts";
@@ -30,7 +34,53 @@ describe("the signed-in page's bridge", { skip: BROWSER_SKIP }, () => {
 		await pi?.close(context);
 	});
 
+	const saveTheme = async (value: Appearance) => {
+		const principal = await owner(pi.server, context);
+		await pi.server.host.root(
+			async (ctx) => {
+				const theme = await ctx.get(MyPreferences, { key: Theme.name });
+				await theme.set({ version: Theme.version, value }, ctx);
+			},
+			context,
+			{ principal },
+		);
+	};
+
 	describe("in an app", () => {
+		for (const [name, viewport, options] of [
+			["WebView2 desktop", DESKTOP, { webview2: true }],
+			["WebKit phone", PHONE, {}],
+		] as const) {
+			it(`greets with the saved theme and follows personal changes in ${name}`, async () => {
+				await saveTheme("dark");
+				try {
+					await browser.colorScheme("light");
+					await app.open(areas(viewport.width), viewport, options);
+					await app.ready();
+					assert.deepEqual((await app.sent())[0], { kind: "hello", version: VERSION, appearance: "dark" });
+					await browser.wait('document.documentElement.dataset.colorScheme === "dark"');
+					await saveTheme("light");
+					await browser.wait('window.__sent.some((m) => m.kind === "appearance" && m.preference === "light")');
+					await browser.wait('document.documentElement.dataset.colorScheme === "light"');
+					await saveTheme("system");
+					await browser.wait('window.__sent.some((m) => m.kind === "appearance" && m.preference === "system")');
+					await browser.wait("document.documentElement.dataset.colorScheme === undefined");
+					await browser.colorScheme("dark");
+					await app.frames(2);
+					assert.deepEqual(
+						(await app.sent()).filter((m) => m.kind === "appearance"),
+						[
+							{ kind: "appearance", version: VERSION, preference: "light" },
+							{ kind: "appearance", version: VERSION, preference: "system" },
+						],
+					);
+				} finally {
+					await saveTheme("system");
+					await browser.colorScheme("light");
+				}
+			});
+		}
+
 		it("leaves a page as it is: no bridge, no properties, no messages", async () => {
 			await app.open(undefined);
 			assert.equal(await app.listeners("pi-host"), 0);
@@ -138,6 +188,37 @@ describe("the signed-in page's bridge", { skip: BROWSER_SKIP }, () => {
 		});
 	});
 
+	it("greets with System while the theme hold is delayed and follows its recovered value without another hello", async () => {
+		await saveTheme("dark");
+		try {
+			await recordFrames({ browser });
+			await shell.withFrameScript(
+				`window.gate.match = ${JSON.stringify(Theme.name)};
+				addEventListener("release-theme", () => {
+					document.documentElement.dataset.heldTheme = String(window.gate.held.length > 0);
+					window.releaseGate();
+				});`,
+				async () => {
+					await shell.openShell();
+					assert.deepEqual((await shell.got())[0]?.message, {
+						kind: "hello",
+						version: VERSION,
+						appearance: "system",
+					});
+					await browser.evaluate("__hello()");
+					await shell.posted('m.kind === "ready"');
+					// DevTools reads the frame from an isolated world; the event reaches its real script.
+					await shell.inFrame('dispatchEvent(new Event("release-theme"))');
+					assert.equal(await shell.inFrame("document.documentElement.dataset.heldTheme"), "true");
+					await shell.posted('m.kind === "appearance" && m.preference === "dark"');
+					assert.equal((await shell.got()).filter(({ message }) => message.kind === "hello").length, 1);
+				},
+			);
+		} finally {
+			await saveTheme("system");
+		}
+	});
+
 	describe("framed", () => {
 		beforeEach(() => shell.openShell());
 
@@ -206,11 +287,8 @@ describe("the signed-in page's bridge", { skip: BROWSER_SKIP }, () => {
 		it("takes the shell's link base for the page's links, never one of another origin", async () => {
 			const base = `${shell.origin}/pi/acme/p1`;
 			const home = () =>
-				shell.inFrame<string | null>(
-					`document.querySelector("[data-switcher-home]")?.getAttribute("href") ?? null`,
-				);
-			await shell.frameWait(`document.querySelector("[data-switcher]") !== null`);
-			await shell.inFrame(`document.querySelector("[data-switcher]").click()`);
+				shell.inFrame<string | null>(`document.querySelector("[data-switcher-pi]")?.getAttribute("href") ?? null`);
+			await shell.frameWait(`document.querySelector("[data-switcher-pi]") !== null`);
 			await browser.evaluate(`__hello(${JSON.stringify(base)})`);
 			await shell.posted(`m.kind === "ready"`);
 			await eventually(home, (href) => href === base);
@@ -221,16 +299,14 @@ describe("the signed-in page's bridge", { skip: BROWSER_SKIP }, () => {
 			assert.equal(href, "/", "a link base of another origin is none");
 		});
 
-		it("gives the switcher's links their href under the link base: Copy Link copies what Ctrl opens", async () => {
+		it("gives the switcher's π its href under the link base: Copy Link copies what Ctrl opens", async () => {
 			// What a person copies must be what a Ctrl click opens.
 			const base = `${shell.origin}/pi/acme/p1`;
 			await browser.evaluate(`__hello(${JSON.stringify(base)})`);
 			await shell.posted(`m.kind === "ready"`);
-			await shell.frameWait(`document.querySelector("[data-switcher]") !== null`);
-			await shell.inFrame(`document.querySelector("[data-switcher]").click()`);
-			await shell.frameWait(`document.querySelector("[data-switcher-home]") !== null`);
+			await shell.frameWait(`document.querySelector("[data-switcher-pi]") !== null`);
 			const ctrl = await shell.inFrame<{ href: string; prevented: boolean }>(`(() => {
-				const a = document.querySelector("[data-switcher-home]");
+				const a = document.querySelector("[data-switcher-pi]");
 				// Last on the way up, after the page's handlers (React's root): whether they left the click to the browser;
 				// then the test keeps the browser from opening the tab.
 				let prevented = true;
@@ -241,20 +317,16 @@ describe("the signed-in page's bridge", { skip: BROWSER_SKIP }, () => {
 			})()`);
 			// The href is the shell's page of home, and the page leaves the Ctrl click to the browser.
 			assert.deepEqual(ctrl, { href: base, prevented: false });
-			// A plain pick moves the page in place, to its own route (the frame's origin); the Ctrl click closed the menu.
+			// A plain click moves the page in place, to its own route (the frame's origin).
 			await browser.evaluate(`__post({ kind: "navigate", version: 1, key: "/me", entry: "push" })`);
 			await shell.posted(`m.kind === "route" && m.key === "/me"`);
-			await shell.frameWait(`document.querySelector("[data-switcher-home]") === null`);
-			await shell.inFrame(`document.querySelector("[data-switcher]").click()`);
-			await shell.frameWait(`document.querySelector("[data-switcher-home]") !== null`);
-			await shell.inFrame(`document.querySelector("[data-switcher-home]").click()`);
+			await shell.frameWait(`location.pathname === "/me"`);
+			await shell.inFrame(`document.querySelector("[data-switcher-pi]").click()`);
 			await shell.frameWait(`location.pathname === "/" && location.origin === ${JSON.stringify(pi.origin)}`);
 			// Without a link base the href is the route itself.
 			await browser.evaluate("__hello()");
 			await shell.posted(`m.kind === "ready" && m.sequence === 2`);
-			await shell.frameWait(`document.querySelector("[data-switcher-home]") === null`);
-			await shell.inFrame(`document.querySelector("[data-switcher]").click()`);
-			await shell.frameWait(`document.querySelector("[data-switcher-home]")?.getAttribute("href") === "/"`);
+			await shell.frameWait(`document.querySelector("[data-switcher-pi]")?.getAttribute("href") === "/"`);
 		});
 	});
 });

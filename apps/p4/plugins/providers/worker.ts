@@ -2,13 +2,16 @@
 // (`thingHarness(self, Kind)`) with its request code (`ModelProviderCode`, pi-ai's built-in provider loaded at the
 // first request), and the interface's one part over every held model provider whatever its kind: a provider per held
 // model provider with Use whose kind has request code (`held-provider.ts`), the models in use and their definitions
-// (`models-in-use.ts`), the interface's namespace with its models tool (`tools.ts`), and `ready`.
+// (`models-in-use.ts`), the interface's namespace with its models tool (`tools.ts`), and `ready`; and the mentions of
+// models and thinking levels (`model-expansion.ts`).
 
 import { contribute, defineFacet, type Provider } from "@earendil-works/p4/v1";
-import { loadProvider, SessionSettings, thingHarness } from "@earendil-works/p4/v1/worker";
+import { loadProvider } from "@earendil-works/p4/v1/worker";
+import { SessionSettings, thingHarness } from "@earendil-works/p4/v1/worker/harness";
 import { BUILT_IN_MODEL_PROVIDERS, ModelProviderV1, type ProviderTypeId } from "./contract.ts";
 import { ModelProviderCode, type ModelProviderRequests } from "./contract.worker.ts";
 import { BUILT_IN_PROVIDERS, providerTypeOf } from "./kinds.ts";
+import { modelMentionWorker } from "./model-expansion.ts";
 import { ModelsInUse } from "./models-in-use.ts";
 import { providersPlugin } from "./plugin.ts";
 import { firstByKey } from "./registries.ts";
@@ -17,6 +20,7 @@ import { modelsTool } from "./tools.ts";
 export default defineFacet((host, self) => {
 	host.serve(ModelProviderCode, { compose: firstByKey((entry: ModelProviderRequests) => entry.kind) });
 	for (const Kind of BUILT_IN_MODEL_PROVIDERS) thingHarness(self, Kind);
+	modelMentionWorker(self);
 	self.contribute(
 		ModelProviderCode,
 		BUILT_IN_MODEL_PROVIDERS.map((Kind, at) => ({
@@ -26,7 +30,7 @@ export default defineFacet((host, self) => {
 	);
 	contribute(host, providersPlugin.id("worker"), (object) => {
 		const code = object.registry(ModelProviderCode);
-		// The models chosen: the registry the harness follows (base-internal; the sessions plugin contributes it).
+		// The models chosen: the harness's registry, which the sessions plugin contributes.
 		const settings = object.registry(SessionSettings);
 		const inUse = new ModelsInUse(
 			() => settings.value,

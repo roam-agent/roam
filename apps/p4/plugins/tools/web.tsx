@@ -1,36 +1,28 @@
-// The tools plugin's web facet: the coding tools' look (their title and icon, in lists, Settings and Super Admin's
-// tree; no view: opened, their Settings face shows), their Settings part and their make step (`switches.tsx`), the
+// The tools plugin's web facet: the coding tools' look (their title and icon, in lists and Settings; no
+// view: opened, their Settings face shows), their Settings part and their make step (`switches.tsx`), the
 // plugin's texts, so the ticks are labelled in words; the coding app's Tools settings section (the coding tools in
-// effect at each level, Change here with bash off); and the file tools' small cards (`file-cards.tsx`, a link to the
-// file in the Files pane; ERNDL-1278 grows them).
+// effect at each level, Change here with bash off); and the coding tools' cards (`coding-cards.tsx`: their words, their
+// steps' descriptions and inputs, and a file's link in the File pane over its preview).
 
 import { defineFacet, Translations } from "@earendil-works/p4/v1";
-import { BuildIcon, CodingSettings, thingPage, toolCard } from "@earendil-works/p4/v1/web";
+import { BuildIcon, pluginTitle, TerminalIcon, thingPage } from "@earendil-works/p4/v1/web";
+import { toolCard } from "@earendil-works/p4/v1/web/transcript";
+import { CODING_CARDS } from "./coding-cards.tsx";
 import { CodingToolsKind } from "./contract.ts";
-import { FILE_CARDS } from "./file-cards.tsx";
 import { messages } from "./messages.ts";
 import { toolsPlugin } from "./plugin.ts";
 import { CodingToolsMake, CodingToolsSettings } from "./switches.tsx";
 
 export default defineFacet((_host, self) => {
+	pluginTitle(self, { plugin: toolsPlugin.name, title: messages.message("plugin"), icon: TerminalIcon });
 	thingPage(self, CodingToolsKind, {
 		title: messages.message("kindTitle"),
-		Icon: BuildIcon,
+		icon: BuildIcon,
 		views: [],
-		Make: CodingToolsMake,
-		Settings: CodingToolsSettings,
+		make: { component: CodingToolsMake },
+		settings: { component: CodingToolsSettings },
+		hiddenLine: messages.message("hiddenLine"),
 	});
-	self.contribute(CodingSettings, [
-		{
-			id: toolsPlugin.id("tools"),
-			title: messages.message("toolsSection"),
-			description: messages.message("toolsLine"),
-			order: 20,
-			levels: ["root", "place", "session"],
-			type: "kind",
-			kind: CodingToolsKind,
-		},
-	]);
-	for (const { tool, card } of FILE_CARDS) toolCard(self, tool, card);
+	for (const { tool, card } of CODING_CARDS) toolCard(self, tool, card);
 	self.contribute(Translations, messages.translations);
 });

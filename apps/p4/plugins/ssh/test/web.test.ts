@@ -3,7 +3,8 @@
 // Host, Port, User; the name follows `user@host` until edited; a pasted key; Test connection shows the steps live, the
 // new host key waits for Trust, then every step passes and Make makes the host. Settings, light and dark: Anna, an
 // Editor, sees the status line, the Connection, Sign-in (Pi's key with its public key) and Host key sections, and saves
-// the user she adds (Save only once something changed); Anna as a Participant (Use only) sees nothing of it. Skipped
+// the user she adds (Save only once something changed); read only (seen from a place below), the same as words with
+// nothing to press; Anna as a Participant (Use only) sees nothing of it. Skipped
 // without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN` (the make also without an sshd).
 
 import assert from "node:assert/strict";
@@ -12,11 +13,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, sourceKey } from "@earendil-works/p4/v1";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/p4/v1";
 import { makeThing, Things } from "@earendil-works/p4/v1/server";
-import { BROWSER_SKIP, DESKTOP, ids, PHONE, SHOTS } from "@earendil-works/p4/v1/testing";
+import { BROWSER_SKIP, DESKTOP, ids, type PageWorld, PHONE, pageWorld, SHOTS } from "@earendil-works/p4/v1/testing";
+import { LOOKS, THINGS_PROBE } from "../../../test/page-tools.ts";
 import { eventually } from "../../../test/until.ts";
-import { LOOKS, type PageWorld, pageWorld } from "../../things/test/page-world.ts";
 import { SshAccess } from "../access.ts";
 import { SshHost, type SshHostId } from "../contract.ts";
 import { SshStore } from "../store.ts";
@@ -65,25 +66,34 @@ describe("making an SSH host", { skip: BROWSER_SKIP === false ? SSHD_SKIP : BROW
 		it(`tests the connection live, trusts the new key, and makes the host named user@host (${look})`, async () => {
 			const sshd = await startSshd();
 			const dir = await mkdtemp(join(tmpdir(), "p4-ssh-web-"));
-			const w = await pageWorld({ viewport });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
 			try {
 				execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, "key")]);
 				const key = execFileSync("cat", [join(dir, "key")], { encoding: "utf8" });
 				await sshd.authorize(execFileSync("cat", [join(dir, "key.pub")], { encoding: "utf8" }));
 				const user = userInfo().username;
 				await w.probe("add");
+				// Under Machines with the other machine kinds: found by its name, once the sheet is still.
+				await w.shows("[data-things-make-choices]");
+				await w.page.browser.settled("[data-things-add-query]");
+				await w.page.browser.type("[data-things-add-query]", "SSH");
 				await w.page.browser.click(`[data-things-make="${SshHost.name}"]`);
 				await w.shows("[data-ssh-make] [data-ssh-public-key]");
 				await w.page.browser.type("[data-ssh-host]", "127.0.0.1");
 				await w.page.browser.type("[data-ssh-port]", String(sshd.port));
 				await w.page.browser.type("[data-ssh-user]", user);
 				await w.page.browser.wait(
-					`document.querySelector("[data-things-make-name]")?.value === ${JSON.stringify(`${user}@127.0.0.1`)}`,
+					`document.querySelector("[data-things-make-name-open]")?.textContent === ${JSON.stringify(`${user}@127.0.0.1`)}`,
 				);
 				await w.page.browser.click(`[data-ssh-method="pasted"]`);
 				await w.shows("[data-ssh-private-key]");
 				await w.page.browser.type("[data-ssh-private-key]", key);
+				// Below the fold: the click scrolls it to the nearest edge, which the sheet's scroll padding keeps above the
+				// step's foot (Make) standing over the sheet's bottom.
 				await w.page.browser.click("[data-ssh-test-run]");
+				// Its run shown first (the button held until it started): the Trust of the run the fields started when they
+				// settled would trust keys for a test the panel then leaves.
+				await w.page.browser.wait(`document.querySelector("[data-ssh-test-run]")?.disabled === false`);
 				await w.shows(`[data-ssh-trust="new"]`);
 				assert.ok(await visible(w, `[data-ssh-trust="new"]`), "Trust is offered for the new key");
 				await w.page.browser.click(`[data-ssh-trust="new"]`);
@@ -92,14 +102,10 @@ describe("making an SSH host", { skip: BROWSER_SKIP === false ? SSHD_SKIP : BROW
 					`document.querySelector("[data-ssh-step='pi']")?.dataset.sshStepStatus === "passed"`,
 				);
 				await w.page.browser.screenshot(join(SHOTS, `ssh-host-make-${look}.png`));
-				await w.page.browser.click("[data-ssh-make-go]");
-				const maker = sourceKey({ kind: "person", person: personOf(w) });
+				await w.page.browser.click("[data-things-make-go]");
+				const maker = { kind: "person", person: personOf(w) } as const;
 				const made = await eventually(
-					() =>
-						w.store(
-							async (store, ctx) =>
-								(await store.things.ofMaker.page({ sourceKey: maker, kind: SshHost.name }, 1, ctx)).items[0],
-						),
+					() => w.store(async (store, ctx) => (await store.madeBy(maker, SshHost.name, ctx))[0]),
 					(row) => row !== undefined,
 				);
 				assert.equal(made?.name, `${user}@127.0.0.1`, "named user@host");
@@ -117,7 +123,7 @@ describe("an SSH host's Settings", { skip: BROWSER_SKIP }, () => {
 	for (const { viewport, colorScheme } of LOOKS) {
 		const look = `${viewport.phone ? "phone" : "desktop"}, ${colorScheme}`;
 		it(`shows Anna, an Editor, its sections, and saves the user she adds (${look})`, async () => {
-			const w = await pageWorld({ viewport, colorScheme });
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport, colorScheme });
 			try {
 				const box = await buildBox(w);
 				await w.probe("settings-thing", { t: box });
@@ -158,8 +164,43 @@ describe("an SSH host's Settings", { skip: BROWSER_SKIP }, () => {
 		});
 	}
 
+	for (const viewport of [DESKTOP, PHONE]) {
+		it(`shows Anna, an Editor, its state read only, nothing to press (${viewport.phone ? "phone" : "desktop"})`, async () => {
+			const w = await pageWorld({ plugins: [THINGS_PROBE], viewport });
+			try {
+				const box = await buildBox(w);
+				await w.probe("settings-part-read-only", { t: box });
+				await w.shows('[data-ssh-settings="read"] [data-ssh-trusted]');
+				for (const section of [
+					"[data-ssh-status]",
+					"[data-ssh-connection]",
+					"[data-ssh-sign-in-section]",
+					"[data-ssh-host-key]",
+				])
+					assert.ok(await visible(w, section), section);
+				assert.equal(await w.page.browser.text("[data-ssh-address-host]"), "Host: build.example");
+				const signIn = (await stored(w, box))?.signIn;
+				assert.equal(
+					await w.page.browser.evaluate(`document.querySelector("[data-ssh-public-key]")?.textContent`),
+					signIn?.kind === "managed" ? signIn.publicKey : "",
+				);
+				for (const absent of [
+					"[data-ssh-host]",
+					"[data-ssh-test-run]",
+					"[data-ssh-save-address]",
+					"[data-ssh-sign-in-replace]",
+					"[data-ssh-check-again]",
+				])
+					assert.equal(await w.gone(absent), true, absent);
+				assert.deepEqual(w.page.browser.errors, []);
+			} finally {
+				await w.close();
+			}
+		});
+	}
+
 	it("shows Anna as a Participant, with Use only, nothing of it", async () => {
-		const w = await pageWorld({ ...LOOKS[0]!, as: "participant" });
+		const w = await pageWorld({ plugins: [THINGS_PROBE], ...LOOKS[0]!, as: "participant" });
 		try {
 			const box = await w.page.server.host.root(async (ctx) => {
 				const things = await ctx.get(Things, {});

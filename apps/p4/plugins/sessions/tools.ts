@@ -2,60 +2,60 @@
 // are an acting override kind: `make` makes an Override here at a place (Admin there for agents), starting from the
 // defaults in effect there with the given fields replacing them; `read` and `edit` act on one by id, opened for the
 // call (`getThingWith`), Edit an agent's only at Admin; `edit` changes only the fields given, in the store's commit
-// (`setFields`), so a script's edits at once all hold. Sessions (`pi__sessions__session`): `make` makes a session in a
-// workspace where the agents may make one; the new session's own agents wait for a person's message (Send is a
-// people's tick). Nothing is held for either.
+// (`setFields`), so a script's edits at once all hold. Nothing is held for them. The session kind's own tools
+// (`pi__sessions__session`: make, read, edit; where the agents work is `edit`'s `location`) are `session-tools.ts`'s.
 
 import {
 	agentTool,
-	bool,
-	type FacetSelf,
+	contribute,
+	type FacetHost,
 	obj,
 	opt,
-	SessionId,
-	sessionOf,
+	type P4Principal,
 	str,
 	Workspace,
 	WorkspaceId,
 	withTicks,
 } from "@earendil-works/p4/v1";
+import { chord } from "@earendil-works/p4/v1/worker";
 import {
 	answered,
-	chord,
 	defineTool,
 	getThingWith,
 	inEffectAt,
 	MAKER_NOTE,
 	makeAsAgents,
-	makeWorkspaceAsAgents,
 	type SessionObjects,
+	SessionSettings,
 	thingTools,
 	WORKSPACE_FROM,
 	workspaceTools,
-} from "@earendil-works/p4/v1/worker";
+} from "@earendil-works/p4/v1/worker/harness";
 import {
 	DefaultsFields,
 	FIRST_DEFAULTS,
-	LocationOrNull,
-	ModelChoiceOrNull,
 	SessionDefaults,
 	SessionDefaultsId,
 	SessionDefaultsKind,
 	SessionWorkspace,
 } from "./contract.ts";
+import { sessionsPlugin } from "./plugin.ts";
+import { sessionToolsOf } from "./session-tools.ts";
 
 /** Where a Defaults' id comes from, as the tools' descriptions say it. */
 const DEFAULTS_FROM = `\`defaults\` from ${agentTool(Workspace.name, "things")} or a make's answer`;
 
-/** Gives the session's agents the sessions plugin's tools (`self`: the plugin's worker facet's). */
-export function sessionTools(self: FacetSelf): void {
-	thingTools(self, SessionDefaultsKind, {
-		description: "Session defaults: what a new session made at or below their place starts with.",
-		tools: ({ here }) => [makeDefaults(here), readDefaults(), editDefaults()],
-	});
-	workspaceTools(self, SessionWorkspace, {
-		description: "Sessions: places with an agent of their own; make one in a workspace.",
-		tools: ({ here }) => [makeSession(here)],
+/**
+ * Gives the session's agents the sessions plugin's tools, from an object of their own on `host` (the session's tools
+ * read the worker's settings: a registry is read from an object).
+ */
+export function sessionTools(host: FacetHost<P4Principal>): void {
+	contribute(host, sessionsPlugin.id("tools"), (self) => {
+		thingTools(self, SessionDefaultsKind, {
+			description: "Session defaults: what a new session made at or below their place starts with.",
+			tools: ({ here }) => [makeDefaults(here), readDefaults(), editDefaults()],
+		});
+		workspaceTools(self, SessionWorkspace, sessionToolsOf(self.registry(SessionSettings)));
 	});
 }
 
@@ -120,32 +120,5 @@ function editDefaults() {
 					context,
 				),
 			),
-	});
-}
-
-/** `make`: a session in a workspace where the agents may make one. */
-function makeSession(here: SessionObjects["here"]) {
-	return defineTool({
-		name: "make",
-		description:
-			`Makes a session in a workspace (${WORKSPACE_FROM}): a place with an agent of its own. \`shared: false\` ` +
-			"makes it Private (only people given a role in it, and Admins from above, see it); left out, `shared`, " +
-			"`model` and `location` follow the nearest session defaults. Its own agents wait for a person's message. " +
-			`Answers \`{ session }\`. ${MAKER_NOTE}`,
-		parameters: obj({
-			workspace: WorkspaceId,
-			name: str({ min: 1, max: 200 }),
-			model: opt(ModelChoiceOrNull),
-			location: opt(LocationOrNull),
-			shared: opt(bool()),
-		}),
-		structuredOutputSchema: obj({ session: SessionId }),
-		execute: async ({ workspace, name, ...input }, _api, context) => {
-			const made = await chord(
-				(ctx) => makeWorkspaceAsAgents(here, workspace, SessionWorkspace, { name, input }, ctx),
-				context,
-			);
-			return answered({ session: sessionOf(made) });
-		},
 	});
 }

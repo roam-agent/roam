@@ -2,13 +2,13 @@
 // owner check) and a base view the test drives: the owner holds it and every other caller is refused; each member
 // follows the base's value live; a held object attaches to each value once and its release detaches every observer, so
 // nothing runs while nobody holds it; its activation starts the bases' recording; `apply()` is the base's apply path
-// and answers the record's number.
+// and answers the record's number; `supervised` is the base's, and `restart()` restarts a supervised server after its
+// answer and is refused on one no supervisor would start again; a holder of version 1 (a page from before) binds.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	type ApplyRecord,
-	ControlPlugins,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
 	type HostFailures,
@@ -18,10 +18,11 @@ import {
 	until,
 } from "@earendil-works/p4/v1";
 import { type ApplyResult, type DiscoveryRows, ServerRuntime } from "@earendil-works/p4/v1/server";
-import { ids, owner as machineOwner, person } from "@earendil-works/p4/v1/testing";
-import { FollowedValue } from "../../../src/followed-value.ts";
-import { eventually, within } from "../../../test/until.ts";
-import { type World, world } from "../../things/test/world.ts";
+import { ids, owner as machineOwner, person, within } from "@earendil-works/p4/v1/testing";
+import { FollowedValue } from "../../../test/followed.ts";
+import { type World, world } from "../../../test/things/world.ts";
+import { eventually } from "../../../test/until.ts";
+import { ControlPlugins, ControlPluginsV1 } from "../contract.ts";
 import controlServer from "../server.ts";
 
 /** A clean record numbered `seq`. */
@@ -34,8 +35,8 @@ const recordOf = (seq: number): ApplyRecord => ({
 	comparison: { kind: "compared" },
 });
 
-/** The base's view as the test drives it, and what the object asked of the base. */
-function base() {
+/** The base's view as the test drives it (a supervised server's when `supervised`), and what the object asked of it. */
+function base(supervised = false) {
 	const values = {
 		marks: new FollowedValue<PluginMarks>({ dirty: [], install: [], set: false, base: [] }),
 		discovery: new FollowedValue<DiscoveryRows>({
@@ -45,9 +46,11 @@ function base() {
 		failures: new FollowedValue<HostFailures[]>([{ host: { kind: "server" }, failed: [] }]),
 		lastApply: new FollowedValue<ApplyRecord | null>(null),
 	};
-	const asked = { recordBases: 0, applies: 0 };
+	const asked = { recordBases: 0, applies: 0, restarts: 0 };
 	const runtime = {
 		machine: { user: "ann", hostname: "test" },
+		supervised,
+		restart: () => void asked.restarts++,
 		plugins: {
 			marks: values.marks.attach,
 			discovery: values.discovery.attach,
@@ -73,13 +76,18 @@ let w: World;
 let b: ReturnType<typeof base>;
 let owner: P4Principal;
 
-beforeEach(async () => {
-	b = base();
+/** The world over `b`, and its owner. */
+async function start(): Promise<void> {
 	w = await world(context, [
 		{ name: "pi.server", facet: b.facet },
 		{ name: "pi.control", facet: controlServer },
 	]);
 	owner = await machineOwner(w, context);
+}
+
+beforeEach(async () => {
+	b = base();
+	await start();
 });
 
 afterEach(() => w.close(context));
@@ -142,6 +150,54 @@ describe("pi.control.plugins", () => {
 				assert.deepEqual(await ref.apply({}, ctx), { seq: 1 });
 				await until(ref.lastApply, (last) => last?.seq === 1, within("the record", ctx));
 				assert.equal(b.asked.applies, 1);
+			},
+			context,
+			{ principal: owner },
+		);
+	});
+
+	it("says the server is not supervised and refuses a restart there, which would only stop it", async () => {
+		await w.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(ControlPlugins, {});
+				assert.equal(ref.supervised.value, false);
+				await assert.rejects(
+					ref.restart({}, ctx),
+					(error) => isChordError(error) && error.code === "unavailable",
+					"a restart refused without a supervisor",
+				);
+			},
+			context,
+			{ principal: owner },
+		);
+		assert.equal(b.asked.restarts, 0);
+	});
+
+	it("restarts a supervised server once its answer is out", async () => {
+		await w.close(context);
+		b = base(true);
+		await start();
+		await w.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(ControlPlugins, {});
+				assert.equal(ref.supervised.value, true);
+				assert.deepEqual(await ref.restart({}, ctx), {});
+			},
+			context,
+			{ principal: owner },
+		);
+		await eventually(
+			() => b.asked.restarts,
+			(restarts) => restarts === 1,
+		);
+	});
+
+	it("binds a holder of version 1, a page from before a restart", async () => {
+		await w.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(ControlPluginsV1, {});
+				assert.deepEqual(ref.failures.value, [{ host: { kind: "server" }, failed: [] }]);
+				assert.deepEqual(await ref.apply({}, ctx), { seq: 1 });
 			},
 			context,
 			{ principal: owner },

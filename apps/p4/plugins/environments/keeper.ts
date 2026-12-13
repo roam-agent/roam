@@ -1,16 +1,18 @@
-// The keeper (target §7, `MachineKeeper` and `MachineConnections`, `contract.server.ts`): one connection per machine on
-// the server, made through its kind's connector (`MachineHosts`) at the first reach, under a context no caller cancels,
-// and shared by every later caller. A failed connect, also a connector that throws at once, is dropped, so the next
-// reach tries again. A connection is dropped and closed on `forget` (the machine deleted: `machineGone`), on `reconnect`
-// (`reconnectMachine`: its kind's data changed), when its kind's connector changes (its plugin reloaded, uninstalled or
-// replaced: each composition of `MachineHosts` compared by identity, in order, inside the batch that made it, so a
-// connector replaced and put back before anyone looked still drops what the replaced one made, and another kind's
-// change keeps it) and at the keeper's end (the plugin reloaded or the server closing). An entry is compared by
-// identity: a connect that resolves for an entry no longer kept closes its connection and is never kept, and the
-// callers still waiting on it are refused at the drop (after a `forget` the machine is gone, so connecting again would
-// be wrong; one rule for every drop). A caller waits as a waiter it removes when its context is cancelled, so a connect
-// that hangs keeps nothing of the callers that gave up on it. A machine's status is the last connect's outcome: a new
-// `MachineKeep` value is published at each change, so `machineStatus` follows it through the registry.
+// The keeper (target §7, `MachineKeeper` in `own.server.ts` and `MachineConnections` in `contract.server.ts`): one
+// connection per machine on the server, made through its kind's connector (`MachineHosts`) at the first reach, under a
+// context no caller cancels, and shared by every later caller. A failed connect, also a connector that throws at once,
+// is dropped, so the next reach tries again. A connection is dropped and closed on `forget` (the machine deleted:
+// `machineGone`), on `reconnect` (`reconnectMachine`: its kind's data changed), when its kind's connector changes (its
+// plugin reloaded, uninstalled or replaced: each composition of `MachineHosts` compared by identity, in order, inside
+// the batch that made it, so a connector replaced and put back before anyone looked still drops what the replaced one
+// made, and another kind's change keeps it) and at the keeper's end (the plugin reloaded or the server closing). An
+// entry is compared by identity: a connect that resolves for an entry no longer kept closes its connection and is never
+// kept, and the callers still waiting on it are refused at the drop (after a `forget` the machine is gone, so
+// connecting again would be wrong; one rule for every drop). A caller waits as a waiter it removes when its context is
+// cancelled, so a connect that hangs keeps nothing of the callers that gave up on it. A machine's status is the last
+// connect's outcome: a new `MachineKeep` value is published at each change, so `machineStatus` follows it through the
+// registry. Its `home` answers a machine's home folder through the same reach, for server code that has only a `ctx`
+// (`machineHome`).
 
 import {
 	BACKGROUND_CONTEXT,
@@ -28,6 +30,7 @@ import {
 	type Static,
 	type Writable,
 } from "@earendil-works/p4/v1";
+import { Things } from "@earendil-works/p4/v1/server";
 import {
 	type MachineConnection,
 	MachineConnections,
@@ -35,9 +38,10 @@ import {
 	type MachineHost,
 	MachineHosts,
 	type MachineKeep,
-	MachineKeeper,
+	reachMachine,
 } from "./contract.server.ts";
 import type { MachineId, MachineStatus } from "./contract.ts";
+import { MachineKeeper } from "./own.server.ts";
 import { environmentsPlugin } from "./plugin.ts";
 
 /** Serves the keeper on `host`, `MachineConnections` with it, and holds the keeper for the plugin's life. */
@@ -62,6 +66,10 @@ export function serveKeeper(host: FacetHost<P4Principal>): void {
 				keeper.drop(machine);
 				return null;
 			},
+			// The things layer held per call: a hold kept for the keeper's life would tie its connections to its reloads.
+			home: async ({ workspace, machine }, ctx) =>
+				(await reachMachine(await ctx.get(Things, {}), keeper.published.value, workspace, machine, ctx))?.home ??
+				null,
 		};
 	});
 	contribute(host, environmentsPlugin.id("keeper-held"), (self) => void self.get(MachineKeeper, {}));
@@ -189,7 +197,10 @@ class Keeper {
 		}
 	}
 
-	/** Connects machine `machine` through `connector` for every caller: the first, under `context`, waits for its host. */
+	/**
+	 * Connects machine `machine` through `connector` for every caller: the first, under `context`, waits for its host.
+	 *
+	 */
 	#connect(machine: MachineId, connector: MachineConnector, context: Context): Promise<MachineHost> {
 		const { promise: connection, resolve } = Promise.withResolvers<MachineConnection>();
 		const entry: Entry = { connector, connection, host: undefined, waiters: new Set() };
