@@ -7,8 +7,10 @@
  * - hub subcommands (`roam profile …`, `roam use`/`roam unuse`)
  *   are dispatched before pi starts and end the process
  * - `roam --as <name>` and the stored default profile resolve to a
- *   materialized isolated agent dir; PI_CODING_AGENT_DIR is set in-process
- *   before delegating (getAgentDir() is read lazily, so this is safe)
+ *   materialized profile dir whose settings files the run uses; the process
+ *   itself stays on the shared agent dir (ROAM_PROFILE_DIR, read by plus's
+ *   profile-settings layer) so instructions, memory, tasks, extensions,
+ *   skills, packages and sessions are shared with plain `roam` runs
  * - anything else passes through untouched, with the roam welcome banner
  *   registered as a hidden built-in extension (TUI startup header) and, before
  *   extensions load, as the startup header itself (see ui/banner.ts)
@@ -24,11 +26,10 @@ import {
 	recordDirectoryProfile,
 	resolveLaunch,
 } from "@roam-agent/roam-hub";
-import { ENV_AGENT_DIR, getAgentDir } from "../../../coding-agent/src/config.ts";
 import type { MainOptions } from "../../../coding-agent/src/main.ts";
 import { main as upstreamMain } from "../../../coding-agent/src/main.ts";
 import { createTerminalAuthInteraction, loginProvider } from "../../../plus/src/auth/login.ts";
-import { ENV_BASE_AGENT_DIR } from "../../../plus/src/coding-agent/core/profile-settings.ts";
+import { ENV_PROFILE_DIR } from "../../../plus/src/coding-agent/core/profile-settings.ts";
 import { setDefaultSessionInteractive } from "../../../plus/src/coding-agent/core/session-manager.ts";
 import { setStartupHeader } from "../../../plus/src/coding-agent/modes/interactive/startup-header.ts";
 import {
@@ -143,30 +144,23 @@ export async function main(args: string[], options?: MainOptions) {
 			console.error(`Error: Profile '${plan.name}' not found. Use 'roam profile list' to see available profiles.`);
 			process.exit(1);
 		}
-		// `roam list` reports installed package paths. Launched under a profile,
-		// those resolve through the materialized profile's symlinked npm dir
-		// (…/profiles/<name>/npm → ~/.pi/agent/npm), so upstream prints the
-		// profile path while the real files live in the shared base agent dir —
-		// misleading next to find/fd, which don't follow symlinks. List is
-		// read-only and profile-independent (packages and their install root are
-		// shared across profiles), so run it against the base agent dir and the
-		// reported paths come out canonical.
+		// `roam list` reports installed package paths, which live in the shared
+		// agent dir. List is read-only and profile-independent (packages and their
+		// install root are shared across profiles), so run it without a profile:
+		// the reported paths come out canonical and no profile files are touched.
 		if (!isPackageListCommand(plan.remainingArgs)) {
-			// ENV_AGENT_DIR is the original config module's constant
-			// ("PI_CODING_AGENT_DIR"); the plus config wrapper shadows only the
-			// display name, not the env var layout. Record the pre-profile agent
-			// dir first: ROAM_BASE_AGENT_DIR activates the runtime settings
-			// layering in packages/plus/src/coding-agent/core/settings-manager.ts
-			// (~/.pi/agent/settings.json below the profile's settings.json, profile
-			// wins), which also makes the old packages exit-sync unnecessary —
-			// `packages` is a general key now and is written straight to the base.
-			process.env[ENV_BASE_AGENT_DIR] = getAgentDir();
 			// profiles.json may hold plain ids pi's catalog does not know (desktop
 			// saves, or profiles saved before classification existed); classify
 			// them into custom model definitions so the materialized models.json
 			// registers them and pi can resolve them at run time.
 			const profileDir = materializeProfile(plan.name, withAutoCustomModels(profile, plan.name));
-			process.env[ENV_AGENT_DIR] = profileDir;
+			// The run stays on the shared agent dir (PI_CODING_AGENT_DIR untouched):
+			// instructions, memory, tasks, extensions, skills, packages, MCP config
+			// and sessions are the machine's, exactly as for a plain `roam` run. Only
+			// the profile's own files are redirected: settings.json, auth.json,
+			// models.json, model-input.json and the packages snapshot. See
+			// packages/plus/src/coding-agent/core/profile-settings.ts.
+			process.env[ENV_PROFILE_DIR] = profileDir;
 			// Remember the profile for this directory: the next `roam` launch from
 			// here resolves to it ahead of the stored default (see resolveLaunch).
 			recordDirectoryProfile(process.cwd(), plan.name);
@@ -175,8 +169,8 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (importCommand) {
 		try {
-			// After the profile block: the store an import lands in follows the
-			// agent dir, which a profile switches to the materialized profile dir.
+			// The import lands in the shared session store: profiles redirect only
+			// their own files, never where sessions live.
 			launchArgs = runImportCommand(importCommand, parseArgs(launchArgs).sessionDir);
 		} catch (err) {
 			console.error("Error:", err instanceof Error ? err.message : String(err));

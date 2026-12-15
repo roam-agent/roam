@@ -115,6 +115,7 @@ export * from "./auth.ts";
 export * from "./models.ts";
 export * from "./profiles.ts";
 
+import { join } from "node:path";
 import type { DefaultResourceLoaderOptions } from "../../coding-agent/src/core/resource-loader.ts";
 import type {
 	AgentSession,
@@ -137,14 +138,16 @@ import {
 	DefaultResourceLoader,
 	getAgentDir,
 	initTheme,
+	ModelRuntime,
 	SessionManager,
-	SettingsManager,
 } from "../../coding-agent/src/index.ts";
 import { theme } from "../../coding-agent/src/modes/interactive/theme/theme.ts";
+import { getProfileFilesLocation } from "../../plus/src/coding-agent/core/profile-settings.ts";
 import {
 	getDefaultSessionDir,
 	setDefaultSessionInteractive,
 } from "../../plus/src/coding-agent/core/session-manager.ts";
+import { openSettingsManager } from "../../plus/src/coding-agent/core/settings-manager.ts";
 import {
 	type PlanReviewDialogUI,
 	registerAskUser,
@@ -310,9 +313,44 @@ export interface CreatePlusAgentSessionOptions extends CreateAgentSessionOptions
 // started from that directory resolves back to it (resolveProfileForDirectory).
 // Session replacements (/cd, /new) do not re-record, mirroring the CLI,
 // which records at launch only.
-function recordDirectorySession(cwd: string, agentDir: string): void {
-	const profileName = profileNameForAgentDir(agentDir);
+function recordDirectorySession(cwd: string, profileDir: string | undefined): void {
+	const profileName = profileDir === undefined ? undefined : profileNameForAgentDir(profileDir);
 	if (profileName) recordDirectoryProfile(cwd, profileName);
+}
+
+/**
+ * Split a host's agent dir into the dir the session runs on and the profile
+ * whose settings files it uses.
+ *
+ * A profile dir is a settings overlay, not an agent dir (see packages/hub
+ * materializer): it holds settings.json, auth.json, models.json and the
+ * packages snapshot, while instructions, memory, tasks, extensions, skills,
+ * packages, MCP config and sessions belong to the shared agent dir. A host that
+ * passes a profile dir as its agent dir — the desktop opens one tab per profile
+ * — therefore runs the session on the shared dir and keeps the profile dir for
+ * those files only, so no session ever reads machine state from a profile dir.
+ */
+function resolveSessionDirs(agentDir: string): { agentDir: string; profileDir?: string } {
+	const location = getProfileFilesLocation(agentDir);
+	return location === undefined ? { agentDir } : { agentDir: location.baseDir, profileDir: location.profileDir };
+}
+
+/**
+ * The model runtime a profile serves: credentials and custom model declarations
+ * come from the profile dir, the model store (which is machine-global) from the
+ * agent dir.
+ */
+async function createSessionModelRuntime(
+	agentDir: string,
+	profileDir: string | undefined,
+	options: CreatePlusAgentSessionOptions,
+): Promise<ModelRuntime | undefined> {
+	if (options.modelRuntime !== undefined || profileDir === undefined) return options.modelRuntime;
+	return ModelRuntime.create({
+		authPath: join(profileDir, "auth.json"),
+		modelsPath: join(profileDir, "models.json"),
+		modelsStorePath: join(agentDir, "models-store.json"),
+	});
 }
 
 /**
@@ -335,14 +373,21 @@ export async function createPlusAgentSession(
 	// upstream's own session creation through the process-wide default.
 	setDefaultSessionInteractive(interactive ?? ui !== undefined);
 	const cwd = options.cwd ?? process.cwd();
-	const agentDir = options.agentDir ?? getAgentDir();
-	recordDirectorySession(cwd, agentDir);
-	const settingsManager = options.settingsManager ?? SettingsManager.create(cwd, agentDir);
+	const dirs = resolveSessionDirs(options.agentDir ?? getAgentDir());
+	const agentDir = dirs.agentDir;
+	recordDirectorySession(cwd, dirs.profileDir);
+	const settingsManager =
+		options.settingsManager ??
+		openSettingsManager(cwd, agentDir, dirs.profileDir === undefined ? {} : { profileDir: dirs.profileDir });
+	// Extensions forward the profile to the children they spawn (`--as`, see
+	// plus subagent/run.ts), so they get the profile dir when one is active, not
+	// the shared agent dir the session runs on.
+	const profileBindingDir = dirs.profileDir ?? agentDir;
 	const resourceLoader = new DefaultResourceLoader({
 		cwd,
 		agentDir,
 		settingsManager,
-		extensionFactories: [...createPlusSdkExtensionFactories(agentDir), ...(extensionFactories ?? [])],
+		extensionFactories: [...createPlusSdkExtensionFactories(profileBindingDir), ...(extensionFactories ?? [])],
 	});
 	await resourceLoader.reload();
 	const result = await createAgentSession({
@@ -351,6 +396,7 @@ export async function createPlusAgentSession(
 		agentDir,
 		settingsManager,
 		resourceLoader,
+		modelRuntime: await createSessionModelRuntime(agentDir, dirs.profileDir, options),
 	});
 	await result.session.bindExtensions({
 		uiContext: ui ? createPlusUIContext(ui) : undefined,
@@ -469,8 +515,9 @@ export async function createPlusAgentSessionRuntime(
 	} = options;
 
 	const cwd = options.cwd ?? process.cwd();
-	const agentDir = options.agentDir ?? getAgentDir();
-	recordDirectorySession(cwd, agentDir);
+	const dirs = resolveSessionDirs(options.agentDir ?? getAgentDir());
+	const agentDir = dirs.agentDir;
+	recordDirectorySession(cwd, dirs.profileDir);
 	const sessionInteractive = options.interactive ?? options.ui !== undefined;
 	// Process-wide default first: the runtime creates further SessionManagers on
 	// `/new`, `/cd`, fork and clone that no option of ours reaches.
@@ -484,21 +531,29 @@ export async function createPlusAgentSessionRuntime(
 
 	// Mirrors the CLI factory (coding-agent src/main.ts) trimmed to embedding
 	// hosts: services per effective cwd, session created from them, no binding.
+	// Credentials and model declarations are the profile's, so the runtime is
+	// created once here against the profile rather than derived from the agent
+	// dir inside every replacement; `/cd` keeps the same profile, so one runtime
+	// serves all of them.
+	const modelRuntime = await createSessionModelRuntime(agentDir, dirs.profileDir, options);
 	const createRuntime: CreateAgentSessionRuntimeFactory = async (runtimeOptions) => {
 		const settingsManager =
 			sessionOptions.settingsManager ??
-			SettingsManager.create(runtimeOptions.cwd, runtimeOptions.agentDir, { projectTrusted });
+			openSettingsManager(runtimeOptions.cwd, runtimeOptions.agentDir, {
+				projectTrusted,
+				...(dirs.profileDir === undefined ? {} : { profileDir: dirs.profileDir }),
+			});
 		const services = await createAgentSessionServices({
 			cwd: runtimeOptions.cwd,
 			agentDir: runtimeOptions.agentDir,
 			settingsManager,
-			modelRuntime: sessionOptions.modelRuntime,
+			modelRuntime,
 			resourceLoaderOptions: {
 				...resourceLoaderOptions,
 				// Per-session agent dir (the runtime switches it on /cd too),
 				// so spawned sub-agent children pin the live profile.
 				extensionFactories: [
-					...createPlusSdkExtensionFactories(runtimeOptions.agentDir),
+					...createPlusSdkExtensionFactories(dirs.profileDir ?? runtimeOptions.agentDir),
 					...(extensionFactories ?? []),
 				],
 			},

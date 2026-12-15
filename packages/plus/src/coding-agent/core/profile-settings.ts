@@ -1,22 +1,27 @@
 /**
- * Hub-profile settings layering for roam.
+ * Hub-profile file layering for roam.
  *
- * Runtime reads BOTH the profile settings.json (~/.pi/pi-hub/profiles/<name>)
- * and the base agent settings.json (~/.pi/agent) and deep-merges them with the
- * profile layer winning: base agent settings < profile settings < project
- * settings. General settings live (and are written) in the base agent
- * settings.json; only PROFILE_SETTINGS_KEYS persist into the profile file.
+ * A hub profile is a SETTINGS OVERLAY, not an agent dir. The process runs on
+ * the shared agent dir (`~/.pi/agent`), so extensions, skills, prompts, themes,
+ * packages, sessions, plans, memory, tasks, the model store and every other
+ * runtime artifact are shared by construction — a profile dir holds no links
+ * and no copies of them. Only these files are profile-scoped and live in the
+ * profile dir (`~/.pi/pi-hub/profiles/<name>`): `settings.json`, `auth.json`,
+ * `models.json`, `model-input.json` and hub's `packages.snapshot.json`.
  *
- * The base dir is resolved two ways (see getBaseAgentDir): roam records the
- * pre-profile agent dir in ROAM_BASE_AGENT_DIR when it points
- * PI_CODING_AGENT_DIR at the profile copy, and independently of any env a
- * PI_CODING_AGENT_DIR / agentDir argument that IS a hub profile dir
- * auto-activates layering — so the roam-sdk and manually pointed processes
- * behave like roam without inheriting its environment.
+ * The profile is named by ROAM_PROFILE_DIR (set by the roam CLI) or, for a host
+ * that points its per-call agent dir at the profile dir (the desktop, SDK
+ * embedders), by the agent dir itself being a hub profile dir — see
+ * getProfileFilesLocation().
  *
- * For any other agent dir without the marker (plain pi, or roam with no
- * profile) everything here is inert and upstream's single-file behavior is
- * unchanged.
+ * Settings are layered: the process reads BOTH the profile settings.json and the
+ * shared agent settings.json and deep-merges them with the profile layer winning;
+ * general settings live (and are written) in the shared agent settings.json, only
+ * PROFILE_SETTINGS_KEYS persist into the profile file. Auth and models resolve to
+ * the profile dir; everything else resolves to the agent dir.
+ *
+ * For an agent dir with no profile (plain pi) everything here is inert and
+ * upstream's single-file behavior is unchanged.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -27,6 +32,22 @@ import { resolvePath } from "../../../../coding-agent/src/utils/paths.ts";
 import { stripBom } from "../../../../coding-agent/src/utils/text.ts";
 
 export const ENV_BASE_AGENT_DIR = "ROAM_BASE_AGENT_DIR";
+
+/**
+ * Names the profile dir whose settings/auth/models files this process uses while
+ * the agent dir stays shared. Set by the roam CLI for a profile launch; a host
+ * that carries the profile per call passes the profile dir as its agent dir
+ * instead (see getProfileFilesLocation).
+ */
+export const ENV_PROFILE_DIR = "ROAM_PROFILE_DIR";
+
+/** A run's profile-scoped files dir and the shared agent dir it layers on. */
+export interface ProfileFilesLocation {
+	/** Holds settings.json, auth.json, models.json, model-input.json. */
+	profileDir: string;
+	/** Everything else — extensions, sessions, packages, the model store. */
+	baseDir: string;
+}
 
 /**
  * settings.json keys that are profile-scoped: stored in the profile's
@@ -109,6 +130,54 @@ export function getBaseAgentDir(agentDir?: string): string | undefined {
 	const piDir = process.env.PI_HUB_PI_DIR;
 	if (piDir) return join(resolvePath(piDir), "agent");
 	return join(homedir(), CONFIG_DIR_NAME, "agent");
+}
+
+/**
+ * Where a run's profile-scoped files live, or undefined for plain pi.
+ *
+ * Resolution: an `agentDir` that is itself a hub profile dir is the profile, and
+ * the shared dir is what it layers on (getBaseAgentDir); otherwise
+ * ROAM_PROFILE_DIR names the profile and the agent dir is already shared.
+ */
+export function getProfileFilesLocation(agentDir?: string): ProfileFilesLocation | undefined {
+	const resolvedAgentDir = resolvePath(agentDir ?? getAgentDir());
+	const layeredBase = getBaseAgentDir(resolvedAgentDir);
+	if (layeredBase) return { profileDir: resolvedAgentDir, baseDir: layeredBase };
+	const envProfile = process.env[ENV_PROFILE_DIR]?.trim();
+	if (!envProfile) return undefined;
+	const profileDir = resolvePath(envProfile);
+	// Only a real hub profile dir may move auth/models: a marker naming anything
+	// else would silently relocate credentials to an arbitrary directory.
+	if (!hubProfileNameFor(profileDir) || profileDir === resolvedAgentDir) return undefined;
+	return { profileDir, baseDir: resolvedAgentDir };
+}
+
+/** The profile's auth.json, or the agent dir's own when no profile is active. */
+export function getProfileAuthPath(agentDir?: string): string {
+	const location = getProfileFilesLocation(agentDir);
+	return join(location ? location.profileDir : resolvePath(agentDir ?? getAgentDir()), "auth.json");
+}
+
+/** The profile's models.json, or the agent dir's own when no profile is active. */
+export function getProfileModelsPath(agentDir?: string): string {
+	const location = getProfileFilesLocation(agentDir);
+	return join(location ? location.profileDir : resolvePath(agentDir ?? getAgentDir()), "models.json");
+}
+
+/**
+ * Model-store (catalog cache) path: always the shared agent dir. The store is
+ * machine-wide provider metadata, not a profile setting, so every profile reads
+ * one cache instead of forking it next to its models.json.
+ */
+export function getProfileModelsStorePath(agentDir?: string): string {
+	const location = getProfileFilesLocation(agentDir);
+	return join(location ? location.baseDir : resolvePath(agentDir ?? getAgentDir()), "models-store.json");
+}
+
+/** The profile's settings.json, or undefined when no profile is active. */
+export function getProfileSettingsPath(agentDir?: string): string | undefined {
+	const location = getProfileFilesLocation(agentDir);
+	return location ? join(location.profileDir, "settings.json") : undefined;
 }
 
 /** settings.json path of the base agent dir for `agentDir`, or undefined when layering is inactive. */

@@ -3,9 +3,8 @@
  *
  * Pass-through re-export plus a one-time patch of the static factory
  * SettingsManager.create, which activates hub-profile settings layering when
- * the agent dir is a hub profile dir — auto-detected, or via the
- * ROAM_BASE_AGENT_DIR marker roam records (see ./profile-settings.ts): the
- * "global" scope then reads as deepMerge(<base agent settings.json>, <profile
+ * the agent dir is a hub profile dir — auto-detected, or via ROAM_PROFILE_DIR /
+ * ROAM_BASE_AGENT_DIR (see ./profile-settings.ts): the "global" scope then reads as deepMerge(<base agent settings.json>, <profile
  * settings.json>) with the profile layer winning, and every write is routed
  * back per key — PROFILE_SETTINGS_KEYS go to the profile file, everything else
  * to the base agent file (clearing a stale shadow copy of that key in the
@@ -53,7 +52,7 @@ import {
 	ROAM_MIN_PROVIDER_REQUEST_TIMEOUT_MS,
 	ROAM_NO_TIMEOUT_MS,
 } from "./http-dispatcher.ts";
-import { deepMergeSettingObjects, getBaseAgentDir, isProfileScopedSettingsKey } from "./profile-settings.ts";
+import { deepMergeSettingObjects, getProfileFilesLocation, isProfileScopedSettingsKey } from "./profile-settings.ts";
 
 function parseSettingsJson(content: string | undefined): Record<string, unknown> | undefined {
 	if (content === undefined) return undefined;
@@ -257,24 +256,41 @@ prototypePatch.getProviderRetrySettings = function (this: SettingsManagerReadInt
 };
 
 const upstreamCreate = UpstreamSettingsManager.create.bind(UpstreamSettingsManager);
-
-UpstreamSettingsManager.create = (
+/**
+ * Open a settings manager for an agent dir and, optionally, a profile.
+ *
+ * `profileDir` is for hosts that serve several profiles from one process (the
+ * desktop opens one tab per profile): the run's agent dir is shared, so no env
+ * variable can name the profile, and the caller passes the profile dir it
+ * resolved (see packages/plus-api). Without it the profile is derived from the
+ * agent dir and ROAM_PROFILE_DIR, exactly as for a CLI launch.
+ */
+export function openSettingsManager(
 	cwd: string,
 	agentDir: string = getAgentDir(),
-	options: SettingsManagerCreateOptions = {},
-): UpstreamSettingsManager => {
+	options: SettingsManagerCreateOptions & { profileDir?: string } = {},
+): UpstreamSettingsManager {
+	const { profileDir, ...createOptions } = options;
 	const resolvedAgentDir = resolvePath(agentDir);
-	const baseDir = getBaseAgentDir(resolvedAgentDir);
-	const manager = baseDir
-		? UpstreamSettingsManager.fromStorage(new ProfileLayeredSettingsStorage(cwd, resolvedAgentDir, baseDir), options)
-		: upstreamCreate(cwd, resolvedAgentDir, options);
+	// The profile layer wins over the shared agent dir's settings.json; the same
+	// split routes writes (profile keys to the profile file, everything else to
+	// the agent dir). Without a profile this is upstream's single file.
+	const location = profileDir
+		? { profileDir: resolvePath(profileDir), baseDir: resolvedAgentDir }
+		: getProfileFilesLocation(resolvedAgentDir);
+	const manager = location
+		? UpstreamSettingsManager.fromStorage(
+				new ProfileLayeredSettingsStorage(cwd, location.profileDir, location.baseDir),
+				createOptions,
+			)
+		: upstreamCreate(cwd, resolvedAgentDir, createOptions);
 	// Upstream arms the undici dispatcher from its CLI entry points only
 	// (main.ts / cli/setup.ts / rpc-entry.ts), so an embedder that never runs them
 	// — the desktop, an SDK script — silently ignored the profile's
 	// httpIdleTimeoutMs and ran on undici's defaults. Every host that loads a
-	// profile comes through this factory, so the loaded profile now owns the
-	// process timeouts everywhere; the call is idempotent per value, which also
-	// keeps a hub profile switch consistent. `inMemory()`/`fromStorage()` are
+	// profile comes through here, so the loaded profile now owns the process
+	// timeouts everywhere; the call is idempotent per value, which also keeps a
+	// hub profile switch consistent. `inMemory()`/`fromStorage()` are
 	// deliberately not patched: a unit test must never rewrite global fetch.
 	// Best-effort: an unparseable httpIdleTimeoutMs keeps failing where upstream
 	// fails (the first request build reads it), instead of breaking every host
@@ -285,4 +301,6 @@ UpstreamSettingsManager.create = (
 		/* reported by the normal settings read paths */
 	}
 	return manager;
-};
+}
+
+UpstreamSettingsManager.create = openSettingsManager;

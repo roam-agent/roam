@@ -13,55 +13,21 @@ import {
 	type Profile,
 } from "./types.ts";
 
-// Directories/files shared from the source agent dir into every profile dir.
-// Dirs are symlinked so user edits (extensions, skills, themes, prompts) stay
-// live, and so nothing a profile writes can hide from the other profiles.
-// Files are shared the same way; mcp.json/mcp-auth.json are shared so every
-// profile sees the same MCP servers and OAuth credentials (a profile-local
-// copy would make /mcp and `pi mcp` show different servers depending on which
-// profile launched).
+// Sharing model: a profile isolates SETTINGS ONLY (name, url, key,
+// models/provider — see types.ts PROFILE_SETTINGS_KEYS). Everything else a pi
+// run reads or writes — instructions, memory, tasks, sub-agent types, themes,
+// tools, shell shims, package checkouts, MCP config, extension state, sessions —
+// belongs to the machine and lives in the source agent dir.
 //
-// A profile isolates SETTINGS ONLY (name, url, key, models/provider — see
-// types.ts PROFILE_SETTINGS_KEYS): everything else a pi run reads or writes —
-// instructions, memory, tasks, sub-agent types, themes, tools, shell shims,
-// package checkouts, MCP config — belongs to the machine and lives in the
-// source agent dir, shared by every profile.
-//
-// `sessions` and `plans` are deliberately absent: their paths are owned by the
-// plus overlay, which resolves them to the source agent dir itself, so a link
-// here would only be indirection over a path that never diverges (see
-// relocateProfileSessions and MIGRATED_STATE_DIRS).
-const SHARED_DIR_LINKS = [
-	"extensions",
-	"skills",
-	"npm",
-	"themes",
-	"prompts",
-	"tools",
-	"bin",
-	"git",
-	"agents",
-	"memory",
-	"tasks",
-];
-const SHARED_FILE_LINKS = [
-	"AGENTS.md",
-	"SYSTEM.md",
-	"APPEND_SYSTEM.md",
-	"models-store.json",
-	"mcp.json",
-	"mcp-auth.json",
-	"keybindings.json",
-	"trust.json",
-];
+// Mechanically a profile dir holds only its settings layer: settings.json,
+// auth.json, models.json, model-input.json and the packages snapshot. A run of
+// the profile executes ON the source agent dir (ROAM_PROFILE_DIR names the
+// profile whose files are read and written there, see packages/plus
+// profile-settings), so there is nothing to link and nothing to keep in sync.
+// Earlier builds made the profile dir the agent dir and aliased every machine
+// entry into it; retireProfileShare removes what those builds left behind.
 
-// State that older hub builds isolated per profile, drained into the source
-// agent dir before the dir is replaced by a link (see adoptProfileState).
-// `plans` is not linked afterwards — plus resolves it to the source dir — so it
-// is drained and removed instead of shared.
-const MIGRATED_STATE_DIRS = ["memory", "tasks", "agents", "plans"];
-
-// Per-profile record of the `packages` array last written into the profile's
+// Hub's own record of the `packages` array last written into the profile's
 // settings.json. Three-way merge anchor for the pre-layering era, when pi
 // persisted `packages` into the profile copy and only synced it to the source
 // at process exit: if the profile copy diverged from the snapshot at
@@ -70,6 +36,31 @@ const MIGRATED_STATE_DIRS = ["memory", "tasks", "agents", "plans"];
 // `packages` is a general key written straight to the agent settings, so this
 // only matters for copies baked before the switch.
 const PACKAGES_SNAPSHOT_FILE = "packages.snapshot.json";
+
+// The profile's own files: the only entries a profile dir holds. Everything
+// else at its root is a leftover from the builds that aliased the agent dir
+// into the profile, and retireProfileShare retires it.
+//
+// Profile-local: the settings layer (name, url, key, models/provider — see
+// types.ts PROFILE_SETTINGS_KEYS), the models/auth files materialized from it,
+// their backups, and hub's own bookkeeping. `sessions` and `plans` are listed
+// too: plus resolves them to the source agent dir, so an old copy here is
+// legacy (see relocateProfileSessions and MIGRATED_STATE_DIRS).
+const PROFILE_LOCAL_ROOT_ENTRIES = [
+	"settings.json",
+	"auth.json",
+	"models.json",
+	"model-input.json",
+	PACKAGES_SNAPSHOT_FILE,
+	"sessions",
+	"plans",
+];
+
+// State that older hub builds isolated per profile, drained into the source
+// agent dir before the per-profile copy is retired (see retireProfileShare).
+// `plans` is not shared by the run afterwards — plus resolves it to the source
+// dir — so it is drained and removed instead of kept.
+const MIGRATED_STATE_DIRS = ["memory", "tasks", "agents", "plans"];
 
 export function profileDirFor(name: string): string {
 	return path.join(PROFILE_DIRS_DIR, name);
@@ -134,7 +125,7 @@ export function writeAuthFile(dir: string, profile: Profile): void {
  *   can drop a key inherited from the agent settings);
  * - the `skills` insurance from the outer ~/.pi/settings.json when neither
  *   layer defines skills (running from $HOME would otherwise expose it as a
- *   project file and PI_CODING_AGENT_DIR isolation hides it).
+ *   project-level file and the profile layer, which wins, could hide it).
  *
  * Legacy profile copies baked from the agent settings (general keys like
  * theme/hooks/packages that earlier materializations wrote here, or that pi
@@ -153,7 +144,7 @@ export function writeSettingsFile(dir: string, profile: Profile): void {
 	// so pruning general keys would drop them with no real base to migrate into.
 	// Rewrite in place preserving every existing key, refreshing only the declared
 	// overrides/fields (mirrors the pre-layering behavior; same guard as
-	// refreshSharedLinks).
+	// retireProfileShare).
 	if (fs.existsSync(profileSettingsFile) && path.resolve(AGENT_DIR) === path.resolve(dir)) {
 		let existingNested: AgentSettingsData;
 		try {
@@ -300,44 +291,85 @@ function isLinkEntry(p: string): boolean {
 	}
 }
 
-/**
- * Whether the profile-side path already shares the source: a link pointing at
- * `target`, or (for files) a hardlink onto the same inode left by an earlier
- * fallback. Checked before anything is removed, so a correct link survives
- * every re-materialization untouched — that is what keeps concurrent pi
- * processes from losing the path mid-refresh.
- */
-function isAlreadyShared(linkPath: string, target: string, isDir: boolean): boolean {
-	let stat: fs.Stats;
-	try {
-		stat = fs.lstatSync(linkPath);
-	} catch {
-		return false;
-	}
-	if (stat.isSymbolicLink()) {
-		try {
-			// Compare link text, not realpath: a link chained through another
-			// profile's dir resolves to the same content today but dangles the
-			// moment that profile is removed, so it counts as stale and gets
-			// pointed straight at the source. Under a nested launch the source IS
-			// that profile's dir, so the chain it just built is left alone.
-			return samePath(path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath)), target);
-		} catch {
-			return false;
-		}
-	}
-	if (!isDir && stat.isFile()) {
-		try {
-			const source = fs.statSync(target);
-			return stat.ino === source.ino && stat.dev === source.dev;
-		} catch {
-			return false; // nothing shared to compare against
-		}
-	}
-	return false;
+/** Whether the link at `p` resolves into the source agent dir (an alias hub made). */
+function isWithinSourceDir(p: string): boolean {
+	const resolved = path.resolve(path.dirname(p), fs.readlinkSync(p));
+	const rel = path.relative(path.resolve(AGENT_DIR), resolved);
+	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-/** Compare paths with the slack junction readlinks come with (separators, case, `\\?\`). */
+/**
+ * Retire the profile-side share left by builds that ran a profile ON its own dir.
+ *
+ * Those builds pointed PI_CODING_AGENT_DIR at the profile dir and aliased every
+ * machine entry of the source agent dir into it — extensions, skills, npm,
+ * themes, prompts, tools, bin, git, agents, memory, tasks, trust.json, mcp.json,
+ * the model store. A profile now runs on the shared agent dir and holds only its
+ * settings layer, so the aliases go:
+ * - a symlink is unlinked; its content lives in the source it points at (a link
+ *   to anywhere else is the user's choice and stays);
+ * - a real leftover is adopted into the source when the source lacks the name:
+ *   it is state an older build wrote while no share existed;
+ * - when both sides have the name, the leftover stays with a debug log. The
+ *   source is authoritative and the leftover may still hold something nobody
+ *   else has, so nothing is deleted.
+ */
+export function retireProfileShare(dir: string): void {
+	// Never-materialized profile: nothing to retire. Linking used to create the
+	// dir here for a profile this machine had never launched; that no longer
+	// happens.
+	if (!fs.existsSync(dir)) return;
+	// Transcript storage is cleared even when the retirement below is skipped:
+	// under a nested launch the dir being refreshed is the source agent dir
+	// itself, which is exactly where an older hub left a `sessions` link that
+	// has to go.
+	relocateProfileSessions(dir);
+	// Nested launch (`pi --as x -- roam run y`): the dir IS the source, so
+	// "retiring" the entries would delete the install's own content.
+	if (path.resolve(AGENT_DIR) === path.resolve(dir)) return;
+	// Legacy per-profile state dirs and trust decisions belong to the install:
+	// drain them before the root entries below are retired.
+	migrateProfileOnlyState(dir);
+	for (const name of readDirNames(dir)) {
+		if (isProfileLocalEntry(name)) continue;
+		const entry = path.join(dir, name);
+		const target = path.join(AGENT_DIR, name);
+		if (isLinkEntry(entry)) {
+			// Only a link into the shared agent dir is an alias hub made; a link to a
+			// custom store is the user's own choice and stays.
+			if (!isWithinSourceDir(entry)) {
+				logger.debug(`retireProfileShare: ${entry} points outside ${AGENT_DIR}, leaving it`);
+				continue;
+			}
+			fs.unlinkSync(entry);
+			logger.debug(`retireProfileShare: unlinked the shared entry ${entry}`);
+			continue;
+		}
+		let stat: fs.Stats;
+		try {
+			stat = fs.lstatSync(entry);
+		} catch {
+			continue; // vanished under us (a concurrent pi process)
+		}
+		if (fs.existsSync(target)) {
+			logger.debug(`retireProfileShare: ${target} already exists, leaving ${entry} in the profile dir`);
+			continue;
+		}
+		try {
+			fs.mkdirSync(path.dirname(target), { recursive: true });
+			if (stat.isDirectory() && fs.readdirSync(entry).length === 0) {
+				fs.rmdirSync(entry);
+				continue;
+			}
+			fs.renameSync(entry, target);
+			logger.info(`retireProfileShare: adopted the profile-only entry ${entry} -> ${target}`);
+		} catch (err) {
+			logger.warn(`retireProfileShare: could not move ${entry} (${(err as Error).message}); it stays`);
+		}
+	}
+}
+
+/** Compare paths with the separators and case slack junction readlinks come with. */
 function samePath(a: string, b: string): boolean {
 	const normalize = (p: string): string => {
 		let out = path.resolve(p).replace(/[\\/]+$/, "");
@@ -347,148 +379,17 @@ function samePath(a: string, b: string): boolean {
 	return normalize(a) === normalize(b);
 }
 
-/**
- * Make room for a fresh link by clearing real content at the link path,
- * adopting it into the source when there is nothing to share yet. A symlink —
- * even one pointing at the wrong place — is left in place for
- * `createSharedLink` to replace by rename, so the path never disappears.
- */
-function removeStaleContent(linkPath: string, target: string): void {
+/** Whether `name` is the profile's own file rather than a shared machine entry. */
+
+function isProfileLocalEntry(name: string): boolean {
+	return PROFILE_LOCAL_ROOT_ENTRIES.some((entry) => name === entry || name.startsWith(`${entry}.`));
+}
+
+function readDirNames(dir: string): string[] {
 	try {
-		const stat = fs.lstatSync(linkPath);
-		if (stat.isSymbolicLink()) {
-			return;
-		} else if (stat.isFile()) {
-			if (!fs.existsSync(target)) {
-				// Profile-only content with no shared source: written while no link
-				// existed (fresh machine, source not yet created). Here the profile
-				// copy IS the canonical content — move it into place instead of
-				// deleting it (mirrors the dir adoption below), so e.g. an mcp.json
-				// first created under a profile is preserved and shared.
-				logger.info(`refreshSharedLinks: adopting profile-only file into source: ${linkPath} -> ${target}`);
-				fs.mkdirSync(path.dirname(target), { recursive: true });
-				fs.renameSync(linkPath, target);
-				return;
-			}
-			// Stale copy fallback from a previous run (symlink/hardlink failed):
-			// the canonical content lives in the source we're about to link.
-			fs.rmSync(linkPath, { force: true });
-		} else if (stat.isDirectory()) {
-			if (!fs.existsSync(target)) {
-				// A real dir with no shared source: content was written while no
-				// link existed (fresh machine, source not yet created at first
-				// materialization). Here the profile copy IS the canonical
-				// content — move it into place instead of deleting it, then link.
-				logger.info(`refreshSharedLinks: adopting profile-only dir into source: ${linkPath} -> ${target}`);
-				fs.mkdirSync(path.dirname(target), { recursive: true });
-				fs.renameSync(linkPath, target);
-				return;
-			}
-			// Stale copy fallback from a previous run. Leaving it would make every
-			// future run hit EEXIST on the symlink and fall back to copying the whole
-			// source dir again — and the stale copy would shadow the shared source.
-			// The canonical content lives in the source we're about to link.
-			logger.info(`refreshSharedLinks: replacing copied dir with link: ${linkPath}`);
-			fs.rmSync(linkPath, { recursive: true, force: true });
-		}
+		return fs.readdirSync(dir);
 	} catch {
-		// does not exist
-	}
-}
-
-/**
- * Point `linkPath` at `target` with a symlink, replacing whatever link is
- * there atomically: the new link is created under a temp name in the same dir
- * and renamed onto the final path. rename(2) swaps the directory entry without
- * ever leaving it absent, so a concurrent pi process sees either the old link
- * or the new one — unlink-then-symlink used to open a window in which another
- * launch's `sessions` path did not exist, surfacing as `ENOENT: ... open
- * <profile>/sessions/--proj--/<session>.jsonl` in a running agent.
- * Returns the last error when the OS refused the link, undefined on success.
- */
-function createSharedLink(target: string, linkPath: string, isDir: boolean): Error | undefined {
-	const tmpPath = `${linkPath}.link-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-	try {
-		fs.symlinkSync(target, tmpPath, isDir ? "junction" : "file");
-		try {
-			fs.renameSync(tmpPath, linkPath);
-		} catch (err) {
-			// Windows refuses to rename onto an existing junction. Drop the old link
-			// — only the link, never the content it points at — and retry; POSIX
-			// never reaches here since its rename replaces the symlink outright.
-			if (!isLinkEntry(linkPath)) throw err;
-			fs.unlinkSync(linkPath);
-			fs.renameSync(tmpPath, linkPath);
-		}
-		return undefined;
-	} catch (err) {
-		return err instanceof Error ? err : new Error(String(err));
-	} finally {
-		fs.rmSync(tmpPath, { force: true });
-	}
-}
-
-function linkOrCopy(target: string, linkPath: string, isDir: boolean): void {
-	if (isAlreadyShared(linkPath, target, isDir)) return;
-	removeStaleContent(linkPath, target);
-	if (!fs.existsSync(target)) {
-		if (!isDir) return; // nothing to share yet — a file link would dangle
-		// Fresh machine: the source dir may not exist at first materialization.
-		// Create it so the link is never dangling (a junction/symlink whose
-		// target is missing breaks later mkdir-through-link, e.g. the first
-		// session's getDefaultSessionDir) — without this, everything the
-		// profile writes diverges into a private profile dir the source-side
-		// SessionManager.listAll() never sees.
-		fs.mkdirSync(target, { recursive: true });
-	}
-	const linkError = createSharedLink(target, linkPath, isDir);
-	if (!linkError) return;
-	// Links unavailable: no content may sit at the final path for the fallbacks
-	// below to write through, and the temp link is already gone.
-	if (isLinkEntry(linkPath)) fs.unlinkSync(linkPath);
-	if (!isDir) {
-		// Windows file symlinks need privileges most users lack. A hardlink
-		// needs none (same volume — profile dirs always live under PI_DIR
-		// alongside the source) and still keeps edits live: upstream pi writes
-		// these files in place, so writes through one path land in the shared
-		// inode.
-		try {
-			fs.linkSync(target, linkPath);
-			return;
-		} catch {
-			// fall through to the copy fallback
-		}
-	}
-	logger.warn(`Symlink failed for ${target}, falling back to copy`, linkError);
-	if (isDir) {
-		fs.cpSync(target, linkPath, { recursive: true });
-	} else {
-		fs.copyFileSync(target, linkPath);
-	}
-}
-
-/** (Re)create symlinks from a profile dir into the source agent dir. */
-export function refreshSharedLinks(dir: string): void {
-	// Never-materialized profile: nothing to repair, and linking anyway would
-	// create the dir (via the copy fallback) for a profile this machine has never
-	// used.
-	if (!fs.existsSync(dir)) return;
-	// Transcript storage is cleared before anything else, and even when the link
-	// repair below is skipped: under a nested launch the profile being refreshed is
-	// hub's own source dir, which is exactly where an older hub left a `sessions`
-	// link that has to go.
-	relocateProfileSessions(dir);
-	// Nested launch under a materialized profile (PI_CODING_AGENT_DIR already
-	// points at the profile dir, so AGENT_DIR === dir): never link the dir to
-	// itself. removeStaleContent would treat the real content (e.g. extensions) as a
-	// stale copy and delete it out from under the parent process.
-	if (path.resolve(AGENT_DIR) === path.resolve(dir)) return;
-	migrateProfileOnlyState(dir);
-	for (const name of SHARED_DIR_LINKS) {
-		linkOrCopy(path.join(AGENT_DIR, name), path.join(dir, name), true);
-	}
-	for (const name of SHARED_FILE_LINKS) {
-		linkOrCopy(path.join(AGENT_DIR, name), path.join(dir, name), false);
+		return [];
 	}
 }
 
@@ -501,7 +402,7 @@ export function refreshSharedLinks(dir: string): void {
  * plus does: trimmed, ignored when empty.
  */
 function sessionStoreDir(): string {
-	const base = process.env["ROAM_BASE_AGENT_DIR"]?.trim();
+	const base = process.env.ROAM_BASE_AGENT_DIR?.trim();
 	return base ? path.resolve(base) : AGENT_DIR;
 }
 
@@ -627,12 +528,11 @@ function adoptTree(from: string, to: string): string[] {
 
 /**
  * Drain state older hub builds isolated per profile into the source agent dir,
- * before `refreshSharedLinks` replaces each per-profile path with a link. Runs
- * only for a materialized profile dir that is not the source itself (the
- * caller already returned in the nested case), so both sides can hold real
- * content and nothing may be dropped: dirs are merged entry by entry through
- * adoptTree, trust decisions are unioned, and a file the source lacks is
- * adopted whole (removeStaleContent would otherwise delete it as a stale copy).
+ * before `retireProfileShare` removes the per-profile copy. Runs only for a
+ * materialized profile dir that is not the source itself (the caller already
+ * returned in the nested case), so both sides can hold real content and nothing
+ * may be dropped: dirs are merged entry by entry through adoptTree, and trust
+ * decisions are unioned.
  */
 function migrateProfileOnlyState(dir: string): void {
 	for (const name of MIGRATED_STATE_DIRS) {
@@ -684,6 +584,9 @@ function mergeTrustFile(profileFile: string, sourceFile: string): void {
 	};
 	const merged = { ...read(profileFile), ...read(sourceFile) };
 	writeJson(sourceFile, merged, 0o600);
+	// The copy has no reader left: profile runs read the source file, so keeping it
+	// would only make the profile dir look like it still holds trust state.
+	fs.rmSync(profileFile, { force: true });
 	logger.debug(`mergeTrustFile: unioned ${profileFile} into ${sourceFile}`);
 }
 
@@ -785,10 +688,11 @@ function writePackagesSnapshot(dir: string): void {
 }
 
 /**
- * Materialize (or refresh) the isolated agent dir for a profile and return its path.
+ * Materialize (or refresh) a profile's settings dir and return its path.
  * Idempotent; called on every profile launch so it tracks the user's current
- * settings, auth, extensions and skills (sessions are shared storage under the
- * source agent dir, never linked: see relocateProfileSessions).
+ * settings, auth and models. The dir holds the profile's own files only: a run
+ * of the profile executes on the shared agent dir (sessions, memory, tasks,
+ * extensions, skills, packages — see retireProfileShare).
  */
 export function materializeProfile(name: string, profile: Profile): string {
 	const dir = profileDirFor(name);
@@ -797,7 +701,7 @@ export function materializeProfile(name: string, profile: Profile): string {
 	writeAuthFile(dir, profile);
 	writeSettingsFile(dir, profile);
 	writeModelsFile(dir, profile);
-	refreshSharedLinks(dir);
+	retireProfileShare(dir);
 	writePackagesSnapshot(dir);
 	return dir;
 }

@@ -12,6 +12,11 @@
  * store is the base agent dir's `sessions` tree (see ./profile-settings.ts
  * getSessionsRootDir), never a link inside the profile dir.
  *
+ * Also shadows getAuthPath/getModelsPath: under a hub profile the credentials and
+ * the model declarations are the profile's (they live in the profile dir), while
+ * the process runs on the shared agent dir. Everything else that upstream derives
+ * from the agent dir is genuinely shared and needs no shadow.
+ *
  * Also shadows usesDefaultAgentDir: upstream's only use is the resume command
  * (`To resume this session:`, the terminal's OSC 7577 command), where a false
  * answer adds `--agent-dir <dir>`. Sessions are not profile isolated, so a
@@ -36,7 +41,7 @@ import {
 	getThemesDir as upstreamGetThemesDir,
 	usesDefaultAgentDir as upstreamUsesDefaultAgentDir,
 } from "../../../../coding-agent/src/config.ts";
-import { getSessionsRootDir, hubProfileNameFor } from "./profile-settings.ts";
+import { getProfileAuthPath, getProfileModelsPath, getSessionsRootDir, hubProfileNameFor } from "./profile-settings.ts";
 
 export const APP_NAME: string = "roam";
 export const APP_TITLE: string = "roam";
@@ -60,6 +65,25 @@ export function getSessionsDir(): string {
  */
 export function usesDefaultAgentDir(): boolean {
 	return hubProfileNameFor(getAgentDir()) !== undefined || upstreamUsesDefaultAgentDir();
+}
+
+/**
+ * auth.json of the profile when a profile is active, else the agent dir's own.
+ * Shadowed so every caller that creates a credential store from the default path
+ * (login flows, status text, plain `pi`) writes the profile's file without
+ * knowing about profiles.
+ */
+export function getAuthPath(): string {
+	return getProfileAuthPath();
+}
+
+/**
+ * models.json of the profile when a profile is active, else the agent dir's own.
+ * The model store cache next to it stays in the shared agent dir: it is provider
+ * metadata, not a profile setting.
+ */
+export function getModelsPath(): string {
+	return getProfileModelsPath();
 }
 
 /** True when running from the staged bundle, whose package root has neither src/ nor dist/. */

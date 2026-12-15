@@ -144,3 +144,68 @@ describe("session creation records the directory memory", () => {
 		faux.unregister();
 	}, 30000);
 });
+
+describe("session creation on a profile dir", () => {
+	it("runs on the shared dir with the profile's settings layer", async () => {
+		// The host passes a profile dir as agentDir (the desktop opens one tab per
+		// profile). The session must run on the shared agent dir — extensions,
+		// skills, packages and sessions are the machine's — while settings, auth and
+		// custom models come from the profile dir.
+		const { registerFauxProvider, fauxAssistantMessage } = await import("@earendil-works/pi-ai/compat");
+		const faux = registerFauxProvider();
+		const model = faux.getModel();
+		faux.setResponses([fauxAssistantMessage("ok")]);
+
+		hub.addProfile("layer-prof", { provider: "anthropic", models: ["m1"], model: "m1" });
+		const profileDir = hub.profileDirFor("layer-prof");
+		const { mkdirSync, writeFileSync } = await import("node:fs");
+		mkdirSync(profileDir, { recursive: true });
+		mkdirSync(agentDir, { recursive: true });
+		// Profile key from the profile dir, general key from the shared dir.
+		writeFileSync(path.join(profileDir, "settings.json"), JSON.stringify({ defaultModel: "profile-model" }));
+		writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ httpIdleTimeoutMs: 4321 }));
+
+		const { AuthStorage } = await import("../../coding-agent/src/core/auth-storage.ts");
+		const authStorage = AuthStorage.inMemory();
+		await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
+		const modelRuntime = await api.ModelRuntime.create({
+			credentials: authStorage,
+			modelsPath: path.join(agentDir, "faux-models-2.json"),
+			allowModelNetwork: false,
+		});
+		modelRuntime.registerProvider(model.provider, {
+			baseUrl: model.baseUrl,
+			api: model.api,
+			models: [
+				{
+					id: model.id,
+					name: model.name,
+					api: model.api,
+					reasoning: model.reasoning,
+					input: model.input,
+					cost: model.cost,
+					contextWindow: model.contextWindow,
+					maxTokens: model.maxTokens,
+					baseUrl: model.baseUrl,
+				},
+			],
+		});
+
+		const { session } = await api.createPlusAgentSession({
+			cwd: makeTempDir("pi-hub-layer-cwd-"),
+			agentDir: profileDir,
+			model,
+			modelRuntime,
+			sessionManager: api.SessionManager.inMemory(),
+		});
+		try {
+			// Both layers reach the same manager: profile key from the profile file,
+			// general key from the shared agent dir.
+			assert.equal(session.settingsManager.getDefaultModel(), "profile-model");
+			assert.equal(session.settingsManager.getHttpIdleTimeoutMs(), 4321);
+		} finally {
+			session.dispose();
+			faux.unregister();
+		}
+	}, 30000);
+});

@@ -147,6 +147,7 @@ describe("isAutoFoldHistoryEnabled", () => {
 interface PatchedHost {
 	chatContainer: Container;
 	loadedResourcesContainer: Container;
+	pendingMessagesContainer: Container;
 	streamingComponent?: unknown;
 	pendingTools: Map<string, unknown>;
 	options: { verbose?: boolean };
@@ -184,6 +185,7 @@ function createHost(overrides: Partial<PatchedHost> = {}): PatchedHost & {
 		tool,
 		chatContainer,
 		loadedResourcesContainer: new Container(),
+		pendingMessagesContainer: new Container(),
 		streamingComponent: undefined,
 		pendingTools: new Map(),
 		options: {},

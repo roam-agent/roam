@@ -11,9 +11,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
-import { getAgentDir } from "../../../../coding-agent/src/config.ts";
 import { withFileMutationQueue } from "../../../../coding-agent/src/core/tools/file-mutation-queue.ts";
-import { hubProfileNameFor } from "../../coding-agent/core/profile-settings.ts";
+import { getProfileFilesLocation, hubProfileNameFor } from "../../coding-agent/core/profile-settings.ts";
 import type { AgentConfig } from "./agents.ts";
 import { emptyUsage, getFinalOutput, type SubagentResult } from "./format.ts";
 
@@ -23,8 +22,8 @@ export interface DispatchDefaults {
 	/**
 	 * The parent session's agent dir, used to forward the hub profile to the
 	 * child (`--as`). SDK hosts (roam-sdk) bind it at extension registration;
-	 * the roam CLI wrapper leaves it unset and the PI_CODING_AGENT_DIR env
-	 * (which getAgentDir() reads) applies instead.
+	 * unset falls back to the profile the launch selected (ROAM_PROFILE_DIR, or
+	 * an agent dir that is itself a profile dir).
 	 */
 	agentDir?: string;
 }
@@ -84,13 +83,14 @@ export function getPiInvocationCandidates(args: string[]): InvocationCandidate[]
  * a child without it re-resolves the *stored default* profile (hub
  * launch.ts ignores PI_CODING_AGENT_DIR), which would run the parent's
  * `--model` against the default profile's baseUrl/auth — e.g. leaking
- * qwen3.8-flash traffic to another provider's endpoint. The profile is
- * derived from the session agent dir: explicit `dispatchDefaults.agentDir`
- * (SDK hosts), else the env the roam wrapper set at launch.
+ * qwen3.8-flash traffic to another provider's endpoint. The profile comes from
+ * the session's profile files location: the SDK host's `agentDir` when it is a
+ * profile dir, else the profile the roam CLI launch selected
+ * (ROAM_PROFILE_DIR).
  */
 export function buildSubagentArgs(dispatchDefaults: DispatchDefaults, agent: AgentConfig): string[] {
 	const args: string[] = [];
-	const profileName = hubProfileNameFor(dispatchDefaults.agentDir ?? getAgentDir());
+	const profileName = hubProfileNameFor(getProfileFilesLocation(dispatchDefaults.agentDir)?.profileDir ?? "");
 	if (profileName) args.push("--as", profileName);
 	args.push("--mode", "json", "-p", "--no-session");
 	// An explicit agent model wins over the caller's model override; thinking is

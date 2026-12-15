@@ -10,9 +10,18 @@ export const REDIRECTS = new Map([
 	["packages/coding-agent/src/core/compaction/compaction.ts", "packages/plus/src/coding-agent/core/compaction/compaction.ts"],
 	["packages/coding-agent/src/core/agent-session.ts", "packages/plus/src/coding-agent/core/agent-session.ts"],
 	["packages/coding-agent/src/core/model-resolver.ts", "packages/plus/src/coding-agent/core/model-resolver.ts"],
-	// Hub-profile settings layering: global scope = base agent settings.json
+	// Hub profiles run on the shared agent dir; only auth.json, models.json and
+	// settings.json are the profile's. This wrapper patches ModelRuntime.create so
+	// paths a caller derived from the agent dir resolve to the profile's files and
+	// the catalog cache stays shared; see its header.
+	["packages/coding-agent/src/core/model-runtime.ts", "packages/plus/src/coding-agent/core/model-runtime.ts"],
+	// Same split for credentials constructed without a path (`--auth-check`,
+	// `--print-credential`): the no-argument default is the profile's auth.json.
+	["packages/coding-agent/src/core/auth-storage.ts", "packages/plus/src/coding-agent/core/auth-storage.ts"],
+	// Hub-profile settings layering: global scope = shared agent settings.json
 	// deep-merged under the profile's settings.json (profile wins), with writes
-	// routed back per key. Only active when ROAM_BASE_AGENT_DIR is set.
+	// routed back per key. Only active when a hub profile is selected
+	// (ROAM_PROFILE_DIR, or an agent dir that is itself a profile dir).
 	["packages/coding-agent/src/core/settings-manager.ts", "packages/plus/src/coding-agent/core/settings-manager.ts"],
 	// Local-path package sources are persisted relative to the scope's settings
 	// base, but upstream matches inputs against the manager's cwd only — hosts
