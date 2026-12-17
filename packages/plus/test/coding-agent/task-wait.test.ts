@@ -103,7 +103,7 @@ describe("task_wait", () => {
 		registerRunningTask(registry);
 
 		const waiting = tool.execute("wait-1", { task_id: 1 }, new AbortController().signal, undefined, noCtx);
-		registry.detach("wait-1");
+		registry.detach("wait-1", { kind: "steer" });
 		const result = await waiting;
 		expect(firstText(result)).toContain("Wait interrupted");
 		expect(result.details).toMatchObject({ taskId: 1, status: "still-running" });

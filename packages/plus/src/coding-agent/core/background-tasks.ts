@@ -7,10 +7,15 @@
  *
  * - Detachable executions: each in-flight bash / task_wait call registers
  *   here and races its real work against `detachRequested`. When the session
- *   detaches (a steer arrived while everything in flight is detachable), the
- *   wrapper resolves its tool call early with a placeholder result so the
- *   turn ends and the queued steer is delivered at the immediate boundary.
- *   A steer never aborts anything: the underlying process keeps running.
+ *   detaches (a steer arrived while everything in flight is detachable, or a
+ *   call blocked the turn past the hang watchdog's threshold, see
+ *   hang-watchdog.ts), the wrapper resolves its tool call early with a
+ *   placeholder result so the turn ends and the model regains control. A
+ *   detach never aborts anything: the underlying process keeps running.
+ * - Watched calls: every other tool registers here too
+ *   (tools/watched-tool.ts) and races the same way, but only the hang
+ *   watchdog detaches it. A steer detach stays limited to task calls: their
+ *   work survives under a task id, which a wrapped tool cannot offer.
  * - Background tasks: a detached bash execution keeps accumulating output
  *   under a task id. `task_wait` blocks on it when the steering message
  *   needs the result; otherwise the outcome is delivered to the session as
@@ -36,19 +41,57 @@ export type WaitForTaskResult =
 	| { kind: "still-running" }
 	| { kind: "unknown-task" };
 
+/**
+ * Why a tool call is being resolved early. A steer hands the queued user
+ * message back to the model; the hang watchdog hands it a call that blocked
+ * the turn for too long, with the liveness evidence it needs to decide
+ * whether the command is hung.
+ */
+export type DetachRequest =
+	| { kind: "steer" }
+	| { kind: "hang"; elapsedMs: number; silentMs: number; outputChars: number };
+
 /** Handle a detachable tool execution gets back from registration. */
 export interface DetachableExecution {
-	/** Resolves when the session requests a detach (a steer arrived mid-run). */
-	readonly detachRequested: Promise<void>;
+	/** Resolves with the request when the session detaches this execution. */
+	readonly detachRequested: Promise<DetachRequest>;
 	/** Mark the early placeholder result as returned; arms the completion notification. */
 	markPlaceholderReturned(): void;
 	/** Call when the wrapped execute returns (either path); drops detachability. */
 	settle(): void;
 }
 
+/**
+ * Hang evidence for a call no background task backs: how long it blocked the
+ * turn before the watchdog gave up on it. There is no output signal for such
+ * a call, so elapsed time is all the model gets.
+ */
+export interface WatchedCallDetach {
+	elapsedMs: number;
+}
+
+/** Handle a watched call gets back from registration. */
+export interface WatchedCall {
+	/** Resolves when the hang watchdog detaches this call. */
+	readonly detached: Promise<WatchedCallDetach>;
+	/** Call when the wrapped execute returns (either path); stops the watch. */
+	settle(): void;
+}
+
+interface WatchedCallRecord {
+	readonly toolName: string;
+	readonly startedAt: number;
+	/** Completion text delivered if the call returns after its placeholder. */
+	readonly done: Promise<string>;
+	readonly detached: Promise<WatchedCallDetach>;
+	resolveDetach: (detach: WatchedCallDetach) => void;
+	detachedFlag: boolean;
+	settled: boolean;
+}
+
 interface ExecutionRecord {
-	readonly detachRequested: Promise<void>;
-	resolveDetach: () => void;
+	readonly detachRequested: Promise<DetachRequest>;
+	resolveDetach: (request: DetachRequest) => void;
 	detachRequestedFlag: boolean;
 	placeholderReturned: boolean;
 	settled: boolean;
@@ -59,11 +102,40 @@ interface TaskRecord {
 	readonly command: string;
 	readonly kill: () => void;
 	readonly done: Promise<TaskOutcome>;
+	readonly startedAt: number;
+	/** Last time the output grew; equals startedAt while the command wrote nothing. */
+	lastOutputAt: number;
+	outputChars: number;
 	outcome?: TaskOutcome;
 	consumedByWaiter: boolean;
 	/** Waiters blocked on this task right now; incremented synchronously at wait entry so the done handler (which runs before waiter continuations) sees them. */
 	activeWaiters: number;
 }
+
+/**
+ * A tool call that is still blocking the turn, as read by the hang watchdog:
+ * a background task (output growth measures liveness) or a watched call (no
+ * liveness signal exists for it — the model gets the elapsed time and has to
+ * look at the call's own effects).
+ */
+export type BlockingCall =
+	| {
+			kind: "process";
+			toolCallId: string;
+			taskId: number;
+			/** Wall clock when the tool call started running. */
+			startedAt: number;
+			/** Last output growth, or startedAt when the command wrote nothing yet. */
+			lastOutputAt: number;
+			outputChars: number;
+	  }
+	| {
+			kind: "tool";
+			toolCallId: string;
+			toolName: string;
+			/** Wall clock when the tool call started running. */
+			startedAt: number;
+	  };
 
 /** Builds the completion text delivered to the session for a detached task. */
 export function formatTaskCompletionNotification(taskId: number, command: string, outcome: TaskOutcome): string {
@@ -89,6 +161,18 @@ export const BACKGROUND_TASK_TOOL_NAME = "background_task";
 
 /** Custom-message type used to deliver a background-task completion. */
 export const BACKGROUND_TASK_FINISHED_CUSTOM_TYPE = "roam.task-finished";
+
+/** Custom-message type used to deliver a watched call's result after it was detached. */
+export const WATCHED_CALL_FINISHED_CUSTOM_TYPE = "roam.tool-finished";
+
+/** Everything a late completion delivers to the session (see setNotifier). */
+export interface DetachedCompletion {
+	customType: typeof BACKGROUND_TASK_FINISHED_CUSTOM_TYPE | typeof WATCHED_CALL_FINISHED_CUSTOM_TYPE;
+	/** LLM-facing text. */
+	content: string;
+	/** Tool-shaped payload hosts render as a card; only a task completion has one. */
+	details?: BackgroundTaskCompletionDetails;
+}
 
 /** Tool-shaped payload carried in the completion custom message's `details`. */
 export interface BackgroundTaskCompletionDetails {
@@ -118,18 +202,19 @@ export function formatTaskCompletionDetails(
 
 export class BackgroundTaskRegistry {
 	private readonly executions = new Map<string, ExecutionRecord>();
+	private readonly calls = new Map<string, WatchedCallRecord>();
 	private readonly tasks = new Map<number, TaskRecord>();
 	private readonly taskIdByToolCallId = new Map<string, number>();
 	private nextTaskId = 1;
-	private notifier: ((content: string, details: BackgroundTaskCompletionDetails) => void) | undefined;
+	private notifier: ((completion: DetachedCompletion) => void) | undefined;
 	private disposed = false;
 
 	/**
 	 * Bind the completion delivery (the session's sendCustomMessage path); set
-	 * after session construction. `content` is the LLM-facing text, `details`
-	 * the tool-shaped payload hosts render as a card.
+	 * after session construction. The completion carries the LLM-facing text,
+	 * and for a task the tool-shaped payload hosts render as a card.
 	 */
-	setNotifier(notifier: (content: string, details: BackgroundTaskCompletionDetails) => void): void {
+	setNotifier(notifier: (completion: DetachedCompletion) => void): void {
 		this.notifier = notifier;
 	}
 
@@ -152,11 +237,15 @@ export class BackgroundTaskRegistry {
 	): { taskId: number; execution: DetachableExecution } {
 		const { execution, record } = this.addExecution(toolCallId);
 		const taskId = this.nextTaskId++;
+		const startedAt = Date.now();
 		const task: TaskRecord = {
 			taskId,
 			command: info.command,
 			kill: info.kill,
 			done: info.done,
+			startedAt,
+			lastOutputAt: startedAt,
+			outputChars: 0,
 			consumedByWaiter: false,
 			activeWaiters: 0,
 		};
@@ -173,35 +262,150 @@ export class BackgroundTaskRegistry {
 				return;
 			}
 			if (record.placeholderReturned) {
-				this.notifier?.(
-					formatTaskCompletionNotification(taskId, info.command, outcome),
-					formatTaskCompletionDetails(taskId, info.command, outcome),
-				);
+				this.notifier?.({
+					customType: BACKGROUND_TASK_FINISHED_CUSTOM_TYPE,
+					content: formatTaskCompletionNotification(taskId, info.command, outcome),
+					details: formatTaskCompletionDetails(taskId, info.command, outcome),
+				});
 			}
 		});
 		return { taskId, execution };
 	}
 
-	/** True while the given in-flight tool call can be detached. */
+	/**
+	 * Register an in-flight tool call that no background task backs — every
+	 * tool except the bash wrapper and task_wait (see tools/watched-tool.ts).
+	 * Only the hang watchdog detaches it. `done` is the completion text
+	 * delivered if the call returns after the watchdog detached it; it must
+	 * never reject.
+	 */
+	watchCall(toolCallId: string, toolName: string, done: Promise<string>): WatchedCall {
+		let resolveDetach!: (detach: WatchedCallDetach) => void;
+		const detached = new Promise<WatchedCallDetach>((resolve) => {
+			resolveDetach = resolve;
+		});
+		const record: WatchedCallRecord = {
+			toolName,
+			startedAt: Date.now(),
+			done,
+			detached,
+			resolveDetach,
+			detachedFlag: false,
+			settled: false,
+		};
+		this.calls.set(toolCallId, record);
+		void done.then((content) => {
+			// Gated on the detach itself, which is set before this can run: a call
+			// that finished on its own needs no delivery, a detached one does. The
+			// gating cannot hang off the placeholder being returned — that happens
+			// after the detach race resolves and could be queued later than this.
+			if (this.disposed || !record.detachedFlag) {
+				return;
+			}
+			this.notifier?.({ customType: WATCHED_CALL_FINISHED_CUSTOM_TYPE, content });
+		});
+		return {
+			detached,
+			settle: () => {
+				record.settled = true;
+				this.calls.delete(toolCallId);
+			},
+		};
+	}
+
+	/**
+	 * True while the given in-flight call belongs to a detachable execution
+	 * (the bash wrapper, task_wait) and can be detached by a steer. A watched
+	 * call is not steer-detachable: its work would not survive the detach.
+	 */
 	isDetachable(toolCallId: string): boolean {
 		const record = this.executions.get(toolCallId);
 		return record !== undefined && !record.settled;
 	}
 
+	/**
+	 * Record a running task's output growth (the bash wrapper calls this from
+	 * its update path; only growth counts as liveness).
+	 */
+	noteOutput(toolCallId: string, outputChars: number): void {
+		const taskId = this.taskIdByToolCallId.get(toolCallId);
+		const task = taskId === undefined ? undefined : this.tasks.get(taskId);
+		if (!task || outputChars <= task.outputChars) {
+			return;
+		}
+		task.outputChars = outputChars;
+		task.lastOutputAt = Date.now();
+	}
+
+	/**
+	 * Tool calls that are still blocking the turn — the hang watchdog's input.
+	 * A call that already returned its placeholder is background work the model
+	 * has been told about, so it is not listed.
+	 */
+	blockingCalls(): BlockingCall[] {
+		const blocking: BlockingCall[] = [];
+		for (const [toolCallId, taskId] of this.taskIdByToolCallId) {
+			const task = this.tasks.get(taskId);
+			const record = this.executions.get(toolCallId);
+			if (!task || task.outcome || !record || record.placeholderReturned) {
+				continue;
+			}
+			blocking.push({
+				kind: "process",
+				toolCallId,
+				taskId,
+				startedAt: task.startedAt,
+				lastOutputAt: task.lastOutputAt,
+				outputChars: task.outputChars,
+			});
+		}
+		for (const [toolCallId, call] of this.calls) {
+			if (call.settled || call.detachedFlag) {
+				continue;
+			}
+			blocking.push({ kind: "tool", toolCallId, toolName: call.toolName, startedAt: call.startedAt });
+		}
+		return blocking;
+	}
+
+	/**
+	 * Detach a call the hang watchdog found blocking past its threshold: a task
+	 * call gets the hang reason (its wrapper formats the process evidence), a
+	 * watched call gets its elapsed time. A call that settled between the
+	 * watchdog's scan and this call is no longer watchable and stays as it is.
+	 */
+	detachBlockedCall(call: BlockingCall, now: number): void {
+		if (call.kind === "process") {
+			this.detach(call.toolCallId, {
+				kind: "hang",
+				elapsedMs: now - call.startedAt,
+				silentMs: now - call.lastOutputAt,
+				outputChars: call.outputChars,
+			});
+			return;
+		}
+		const record = this.calls.get(call.toolCallId);
+		if (!record || record.settled || record.detachedFlag) {
+			return;
+		}
+		record.detachedFlag = true;
+		record.resolveDetach({ elapsedMs: now - call.startedAt });
+	}
+
 	/** Request detach for one execution; idempotent and a no-op once settled. */
-	detach(toolCallId: string): void {
+	detach(toolCallId: string, request: DetachRequest): void {
 		const record = this.executions.get(toolCallId);
 		if (!record || record.settled || record.detachRequestedFlag) {
 			return;
 		}
 		record.detachRequestedFlag = true;
-		record.resolveDetach();
+		record.resolveDetach(request);
 	}
 
 	/** Request detach for every in-flight execution (the steer path). */
 	detachAll(): void {
 		for (const toolCallId of [...this.executions.keys()]) {
-			this.detach(toolCallId);
+			this.detach(toolCallId, { kind: "steer" });
 		}
 	}
 
@@ -252,8 +456,8 @@ export class BackgroundTaskRegistry {
 	}
 
 	private addExecution(toolCallId: string): { execution: DetachableExecution; record: ExecutionRecord } {
-		let resolveDetach!: () => void;
-		const detachRequested = new Promise<void>((resolve) => {
+		let resolveDetach!: (request: DetachRequest) => void;
+		const detachRequested = new Promise<DetachRequest>((resolve) => {
 			resolveDetach = resolve;
 		});
 		const record: ExecutionRecord = {

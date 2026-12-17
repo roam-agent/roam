@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ExtensionToolContext } from "../../../coding-agent/src/core/extensions/types.ts";
 import type { BashOperations } from "../../../coding-agent/src/core/tools/bash.ts";
 import { BackgroundTaskRegistry } from "../../src/coding-agent/core/background-tasks.ts";
+import { HANG_WATCHDOG_THRESHOLD_MS, ToolHangWatchdog } from "../../src/coding-agent/core/hang-watchdog.ts";
 import { createDetachableBashToolDefinition } from "../../src/coding-agent/core/tools/detachable-bash.ts";
 
 // Bash's execute takes an optional ctx (used only for session env and cwd);
@@ -83,7 +84,7 @@ describe("detachable bash", () => {
 		const tool = createDetachableBashToolDefinition(process.cwd(), registry, { operations });
 
 		const running = tool.execute("call-1", { command: "sleep 60" }, signal(), undefined, noCtx);
-		registry.detach("call-1");
+		registry.detach("call-1", { kind: "steer" });
 
 		const placeholder = await running;
 		const text = placeholder.content[0].type === "text" ? placeholder.content[0].text : "";
@@ -96,9 +97,30 @@ describe("detachable bash", () => {
 		calls[0].resolve({ exitCode: 0 });
 		await flush();
 		expect(notifier).toHaveBeenCalledTimes(1);
-		expect(notifier.mock.calls[0][0]).toContain("finished with exit code 0");
-		expect(notifier.mock.calls[0][0]).toContain("done");
-		expect(notifier.mock.calls[0][0]).toContain("sleep 60");
+		expect(notifier.mock.calls[0][0].content).toContain("finished with exit code 0");
+		expect(notifier.mock.calls[0][0].content).toContain("done");
+		expect(notifier.mock.calls[0][0].content).toContain("sleep 60");
+	});
+
+	it("resolves with the hang evidence when the watchdog detaches a blocked call", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const { operations, calls } = fakeOperations();
+		const tool = createDetachableBashToolDefinition(process.cwd(), registry, { operations });
+
+		const running = tool.execute("call-1", { command: "npx electron scripts/shot.mjs" }, signal(), undefined, noCtx);
+		calls[0].onData(Buffer.from("starting electron\n"));
+		await flush();
+
+		new ToolHangWatchdog(registry).check(Date.now() + HANG_WATCHDOG_THRESHOLD_MS);
+
+		const placeholder = await running;
+		const text = placeholder.content[0].type === "text" ? placeholder.content[0].text : "";
+		expect(text).toContain("after 10m without finishing");
+		expect(text).toContain("It may be hung");
+		expect(text).toContain("18 characters of output, none for 10m");
+		expect(text).toContain("ps -Ao pid,etime,time,pcpu,stat,command");
+		expect(text).toContain("kill <pid>");
+		expect(text).toContain("task_wait with task_id 1");
 	});
 
 	it("suppresses output updates after the placeholder is returned", async () => {
@@ -112,7 +134,7 @@ describe("detachable bash", () => {
 		await flush();
 		const callsBeforeDetach = onUpdate.mock.calls.length;
 
-		registry.detach("call-1");
+		registry.detach("call-1", { kind: "steer" });
 		await running;
 		calls[0].onData(Buffer.from("late\n"));
 		calls[0].resolve({ exitCode: 0 });
@@ -135,7 +157,7 @@ describe("detachable bash", () => {
 				undefined,
 				noCtx,
 			);
-			registry.detach("call-1");
+			registry.detach("call-1", { kind: "steer" });
 			const placeholder = await running;
 			expect(placeholder.content[0]).toMatchObject({
 				type: "text",
@@ -145,7 +167,7 @@ describe("detachable bash", () => {
 			expect(existsSync(marker)).toBe(false);
 			// ...but it keeps running to completion in the background.
 			await vi.waitFor(() => expect(notifier).toHaveBeenCalled(), { timeout: 5000 });
-			expect(notifier.mock.calls[0][0]).toContain("finished with exit code 0");
+			expect(notifier.mock.calls[0][0].content).toContain("finished with exit code 0");
 			expect(existsSync(marker)).toBe(true);
 		} finally {
 			rmSync(marker, { force: true });
@@ -168,14 +190,14 @@ describe("detachable bash", () => {
 				undefined,
 				noCtx,
 			);
-			registry.detach("call-1");
+			registry.detach("call-1", { kind: "steer" });
 			await running;
 			// The run that owned the tool call is aborted while the task runs on
 			// (e.g. the user stops the run that is answering their steer).
 			runController.abort();
 			// The detached task must survive: only killAll/dispose may kill it.
 			await vi.waitFor(() => expect(notifier).toHaveBeenCalled(), { timeout: 5000 });
-			expect(notifier.mock.calls[0][0]).toContain("finished with exit code 0");
+			expect(notifier.mock.calls[0][0].content).toContain("finished with exit code 0");
 			expect(existsSync(marker)).toBe(true);
 		} finally {
 			rmSync(marker, { force: true });
@@ -190,7 +212,7 @@ describe("detachable bash", () => {
 		const tool = createDetachableBashToolDefinition(process.cwd(), registry, { operations });
 
 		const running = tool.execute("call-1", { command: "sleep 60" }, signal(), undefined, noCtx);
-		registry.detach("call-1");
+		registry.detach("call-1", { kind: "steer" });
 		await running;
 
 		registry.killAll();

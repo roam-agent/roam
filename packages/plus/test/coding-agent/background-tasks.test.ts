@@ -1,17 +1,20 @@
 /**
  * Tests for BackgroundTaskRegistry
  * (plus/src/coding-agent/core/background-tasks.ts): detachable executions,
- * task ids, completion notification gating (placeholder returned, not
- * consumed by a waiter, not disposed), waitForTask, and killAll.
+ * task ids, watched calls, completion notification gating (placeholder
+ * returned, not consumed by a waiter, not disposed), waitForTask, killAll, and
+ * the blocking-call view the hang watchdog reads.
  */
 
 import { describe, expect, it, vi } from "vitest";
 import {
+	BACKGROUND_TASK_FINISHED_CUSTOM_TYPE,
 	BACKGROUND_TASK_TOOL_NAME,
 	BackgroundTaskRegistry,
 	formatTaskCompletionDetails,
 	formatTaskCompletionNotification,
 	type TaskOutcome,
+	WATCHED_CALL_FINISHED_CUSTOM_TYPE,
 } from "../../src/coding-agent/core/background-tasks.ts";
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
@@ -58,9 +61,9 @@ describe("BackgroundTaskRegistry executions", () => {
 	it("resolves detachRequested once, idempotently", async () => {
 		const registry = new BackgroundTaskRegistry();
 		const { execution } = registerTask(registry, "call-1", deferred<TaskOutcome>().promise);
-		registry.detach("call-1");
-		registry.detach("call-1");
-		await expect(execution.detachRequested).resolves.toBeUndefined();
+		registry.detach("call-1", { kind: "steer" });
+		registry.detach("call-1", { kind: "steer" });
+		await expect(execution.detachRequested).resolves.toEqual({ kind: "steer" });
 	});
 
 	it("detachAll resolves every in-flight execution", async () => {
@@ -79,15 +82,16 @@ describe("BackgroundTaskRegistry completion notification", () => {
 		registry.setNotifier(notifier);
 		const done = deferred<TaskOutcome>();
 		const { execution } = registerTask(registry, "call-1", done.promise);
-		registry.detach("call-1");
+		registry.detach("call-1", { kind: "steer" });
 		execution.markPlaceholderReturned();
 		execution.settle();
 		done.resolve(completedOutcome);
 		await flush();
-		expect(notifier).toHaveBeenCalledWith(
-			formatTaskCompletionNotification(1, "cmd-call-1", completedOutcome),
-			formatTaskCompletionDetails(1, "cmd-call-1", completedOutcome),
-		);
+		expect(notifier).toHaveBeenCalledWith({
+			customType: BACKGROUND_TASK_FINISHED_CUSTOM_TYPE,
+			content: formatTaskCompletionNotification(1, "cmd-call-1", completedOutcome),
+			details: formatTaskCompletionDetails(1, "cmd-call-1", completedOutcome),
+		});
 		// The tool-shaped payload hosts render as a card.
 		expect(formatTaskCompletionDetails(1, "cmd-call-1", completedOutcome)).toEqual({
 			toolName: BACKGROUND_TASK_TOOL_NAME,
@@ -117,7 +121,7 @@ describe("BackgroundTaskRegistry completion notification", () => {
 		registry.setNotifier(notifier);
 		const done = deferred<TaskOutcome>();
 		const { execution } = registerTask(registry, "call-1", done.promise);
-		registry.detach("call-1");
+		registry.detach("call-1", { kind: "steer" });
 		execution.markPlaceholderReturned();
 		execution.settle();
 		const waiting = registry.waitForTask(1, 5000);
@@ -134,7 +138,7 @@ describe("BackgroundTaskRegistry completion notification", () => {
 		registry.setNotifier(notifier);
 		const done = deferred<TaskOutcome>();
 		const { execution } = registerTask(registry, "call-1", done.promise);
-		registry.detach("call-1");
+		registry.detach("call-1", { kind: "steer" });
 		execution.markPlaceholderReturned();
 		execution.settle();
 		registry.killAll();
@@ -212,5 +216,89 @@ describe("formatTaskCompletionNotification", () => {
 		expect(formatTaskCompletionNotification(3, "make test", outcome)).toBe(
 			'Background task 3 ("make test") failed: killed',
 		);
+	});
+});
+
+describe("BackgroundTaskRegistry watched calls", () => {
+	it("reports a call as blocking while it runs", () => {
+		const registry = new BackgroundTaskRegistry();
+		registry.watchCall("call-1", "subagent", deferred<string>().promise);
+		expect(registry.blockingCalls()).toEqual([
+			{ kind: "tool", toolCallId: "call-1", toolName: "subagent", startedAt: expect.any(Number) },
+		]);
+	});
+
+	it("is not steer-detachable: it owns no background task", () => {
+		const registry = new BackgroundTaskRegistry();
+		registry.watchCall("call-1", "subagent", deferred<string>().promise);
+		expect(registry.isDetachable("call-1")).toBe(false);
+	});
+
+	it("resolves detached once for the watchdog's detach", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const call = registry.watchCall("call-1", "subagent", deferred<string>().promise);
+		const blocking = registry.blockingCalls()[0];
+		registry.detachBlockedCall(blocking, blocking.startedAt + 600_000);
+		expect((await call.detached).elapsedMs).toBe(600_000);
+		// A second detach is a no-op: the promise settles once.
+		registry.detachBlockedCall(blocking, blocking.startedAt + 900_000);
+		expect((await call.detached).elapsedMs).toBe(600_000);
+	});
+
+	it("stops reporting a call once it settled", () => {
+		const registry = new BackgroundTaskRegistry();
+		registry.watchCall("call-1", "subagent", deferred<string>().promise).settle();
+		expect(registry.blockingCalls()).toEqual([]);
+	});
+
+	it("stops reporting a call once it was detached", () => {
+		const registry = new BackgroundTaskRegistry();
+		registry.watchCall("call-1", "subagent", deferred<string>().promise);
+		const blocking = registry.blockingCalls()[0];
+		registry.detachBlockedCall(blocking, blocking.startedAt + 600_000);
+		expect(registry.blockingCalls()).toEqual([]);
+	});
+
+	it("delivers the completion once a detached call returns", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const notifier = vi.fn();
+		registry.setNotifier(notifier);
+		const done = deferred<string>();
+		const call = registry.watchCall("call-1", "subagent", done.promise);
+		const blocking = registry.blockingCalls()[0];
+		registry.detachBlockedCall(blocking, blocking.startedAt + 600_000);
+		call.settle();
+		done.resolve("sub-agent output");
+		await flush();
+		expect(notifier).toHaveBeenCalledWith({
+			customType: WATCHED_CALL_FINISHED_CUSTOM_TYPE,
+			content: "sub-agent output",
+		});
+	});
+
+	it("delivers nothing for a call that was never detached", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const notifier = vi.fn();
+		registry.setNotifier(notifier);
+		const done = deferred<string>();
+		registry.watchCall("call-1", "subagent", done.promise).settle();
+		done.resolve("sub-agent output");
+		await flush();
+		expect(notifier).not.toHaveBeenCalled();
+	});
+
+	it("delivers nothing after the registry was killed", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const notifier = vi.fn();
+		registry.setNotifier(notifier);
+		const done = deferred<string>();
+		const call = registry.watchCall("call-1", "subagent", done.promise);
+		const blocking = registry.blockingCalls()[0];
+		registry.detachBlockedCall(blocking, blocking.startedAt + 600_000);
+		call.settle();
+		registry.killAll();
+		done.resolve("sub-agent output");
+		await flush();
+		expect(notifier).not.toHaveBeenCalled();
 	});
 });

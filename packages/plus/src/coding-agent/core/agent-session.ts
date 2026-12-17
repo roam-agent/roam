@@ -57,6 +57,13 @@
  * - AgentSession.exportToRoam / exportSummaryMarkdown -> roam additions (no
  *   upstream equivalent): the shareable `.roam` archive `roam import` restores,
  *   and its readable half as plain markdown (see ./session-share.ts).
+ * - AgentSession constructor -> every tool is watched for hangs
+ *   (tools/watched-tool.ts, hang-watchdog.ts): no tool has a default timeout,
+ *   so a call still blocking the turn after 10 minutes is detached — the tool
+ *   call resolves early with a placeholder the model can judge, while the call
+ *   keeps running and its result is delivered as a `roam.tool-finished`
+ *   message. The roam bash wrapper and task_wait own their detach race and are
+ *   left untouched.
  */
 export * from "../../../../coding-agent/src/core/agent-session.ts";
 
@@ -77,15 +84,13 @@ import { createAsyncSerializer } from "../../compaction/serialize.ts";
 import { traceCompactionCall } from "../../compaction/trace.ts";
 import { applyIdleMicroCompact } from "../../context/microcompact.ts";
 import { getContextUsagePlus } from "../../context/usage.ts";
-import {
-	BACKGROUND_TASK_FINISHED_CUSTOM_TYPE,
-	type BackgroundTaskCompletionDetails,
-	BackgroundTaskRegistry,
-} from "./background-tasks.ts";
+import { BackgroundTaskRegistry } from "./background-tasks.ts";
+import { ToolHangWatchdog } from "./hang-watchdog.ts";
 import { InFlightToolTracker } from "./in-flight-tools.ts";
 import { writeSessionArchive, writeSessionSummary } from "./session-share.ts";
 import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
 import { createTaskWaitToolDefinition } from "./tools/task-wait.ts";
+import { watchToolLoadout } from "./tools/watched-tool.ts";
 
 /**
  * Windows shell fallback: the built-in "bash" tool requires Git Bash (or bash
@@ -184,6 +189,10 @@ export class AgentSession extends UpstreamAgentSession {
 	// Detached background tasks owned by this session (see background-tasks.ts).
 	private taskRegistry: BackgroundTaskRegistry;
 
+	// Detaches a call that blocked the turn past the hang threshold (bash as a
+	// background task, other tools as a watched call).
+	private hangWatchdog: ToolHangWatchdog;
+
 	// Slash commands received via steer() during a run; executed at the settle
 	// boundary instead of throwing mid-run.
 	private deferredSteerCommands: string[] = [];
@@ -192,22 +201,27 @@ export class AgentSession extends UpstreamAgentSession {
 		const taskRegistry = new BackgroundTaskRegistry();
 		super(applyDetachableTools(applyWindowsShellFallback(config), taskRegistry));
 		this.taskRegistry = taskRegistry;
+		this.hangWatchdog = new ToolHangWatchdog(taskRegistry);
+		this.hangWatchdog.start();
+		// Must run before the first run: it wraps the tools the agent executes,
+		// including every later loadout (see tools/watched-tool.ts).
+		watchToolLoadout(this.agent, taskRegistry);
 		this.runIdleMicroCompact();
 
-		// Completion delivery for detached tasks: a follow-up into a live run,
-		// a fresh run when idle (the sendCustomMessage delivery matrix). The
+		// Completion delivery for detached calls: a follow-up into a live run, a
+		// fresh run when idle (the sendCustomMessage delivery matrix). A task's
 		// message carries the tool-shaped completion in `details` so hosts can
-		// render it as a tool card (see background-tasks.ts).
-		taskRegistry.setNotifier((content, details: BackgroundTaskCompletionDetails) => {
+		// render it as a tool card; a watched tool call delivers its result as
+		// text (see background-tasks.ts).
+		taskRegistry.setNotifier(({ customType, content, details }) => {
 			const delivery = this.isStreaming ? { deliverAs: "followUp" as const } : { triggerTurn: true };
-			void this.sendCustomMessage(
-				{ customType: BACKGROUND_TASK_FINISHED_CUSTOM_TYPE, content, display: true, details },
-				delivery,
-			).catch((err: unknown) => {
-				console.error(
-					`roam: background task completion delivery failed: ${err instanceof Error ? err.message : String(err)}`,
-				);
-			});
+			void this.sendCustomMessage({ customType, content, display: true, details }, delivery).catch(
+				(err: unknown) => {
+					console.error(
+						`roam: detached call completion delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+					);
+				},
+			);
 		});
 
 		// Detach-on-steer: track in-flight tools and drain slash commands
@@ -231,6 +245,7 @@ export class AgentSession extends UpstreamAgentSession {
 
 	/** Kill remaining detached tasks so a closed session leaks no processes. */
 	override dispose(): void {
+		this.hangWatchdog.stop();
 		this.taskRegistry.killAll();
 		super.dispose();
 	}
