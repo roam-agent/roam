@@ -96,8 +96,20 @@ export * from "./mcp.ts";
 export * from "./packages.ts";
 export * from "./session-share.ts";
 
+import type {
+	AskQuestionAnswer,
+	AskQuestionDialogUI,
+	AskQuestionRequest,
+} from "../../plus/src/extensions/ask-user/dialogs.ts";
 import type { PlanReviewDialogChoice } from "../../plus/src/extensions/plan/index.ts";
 export type { PlanReviewDialogChoice, PlanReviewDialogUI };
+export type {
+	AskQuestionAnswer,
+	AskQuestionDialogUI,
+	AskQuestionOption,
+	AskQuestionRequest,
+} from "../../plus/src/extensions/ask-user/dialogs.ts";
+export { splitRecommended } from "../../plus/src/extensions/ask-user/dialogs.ts";
 export {
 	type RecapFailure,
 	type RecapFailureReason,
@@ -225,6 +237,14 @@ export interface PlusUIDialogHandlers {
 	 * back to the plain-text select.
 	 */
 	planReview?(plan: string): Promise<PlanReviewDialogChoice | undefined>;
+	/**
+	 * Dedicated question card for the ask_user tool: the header chip, the question,
+	 * progress through a multi-question call, and every option's description.
+	 * Return undefined when the whole call is dismissed, or an empty answer when
+	 * the user skipped this one question. Omit to fall back to sequential
+	 * select/confirm dialogs.
+	 */
+	askQuestion?(request: AskQuestionRequest): Promise<AskQuestionAnswer | undefined>;
 	/** Show a notification (defaults to ignored). */
 	notify?(message: string, type?: "info" | "warning" | "error"): void;
 }
@@ -242,7 +262,7 @@ export function createPlusUIContext(handlers: PlusUIDialogHandlers): ExtensionUI
 		initTheme();
 		themeInitialized = true;
 	}
-	const ui: ExtensionUIContext & Partial<PlanReviewDialogUI> = {
+	const ui: ExtensionUIContext & Partial<PlanReviewDialogUI> & Partial<AskQuestionDialogUI> = {
 		select: (title, options) => handlers.select(title, options),
 		confirm: (title, message) => handlers.confirm(title, message),
 		input: (title, placeholder) => handlers.input(title, placeholder),
@@ -278,6 +298,9 @@ export function createPlusUIContext(handlers: PlusUIDialogHandlers): ExtensionUI
 	// hosts without a plan-review dialog keep the classic select fallback.
 	if (handlers.planReview) {
 		ui.planReview = (plan) => handlers.planReview!(plan);
+	}
+	if (handlers.askQuestion) {
+		ui.askQuestion = (request) => handlers.askQuestion!(request);
 	}
 	return ui;
 }

@@ -338,6 +338,50 @@ export interface PlanReviewDialogUI {
 	planReview(plan: string): Promise<PlanReviewDialogChoice | undefined>;
 }
 
+/** One row of an ask_user question: the answer, plus how it reads. */
+export interface AskQuestionOption {
+	label: string;
+	description?: string;
+}
+
+/**
+ * Everything the ask_user tool knows about one question: the header chip, the
+ * question itself, where it sits in the call, and the options with the
+ * descriptions that make them worth reading.
+ */
+export interface AskQuestionRequest {
+	header: string;
+	question: string;
+	options: AskQuestionOption[];
+	/** 1-based position and the call's question count. */
+	index?: number;
+	total?: number;
+	multiSelect?: boolean;
+}
+
+/**
+ * The user's answer to one question. undefined from the handler means the whole
+ * call was dismissed; an empty object means this question was skipped (the call
+ * moves on). `labels` carries a multi-select answer, `text` a typed "Other".
+ */
+export interface AskQuestionAnswer {
+	label?: string;
+	text?: string;
+	labels?: string[];
+}
+
+/**
+ * Optional ExtensionUIContext extension SDK hosts provide via
+ * createPlusUIContext to draw ask_user's question card instead of sequential
+ * select/confirm dialogs.
+ */
+export interface AskQuestionDialogUI {
+	askQuestion(request: AskQuestionRequest): Promise<AskQuestionAnswer | undefined>;
+}
+
+/** Split a trailing "(Recommended)" marker off an option label. */
+export declare function splitRecommended(label: string): { label: string; recommended: boolean };
+
 export interface PlusUIDialogHandlers {
 	select(title: string, options: string[]): Promise<string | undefined>;
 	confirm(title: string, message: string): Promise<boolean>;
@@ -351,6 +395,13 @@ export interface PlusUIDialogHandlers {
 	 * back to the plain-text select.
 	 */
 	planReview?(plan: string): Promise<PlanReviewDialogChoice | undefined>;
+	/**
+	 * Dedicated ask_user question card: header chip, the question, progress
+	 * through a multi-question call, and every option's description. Return
+	 * undefined when the whole call is dismissed, or an empty answer to skip one
+	 * question. Omit to fall back to sequential select/confirm dialogs.
+	 */
+	askQuestion?(request: AskQuestionRequest): Promise<AskQuestionAnswer | undefined>;
 	notify?(message: string, type?: "info" | "warning" | "error"): void;
 }
 
