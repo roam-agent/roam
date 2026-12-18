@@ -30,7 +30,7 @@ import { readFileSync } from "node:fs";
 import type { AgentMessage, StreamFn, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { RetryCallbacks, RetryPolicy, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { contentText, normalizeContext, uuidv7 } from "@earendil-works/pi-ai";
-import type { AssistantMessage, Model, TranscriptContext, Usage } from "@earendil-works/pi-ai/compat";
+import type { AssistantMessage, ImageContent, Model, TranscriptContext, Usage } from "@earendil-works/pi-ai/compat";
 import {
 	type CompactionDetails,
 	type CompactionPreparation,
@@ -53,6 +53,12 @@ import {
 } from "../context/detection.ts";
 import { planFilePathFor, readPlan } from "../extensions/plan/plan-file.ts";
 import { markNoReasoning } from "../reasoning/effort.ts";
+import {
+	type AttachmentPlan,
+	buildAttachmentsSection,
+	planAttachments,
+	requestAttachmentManifests,
+} from "./attachments.ts";
 import { formatCompactSummary, getCompactPrompt } from "./prompt.ts";
 
 const MAX_PTL_RETRIES = 3;
@@ -152,10 +158,49 @@ function isTextContent(file: string, buffer: Buffer): boolean {
 }
 
 // CC createPlanAttachmentIfNeeded / createSkillAttachmentIfNeeded budgets.
+// The skill cap sits above the median SKILL.md (~4.3k chars measured over a
+// 34-skill library), so most dumped skills arrive whole; a longer one loses its
+// tail to the truncation marker, and the header names the `skill` tool as the
+// way to reopen it in full.
 const PLAN_TOKEN_CAP = 5_000;
-const SKILL_TOKEN_CAP = 5_000;
-const SKILLS_TOTAL_TOKEN_BUDGET = 25_000;
+const SKILL_TOKEN_CAP = 1_500;
+const MAX_SKILLS = 5;
 const SKILL_TRUNCATION_MARKER = "[... skill content truncated for compaction ...]";
+
+// A recap entry is a manifest the compaction model writes from the skill's own
+// definition — name, description, purpose, capabilities, activation, tools,
+// constraints — not the definition itself. A name and a path say nothing about
+// whether a skill fits the request at hand, and the raw body costs up to the
+// 1.5k-token cap an entry; the manifest costs ~400 and is what lets a
+// post-compact agent choose.
+const SKILL_PROFILE_MARKER = "skill-profile";
+const SKILL_PROFILE_CHARS = 1_600;
+const SKILL_PROFILE_MAX_TOKENS = 1_600;
+
+// One manifest per attachment at the 400-token target leaves headroom for a
+// fuller answer on a small batch; the per-manifest cap trims what exceeds it.
+const ATTACHMENT_RECAP_MAX_TOKENS = 4_000;
+
+const SKILL_PROFILE_PROMPT = `You write skill manifest cards for a compacted session. For every skill below, read its definition and write ONE manifest that a later agent can use to decide — from the manifest alone — whether that skill fits the request it is working on.
+
+Rules:
+- Output one block per skill, in the order given, and nothing else: no preamble, no commentary, no markdown fences.
+- Field names exactly: name, description, purpose, capabilities, activation, tools, constraints, dependencies.
+- description and purpose are one sentence each; every other field is one line, items separated by " · ".
+- activation answers "when should an agent pick this skill?" in the words a user would use when asking, so a loosely phrased request still matches.
+- Keep each manifest under 400 tokens. Never invent a capability the definition does not have; omit a field the definition says nothing about.
+
+Format:
+<manifest location="<the location attribute of the skill you are describing>">
+name: ...
+description: ...
+purpose: ...
+capabilities: ...
+activation: ...
+tools: ...
+constraints: ...
+dependencies: ...
+</manifest>`;
 
 const OVERFLOW_ERROR_PATTERN =
 	/prompt is too long|prompt too long|context (window )?(too long|length)|maximum context|input is too long|reduce the (length|input)/i;
@@ -193,13 +238,13 @@ const SUMMARY_CONTINUATION_INSTRUCTION =
 	"mid-sentence if that is where the text ended. Finish all remaining required content and close any " +
 	"open tags. Respond with plain text only — no tool calls.";
 
-/** Build the provider context for a standalone summary request. */
-function buildSummarizationContext(promptText: string): TranscriptContext {
+/** Build the provider context for a standalone summary request, with image blocks after the prompt when the request carries pixels. */
+function buildSummarizationContext(promptText: string, images: readonly ImageContent[] = []): TranscriptContext {
 	return normalizeContext({
 		messages: [
 			{
 				role: "user",
-				content: [{ type: "text", text: promptText }],
+				content: [{ type: "text", text: promptText }, ...images],
 				timestamp: Date.now(),
 			},
 		],
@@ -248,6 +293,15 @@ function mergeUsage(base: Usage, extra: Usage): Usage {
 		}
 	}
 	return merged as Usage;
+}
+
+/** The compaction call's usage plus the extra summary calls that ran, for reporting the real cost. */
+function mergeExtraUsage(base: Usage, ...extras: (Usage | undefined)[]): Usage {
+	let merged = base;
+	for (const extra of extras) {
+		if (extra !== undefined) merged = mergeUsage(merged, extra);
+	}
+	return merged;
 }
 
 function createSummaryOptions(
@@ -553,13 +607,12 @@ const SKILL_INVOCATION_PATTERN = /<skill name="([^"]+)" location="([^"]+)">/g;
 const SKILL_TOOL_RESULT_PATTERN = /^Skill: (.+) at (.+)$/;
 
 // Markers this section writes next to every skill it mentions; the next
-// compaction reads them back. A skill that already has a line in the previous
-// summary counts as recapped, so the body is dumped from then on: a one-line
-// pointer may not survive another summary, and re-recapping it would throw away
-// content the summary already had.
+// compaction reads them back. Any of the three counts as "the previous summary
+// already carried this skill", which is what keeps a skill it mentions from
+// being treated as a fresh first use on every compaction.
 const SKILL_RECAP_MARKER = "skill-recap";
 const SKILL_DUMP_MARKER = "skill-dump";
-const SKILL_MARKER_PATTERN = /skill-(recap|dump)\s+`([^`]*)`\s+\(`([^`]+)`\)/g;
+const SKILL_MARKER_PATTERN = /skill-(recap|dump|profile)\s+`([^`]*)`\s+\(`([^`]+)`\)/g;
 
 interface SkillLine {
 	name: string;
@@ -617,156 +670,239 @@ function collectSkillUses(messages: readonly AgentMessage[], earlier: readonly S
 
 /**
  * Record the skills used in the summarized region, matching CC's
- * createSkillAttachmentIfNeeded (5k tokens per skill with a truncation marker,
- * 25k total budget, most-recent invocation first).
+ * createSkillAttachmentIfNeeded, but as manifests rather than raw bodies: the
+ * compaction model writes one card per skill (name, description, purpose,
+ * capabilities, activation, tools, constraints) from the definition read off
+ * disk, so a later turn can pick the right skill from the summary alone.
  *
- * A skill used for the first time gets a recap line (name + location) only: the
- * body is one `skill` tool call away, so the summary does not pay for it. Once
- * the previous summary already lists that skill (see collectSkillLines), the
- * recap is not repeated and the body is dumped instead (re-read from disk, so
- * the model sees current content). A skill whose file cannot be read any more
- * is skipped, which also drops it from the recap list.
+ * The definition is re-read on every compaction (current content, not the copy
+ * the old summary kept) and cut at SKILL_TOKEN_CAP before it is handed to the
+ * profiler. A skill whose file cannot be read any more is skipped, which also
+ * drops it from the recap list.
  */
-function buildSkillsSection(messages: readonly AgentMessage[], previousSummary: string | undefined): string {
+interface SkillRecapEntry {
+	name: string;
+	location: string;
+	/** The definition read from disk, already cut at SKILL_TOKEN_CAP (with the truncation marker). */
+	excerpt: string;
+	/** Whether an earlier summary already carried this skill. */
+	known: boolean;
+}
+
+interface SkillRecapPlan {
+	entries: SkillRecapEntry[];
+	dropped: number;
+}
+
+function planSkillRecap(messages: readonly AgentMessage[], previousSummary: string | undefined): SkillRecapPlan {
 	const earlier = collectSkillLines(previousSummary);
 	const uses = collectSkillUses(messages, earlier);
-	if (uses.size === 0) return "";
+	if (uses.size === 0) return { entries: [], dropped: 0 };
 	const recapped = new Set(earlier.map((line) => line.location));
 
-	let totalChars = 0;
-	const maxTotalChars = SKILLS_TOTAL_TOKEN_BUDGET * CHARS_PER_TOKEN;
-	const sections: string[] = [];
-	for (const [location, name] of uses) {
-		if (!recapped.has(location)) {
-			sections.push(`- ${SKILL_RECAP_MARKER} \`${name}\` (\`${location}\`)`);
-			continue;
-		}
-		const remaining = maxTotalChars - totalChars;
-		const perSkillCap = Math.min(SKILL_TOKEN_CAP * CHARS_PER_TOKEN, remaining);
-		if (perSkillCap <= 0) break;
+	// A manifest for every skill a long session ever touched costs a head that
+	// every later turn pays for, so the section keeps the MAX_SKILLS most recently
+	// used and drops the earliest. "Earliest" means the previous summary's entries
+	// first (they are older than anything in the region), then the region's own
+	// invocations in order — collectSkillUses appends the summary lines last, so the
+	// order is regrouped rather than trusted.
+	const entries = [...uses];
+	const ordered = [
+		...entries.filter(([location]) => recapped.has(location)),
+		...entries.filter(([location]) => !recapped.has(location)),
+	];
+	const dropped = Math.max(0, ordered.length - MAX_SKILLS);
+	const kept = dropped > 0 ? ordered.slice(dropped) : ordered;
+
+	const capChars = SKILL_TOKEN_CAP * CHARS_PER_TOKEN;
+	const recapEntries: SkillRecapEntry[] = [];
+	for (const [location, name] of kept) {
 		try {
 			const content = readFileSync(location, "utf8");
 			const excerpt =
-				content.length > perSkillCap ? `${content.slice(0, perSkillCap)}\n${SKILL_TRUNCATION_MARKER}` : content;
-			totalChars += excerpt.length;
-			sections.push(`### ${SKILL_DUMP_MARKER} \`${name}\` (\`${location}\`)\n\n${excerpt}`);
+				content.length > capChars ? `${content.slice(0, capChars)}\n${SKILL_TRUNCATION_MARKER}` : content;
+			recapEntries.push({ name, location, excerpt, known: recapped.has(location) });
 		} catch {
 			// Removed skill (or unreadable file): skip it, and dropping the entry is
 			// what takes it out of the next summary's recap list too.
 		}
 	}
+	return { entries: recapEntries, dropped };
+}
 
-	if (sections.length === 0) return "";
+function buildSkillsSection(plan: SkillRecapPlan, profiles: ReadonlyMap<string, string>): string {
+	if (plan.entries.length === 0) return "";
+	const sections: string[] = [];
+	if (plan.dropped > 0) {
+		sections.push(
+			`- ${plan.dropped} older skill${plan.dropped === 1 ? "" : "s"} omitted: the recap keeps the ${MAX_SKILLS} most recently used`,
+		);
+	}
+	for (const entry of plan.entries) {
+		const profile = profiles.get(entry.location);
+		if (profile) {
+			sections.push(`### ${SKILL_PROFILE_MARKER} \`${entry.name}\` (\`${entry.location}\`)\n\n${profile}`);
+			continue;
+		}
+		// Profiling is best-effort, so a skill it could not summarize falls back to
+		// what this section carried before manifests existed.
+		if (entry.known) {
+			sections.push(`### ${SKILL_DUMP_MARKER} \`${entry.name}\` (\`${entry.location}\`)\n\n${entry.excerpt}`);
+		} else {
+			sections.push(`- ${SKILL_RECAP_MARKER} \`${entry.name}\` (\`${entry.location}\`)`);
+		}
+	}
+
 	return (
 		"\n\n## Skills (post-compact context)\n\n" +
-		"Skills used earlier in this session. Reopen any of them by name with the `skill` tool; " +
-		`entries marked ${SKILL_DUMP_MARKER} already carry their instructions inline.\n\n` +
+		`Skills used earlier in this session — the ${MAX_SKILLS} most recently used, oldest dropped. ` +
+		"Each entry is a manifest written from that skill's own definition — name, description, purpose, " +
+		"capabilities, activation (when to pick it), tools, constraints and dependencies — so you can decide " +
+		"from the summary alone whether the skill fits the request at hand. Reopen any of them in full by " +
+		"name with the `skill` tool. " +
+		`An entry marked ${SKILL_DUMP_MARKER} is a fallback that carries at most ${SKILL_TOKEN_CAP / 1000}k ` +
+		`tokens of instructions inline, cut with ${SKILL_TRUNCATION_MARKER} when longer, and a ${SKILL_RECAP_MARKER} ` +
+		"line is a first-use pointer whose manifest could not be written.\n\n" +
 		sections.join("\n\n")
 	);
 }
 
-// Attachments reach the transcript in two shapes: an injected `<file name="…">`
-// block (file attachments) and, for images, the path the editor expanded its
-// `[image #N]` marker into, next to an ImageContent block.
-const FILE_ATTACHMENT_PATTERN = /<file name="([^"]+)">([\s\S]*?)<\/file>/g;
-const IMAGE_PATH_TOKEN = /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|tiff?)$/i;
-// Attached content is copied from the transcript, so an attachment stays
-// readable after the file itself is deleted. One cap per file and no total: the
-// agent reads the sample, decides what it needs, and reads the rest by path.
-const ATTACHMENT_TOKEN_CAP = 5_000;
-
-interface Attachment {
-	path: string;
-	kind: "file" | "image";
-	/** Body of the `<file name>` block the model saw; `""` for images and empty blocks. */
-	content: string;
+function buildSkillProfilePrompt(entries: readonly SkillRecapEntry[]): string {
+	const blocks = entries.map(
+		(entry) => `<skill name="${entry.name}" location="${entry.location}">\n${entry.excerpt}\n</skill>`,
+	);
+	return `${SKILL_PROFILE_PROMPT}\n\n<skills>\n${blocks.join("\n")}\n</skills>`;
 }
 
-/** Attached files and images in order of first appearance, deduped by path. */
-function collectAttachments(messages: readonly AgentMessage[]): { attachments: Attachment[]; pathlessImages: number } {
-	const attachments: Attachment[] = [];
-	const indexByPath = new Map<string, number>();
-	const record = (path: string, kind: Attachment["kind"], content: string) => {
-		const index = indexByPath.get(path);
-		if (index === undefined) {
-			indexByPath.set(path, attachments.length);
-			attachments.push({ path, kind, content });
-			return;
-		}
-		// Re-attached later: the newest block is the version the model saw last.
-		if (content !== "") attachments[index] = { path, kind, content };
-	};
+const SKILL_PROFILE_BLOCK_PATTERN = /<manifest\s+location="([^"]+)"\s*>([\s\S]*?)<\/manifest>/g;
 
-	let pathlessImages = 0;
-	for (const message of messages) {
-		if (message.role !== "user") continue;
-		const text = contentText(message.content);
-		let images = 0;
-		for (const block of message.content) {
-			if (typeof block !== "string" && block.type === "image") images++;
-		}
-		const imagePaths: string[] = [];
-		for (const token of text.split(/\s+/)) {
-			const candidate = token.replace(/^["'`([{<]+/, "").replace(/["'`)\]}>,.;]+$/, "");
-			if (!IMAGE_PATH_TOKEN.test(candidate)) continue;
-			imagePaths.push(candidate);
-			record(candidate, "image", "");
-		}
-		pathlessImages += Math.max(0, images - imagePaths.length);
-
-		FILE_ATTACHMENT_PATTERN.lastIndex = 0;
-		for (let match = FILE_ATTACHMENT_PATTERN.exec(text); match !== null; match = FILE_ATTACHMENT_PATTERN.exec(text)) {
-			// An image arrives as a `<file name>` block too, but its body is a hint
-			// line, not content — the bytes were never in the transcript.
-			if (IMAGE_PATH_TOKEN.test(match[1])) {
-				record(match[1], "image", "");
-				continue;
-			}
-			record(match[1], "file", match[2].trim());
-		}
-	}
-	return { attachments, pathlessImages };
+/** Trim a manifest to one card: no fences, no blank edges, and a hard char ceiling. */
+function cleanManifest(body: string): string | undefined {
+	const lines = body
+		.replace(/```[a-z]*\n?/gi, "")
+		.split("\n")
+		.map((line) => line.replace(/\s+$/, ""));
+	while (lines.length > 0 && lines[0].trim() === "") lines.shift();
+	while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+	const text = lines.join("\n");
+	if (text.trim() === "") return undefined;
+	if (text.length <= SKILL_PROFILE_CHARS) return text;
+	const cut = text.slice(0, SKILL_PROFILE_CHARS);
+	const breakAt = cut.lastIndexOf("\n");
+	return `${breakAt > SKILL_PROFILE_CHARS * 0.6 ? cut.slice(0, breakAt) : cut}\n…`;
 }
 
 /**
- * Record the user's attachments by path so the summary does not orphan them:
- * the agent can reopen any of them with the read tool instead of relying on a
- * description the summarizer wrote. Each attached file also carries the head of
- * the content the model was given, capped per file — enough to judge whether the
- * file is wanted, and the only copy left once the user deletes it.
+ * Parse the profiler's answer. A block whose location we did not ask for, or a
+ * duplicate, is ignored; an unclosed block (output cut at the token cap) never
+ * matches the pattern, so that skill keeps its fallback form instead of taking
+ * half a manifest.
  */
-function buildAttachmentsSection(messages: readonly AgentMessage[]): string {
-	const { attachments, pathlessImages } = collectAttachments(messages);
-	if (attachments.length === 0 && pathlessImages === 0) return "";
-
-	const lines = attachments.map(
-		(attachment) => `- \`${attachment.path}\` (${attachment.kind === "image" ? "image" : "file attachment"})`,
-	);
-	if (pathlessImages > 0) {
-		lines.push(
-			`- ${pathlessImages} image attachment${pathlessImages === 1 ? "" : "s"} without a recorded path ` +
-				"(pasted or inlined; the content cannot be reloaded from disk)",
-		);
+function parseSkillProfiles(text: string, known: ReadonlySet<string>): Map<string, string> {
+	const profiles = new Map<string, string>();
+	SKILL_PROFILE_BLOCK_PATTERN.lastIndex = 0;
+	for (
+		let match = SKILL_PROFILE_BLOCK_PATTERN.exec(text);
+		match !== null;
+		match = SKILL_PROFILE_BLOCK_PATTERN.exec(text)
+	) {
+		const location = match[1];
+		if (!known.has(location) || profiles.has(location)) continue;
+		const profile = cleanManifest(match[2]);
+		if (profile) profiles.set(location, profile);
 	}
+	return profiles;
+}
 
-	const dumps: string[] = [];
-	for (const attachment of attachments) {
-		if (attachment.content === "") continue;
-		// One cap per file, no total: the recap stays a fixed-size sample per
-		// attachment, and a file longer than that is read on demand by path.
-		const capChars = ATTACHMENT_TOKEN_CAP * CHARS_PER_TOKEN;
-		const body = attachment.content.slice(0, capChars);
-		dumps.push(`### ${attachment.kind === "file" ? "attached file" : "image"} \`${attachment.path}\`\n\n${body}`);
-	}
-
-	return (
-		"\n\n## Attachments (post-compact context)\n\n" +
-		`Files and images the user attached earlier. Each content below is capped at ${ATTACHMENT_TOKEN_CAP / 1000}k tokens: ` +
-		"that sample is what you judge your need by, then read the path with the read tool for the rest, " +
-		"skipping any path that no longer exists.\n\n" +
-		lines.join("\n") +
-		(dumps.length > 0 ? `\n\n${dumps.join("\n\n")}` : "")
+/**
+ * One extra model call at compaction time, with the skill definitions as input:
+ * the compaction call itself is text-only and produces the summary, so the
+ * manifests are cheaper to ask for separately than to fold into that answer
+ * (where a mangled block would damage the summary too). Failures propagate to
+ * the caller, which falls back to the pre-manifest form.
+ */
+async function requestSkillProfiles(
+	entries: readonly SkillRecapEntry[],
+	model: Model<any>,
+	options: {
+		apiKey: string | undefined;
+		headers: Record<string, string> | undefined;
+		env: Record<string, string> | undefined;
+		signal: AbortSignal | undefined;
+		streamFn: StreamFn | undefined;
+		retry: RetryPolicy | undefined;
+		callbacks: RetryCallbacks | undefined;
+		sessionId: string | undefined;
+	},
+): Promise<{ profiles: Map<string, string>; usage: Usage | undefined }> {
+	const response = await completeSummarization(
+		model,
+		buildSummarizationContext(buildSkillProfilePrompt(entries)),
+		createSummaryOptions(
+			SKILL_PROFILE_MAX_TOKENS,
+			options.apiKey,
+			options.headers,
+			options.env,
+			options.signal,
+			options.sessionId,
+		),
+		options.streamFn,
+		options.retry,
+		options.callbacks,
 	);
+	if (response.stopReason === "error") {
+		throw new Error(response.errorMessage || "skill profiling failed");
+	}
+	const profiles = parseSkillProfiles(contentText(response.content), new Set(entries.map((entry) => entry.location)));
+	compactDebug("compact:skill-profiles", { requested: entries.length, profiled: profiles.size });
+	return { profiles, usage: response.usage };
+}
+
+/** True when the session's model takes image input, so an image recap can see pixels. */
+function acceptsImages(model: Model<any>): boolean {
+	return model.input.includes("image");
+}
+
+/**
+ * Writes one manifest per attachment with a separate call: the compaction call is
+ * text-only and its answer is the summary, so folding the manifests in would let a
+ * mangled block damage both. The images a vision model can read ride along as
+ * image blocks after the prompt. Failures propagate; the caller falls back to
+ * paths and samples.
+ */
+async function requestAttachmentRecaps(
+	plan: AttachmentPlan,
+	model: Model<any>,
+	options: {
+		apiKey: string | undefined;
+		headers: Record<string, string> | undefined;
+		env: Record<string, string> | undefined;
+		signal: AbortSignal | undefined;
+		streamFn: StreamFn | undefined;
+		retry: RetryPolicy | undefined;
+		callbacks: RetryCallbacks | undefined;
+		sessionId: string | undefined;
+	},
+): Promise<{ manifests: Map<string, string>; usage: Usage | undefined }> {
+	const recapped = await requestAttachmentManifests(plan, (prompt, images) =>
+		completeSummarization(
+			model,
+			buildSummarizationContext(prompt, images),
+			createSummaryOptions(
+				ATTACHMENT_RECAP_MAX_TOKENS,
+				options.apiKey,
+				options.headers,
+				options.env,
+				options.signal,
+				options.sessionId,
+			),
+			options.streamFn,
+			options.retry,
+			options.callbacks,
+		),
+	);
+	compactDebug("compact:attachment-recaps", { requested: plan.entries.length, recapped: recapped.manifests.size });
+	return recapped;
 }
 
 // Failed tool calls are deliberately absent from the summary: nothing is
@@ -921,8 +1057,55 @@ export async function compact(
 	// …then CC-style post-compact re-injection inside the summary text.
 	summary += buildRecentFilesSection(collectReadFilesByRecency(allMessages, new Set(modifiedFiles)));
 	summary += await buildPlanSection(sessionId);
-	summary += buildSkillsSection(allMessages, previousSummary);
-	summary += buildAttachmentsSection(allMessages);
+	const skillPlan = planSkillRecap(allMessages, previousSummary);
+	let skillProfiles: ReadonlyMap<string, string> = new Map();
+	let skillUsage: Usage | undefined;
+	if (skillPlan.entries.length > 0 && !signal?.aborted) {
+		try {
+			const profiled = await requestSkillProfiles(skillPlan.entries, model, {
+				apiKey,
+				headers,
+				env,
+				signal,
+				streamFn,
+				retry,
+				callbacks,
+				sessionId,
+			});
+			skillProfiles = profiled.profiles;
+			skillUsage = profiled.usage;
+		} catch (error) {
+			// The summary is already written; a failed profiling call must not throw it
+			// away. Every entry falls back to the recap-line / dump form.
+			compactDebug("compact:skill-profiling-failed", { error: String(error) });
+		}
+	}
+	summary += buildSkillsSection(skillPlan, skillProfiles);
+	const attachmentPlan = planAttachments(allMessages, acceptsImages(model));
+	let attachmentManifests: ReadonlyMap<string, string> = new Map();
+	let attachmentUsage: Usage | undefined;
+	if (attachmentPlan.entries.length > 0 && !signal?.aborted) {
+		try {
+			// Same rule as skills: the summary is already written, so a failed
+			// manifest call costs manifests only and the section falls back to paths
+			// and samples.
+			const recapped = await requestAttachmentRecaps(attachmentPlan, model, {
+				apiKey,
+				headers,
+				env,
+				signal,
+				streamFn,
+				retry,
+				callbacks,
+				sessionId,
+			});
+			attachmentManifests = recapped.manifests;
+			attachmentUsage = recapped.usage;
+		} catch (error) {
+			compactDebug("compact:attachment-recap-failed", { error: String(error) });
+		}
+	}
+	summary += buildAttachmentsSection(attachmentPlan, attachmentManifests);
 
 	if (!firstKeptEntryId) {
 		throw new Error("First kept entry has no UUID - session may need migration");
@@ -943,7 +1126,7 @@ export async function compact(
 		tokensBefore,
 		estimatedTokensAfter:
 			Math.ceil(summary.length / CHARS_PER_TOKEN) + Math.min(tokensBefore, settings.keepRecentTokens),
-		usage: result.usage,
+		usage: mergeExtraUsage(result.usage, skillUsage, attachmentUsage),
 		details: { readFiles, modifiedFiles, recompaction } as CompactionDetails,
 	};
 }

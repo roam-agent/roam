@@ -384,7 +384,7 @@ describe("compact", () => {
 		assert.ok(!result.summary.includes("Skills (post-compact context)"));
 	});
 
-	it("recaps a first-use skill by name and location instead of dumping its body", async () => {
+	it("writes a manifest for a first-use skill instead of its body", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
 		const skillFile = join(dir, "SKILL.md");
 		writeFileSync(skillFile, "# Skill body\n\nDo the skill thing.\n");
@@ -403,16 +403,130 @@ describe("compact", () => {
 			undefined,
 			undefined,
 			undefined,
-			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], calls),
+			fakeStreamFn(
+				[
+					assistantMessage(SUMMARY_TEXT),
+					assistantMessage(
+						`<manifest location="${skillFile}">\nname: test-skill\ndescription: Does the skill thing.\ncapabilities: does the thing · reports back\nactivation: the user asks for the thing\n</manifest>`,
+					),
+				],
+				calls,
+			),
 		);
 
+		assert.equal(calls.length, 2, "one summary call, one profiling call");
+		assert.ok(requestText(calls[1]).includes("# Skill body"), "the definition is handed to the profiler");
+		assert.ok(!requestText(calls[1]).includes("old transcript copy"), "from disk, not from the transcript copy");
+
 		assert.ok(result.summary.includes("Skills (post-compact context)"));
-		assert.ok(result.summary.includes(`- skill-recap \`test-skill\` (\`${skillFile}\`)`));
-		assert.ok(!result.summary.includes("Do the skill thing."), "a recap line does not pay for the body");
+		assert.ok(result.summary.includes(`### skill-profile \`test-skill\` (\`${skillFile}\`)`));
+		assert.ok(result.summary.includes("activation: the user asks for the thing"));
+		assert.ok(!result.summary.includes("Do the skill thing."), "the manifest replaces the body");
 		assert.ok(!result.summary.includes("old transcript copy"));
+		assert.ok(!result.summary.includes("- skill-recap "), "a profiled skill is not also a pointer line");
 	});
 
-	it("dumps a recapped skill's body instead of recapping it a second time", async () => {
+	it("falls back to a recap line when the profiler returns no manifest", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
+		const skillFile = join(dir, "SKILL.md");
+		writeFileSync(skillFile, "# Skill body\n");
+		const prep = preparation({
+			messagesToSummarize: [
+				userMessage(`<skill name="test-skill" location="${skillFile}">\ncopy\n</skill>`),
+				assistantMessage("used the skill"),
+			],
+		});
+		const result = await compact(
+			prep,
+			MODEL,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			fakeStreamFn([assistantMessage(SUMMARY_TEXT), assistantMessage("nothing to report")], []),
+		);
+
+		assert.ok(result.summary.includes(`- skill-recap \`test-skill\` (\`${skillFile}\`)`));
+		assert.ok(!result.summary.includes("skill-profile"));
+	});
+
+	it("a failed profiling call leaves the summary intact", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
+		const skillFile = join(dir, "SKILL.md");
+		writeFileSync(skillFile, "# Skill body\n");
+		const prep = preparation({
+			messagesToSummarize: [
+				userMessage(`<skill name="test-skill" location="${skillFile}">\ncopy\n</skill>`),
+				assistantMessage("used the skill"),
+			],
+		});
+		const result = await compact(
+			prep,
+			MODEL,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			fakeStreamFn([assistantMessage(SUMMARY_TEXT), new Error("profiler exploded")], []),
+		);
+
+		assert.ok(result.summary.includes("Do the work."), "the summary survives the failure");
+		assert.ok(!result.summary.includes("profiler exploded"));
+		assert.ok(result.summary.includes(`- skill-recap \`test-skill\` (\`${skillFile}\`)`));
+	});
+
+	it("keeps the 5 most recently used skills and drops the earliest", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
+		const files = Array.from({ length: 7 }, (_, index) => {
+			const file = join(dir, `skill-${index}.md`);
+			writeFileSync(file, `# Skill ${index}\n`);
+			return file;
+		});
+		const prep = preparation({
+			messagesToSummarize: [
+				userMessage(
+					files
+						.map((file, index) => `<skill name="skill-${index}" location="${file}">\ncopy\n</skill>`)
+						.join("\n"),
+				),
+				assistantMessage("used them"),
+			],
+		});
+		const calls: RecordedCall[] = [];
+		// The profiler answers for the five it was asked about; anything else would be ignored.
+		const manifests = files
+			.slice(2)
+			.map(
+				(file, index) =>
+					`<manifest location="${file}">\nname: skill-${index + 2}\nactivation: needs skill ${index + 2}\n</manifest>`,
+			)
+			.join("\n");
+		const result = await compact(
+			prep,
+			MODEL,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			fakeStreamFn([assistantMessage(SUMMARY_TEXT), assistantMessage(manifests)], calls),
+		);
+
+		assert.ok(result.summary.includes("the 5 most recently used, oldest dropped"));
+		assert.equal((result.summary.match(/### skill-profile /g) ?? []).length, 5, "five entries, no more");
+		assert.ok(result.summary.includes("skill-6`"), "the newest use is kept");
+		assert.ok(!result.summary.includes("skill-0`"), "the earliest use is dropped");
+		assert.ok(!result.summary.includes("skill-1`"), "…along with the second earliest");
+		assert.ok(!requestText(calls[1]).includes("Skill 0"), "a dropped skill is not even profiled");
+		assert.ok(
+			result.summary.includes("- 2 older skills omitted: the recap keeps the 5 most recently used"),
+			"the section says what it left out and why",
+		);
+	});
+
+	it("dumps the body when an already-recapped skill gets no usable manifest", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
 		const skillFile = join(dir, "SKILL.md");
 		writeFileSync(skillFile, "# Skill body\n\nDo the skill thing.\n");
@@ -431,21 +545,26 @@ describe("compact", () => {
 			undefined,
 			undefined,
 			undefined,
-			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], calls),
+			// A manifest that never closes (output cut at the cap) must not be half-used.
+			fakeStreamFn(
+				[assistantMessage(SUMMARY_TEXT), assistantMessage(`<manifest location="${skillFile}">\nname: test-skill`)],
+				calls,
+			),
 		);
 
 		assert.ok(result.summary.includes(`### skill-dump \`test-skill\` (\`${skillFile}\`)`));
 		assert.ok(result.summary.includes("Do the skill thing."), "content is re-read from disk");
 		assert.ok(
 			!result.summary.includes(`- skill-recap \`test-skill\``),
-			"a recap line already in the summary is not repeated",
+			"a skill the summary already carried is not a bare pointer",
 		);
+		assert.ok(!result.summary.includes("name: test-skill"), "no half a manifest");
 	});
 
-	it("keeps dumping a skill the previous summary already dumps", async () => {
+	it("ignores a manifest for a skill it was not asked about", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
 		const skillFile = join(dir, "SKILL.md");
-		writeFileSync(skillFile, "# Skill body\n\nDo the skill thing.\n");
+		writeFileSync(skillFile, "# Skill body\n");
 		const prep = preparation({
 			previousSummary: `- skill-dump \`test-skill\` (\`${skillFile}\`)\n\nold body`,
 			messagesToSummarize: [userMessage("keep going"), assistantMessage("more work")],
@@ -459,17 +578,61 @@ describe("compact", () => {
 			undefined,
 			undefined,
 			undefined,
-			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], calls),
+			// A previous dump is a use the summary already carried, so it is asked about
+			// again — but this answer names some other file, which must not be attached.
+			fakeStreamFn(
+				[
+					assistantMessage(SUMMARY_TEXT),
+					assistantMessage('<manifest location="/nope/SKILL.md">\nname: invented\nactivation: never\n</manifest>'),
+				],
+				calls,
+			),
 		);
 
+		assert.ok(!result.summary.includes("invented"), "an unrequested manifest is dropped");
 		assert.ok(result.summary.includes(`### skill-dump \`test-skill\` (\`${skillFile}\`)`));
-		assert.ok(!result.summary.includes(`- skill-recap \`test-skill\``));
 		assert.ok(!result.summary.includes("old body"), "the body comes from disk, not from the old summary");
+	});
+
+	it("cuts the definition handed to the profiler at 1.5k tokens", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
+		const skillFile = join(dir, "SKILL.md");
+		writeFileSync(skillFile, "y".repeat(10_000));
+		const prep = preparation({
+			previousSummary: `- skill-recap \`test-skill\` (\`${skillFile}\`)`,
+			messagesToSummarize: [userMessage("keep going"), assistantMessage("more work")],
+		});
+		const calls: RecordedCall[] = [];
+		const result = await compact(
+			prep,
+			MODEL,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			fakeStreamFn(
+				[
+					assistantMessage(SUMMARY_TEXT),
+					assistantMessage(
+						`<manifest location="${skillFile}">\nname: test-skill\nactivation: always\n</manifest>`,
+					),
+				],
+				calls,
+			),
+		);
+
+		assert.ok(requestText(calls[1]).includes("y".repeat(6_000)), "the first 1.5k tokens are handed over");
+		assert.ok(!requestText(calls[1]).includes("y".repeat(6_001)), "the rest is cut");
+		assert.ok(requestText(calls[1]).includes("[... skill content truncated for compaction ...]"));
+		assert.ok(result.summary.includes("activation: always"));
+		assert.ok(!result.summary.includes("y".repeat(100)), "the definition itself stays out of the summary");
 	});
 
 	it("counts a skill loaded through the skill tool as a use", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "plus-compact-"));
 		const skillFile = join(dir, "SKILL.md");
+		writeFileSync(skillFile, "# Skill body\n");
 		const prep = preparation({
 			messagesToSummarize: [
 				userMessage("reload the skill"),
@@ -486,13 +649,13 @@ describe("compact", () => {
 			undefined,
 			undefined,
 			undefined,
-			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], calls),
+			fakeStreamFn([assistantMessage(SUMMARY_TEXT), assistantMessage("no manifests")], calls),
 		);
 
 		assert.ok(result.summary.includes(`- skill-recap \`loaded-skill\` (\`${skillFile}\`)`));
 	});
 
-	it("recaps attachments by path and keeps the attached content", async () => {
+	it("recaps attachments with a manifest the model writes from the content", async () => {
 		const prep = preparation({
 			messagesToSummarize: [
 				userMessage(`look at <file name="/tmp/spec.md">\n# Spec\nthe spec body\n</file> and /tmp/clip.png`),
@@ -500,6 +663,18 @@ describe("compact", () => {
 			],
 		});
 		const calls: RecordedCall[] = [];
+		const manifest = [
+			'<manifest location="/tmp/spec.md">',
+			'version: "1.0"',
+			"file:",
+			'  name: "spec.md"',
+			'  type: "text"',
+			"document:",
+			'  title: "Spec"',
+			"  overview: >",
+			"    The spec for the work.",
+			"</manifest>",
+		].join("\n");
 		const result = await compact(
 			prep,
 			MODEL,
@@ -508,18 +683,22 @@ describe("compact", () => {
 			undefined,
 			undefined,
 			undefined,
-			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], calls),
+			fakeStreamFn([assistantMessage(SUMMARY_TEXT), assistantMessage(manifest)], calls),
 		);
 
+		assert.equal(calls.length, 2, "the summary and the manifests are two calls");
+		assert.ok(requestText(calls[1]).includes("the spec body"), "the model reads the attached content");
+		assert.ok(requestText(calls[1]).includes('kind="image"'), "the image is recapped too, from its metadata");
 		assert.ok(result.summary.includes("Attachments (post-compact context)"));
-		assert.ok(result.summary.includes("- `/tmp/spec.md` (file attachment)"));
+		assert.ok(result.summary.includes("- `/tmp/spec.md` (text document)"));
 		assert.ok(result.summary.includes("- `/tmp/clip.png` (image)"));
-		// The body is what remains if the file is deleted before the next window.
-		assert.ok(result.summary.includes("### attached file `/tmp/spec.md`"));
-		assert.ok(result.summary.includes("the spec body"));
+		assert.ok(result.summary.includes("### attachment `/tmp/spec.md`"));
+		assert.ok(result.summary.includes('title: "Spec"'), "the manifest replaces the raw body");
+		assert.ok(!result.summary.includes("the spec body"), "and the body is not carried as well");
+		assert.ok(!result.summary.includes("### attachment `/tmp/clip.png`"), "no manifest, no image block");
 	});
 
-	it("caps an attached file's content per file and never dumps an image's hint block", async () => {
+	it("falls back to a capped sample when the manifest call fails", async () => {
 		const longBody = "x".repeat(43_000);
 		const prep = preparation({
 			messagesToSummarize: [
@@ -529,6 +708,8 @@ describe("compact", () => {
 			],
 		});
 		const calls: RecordedCall[] = [];
+		// One outcome only: the summary succeeds and the manifest call runs out,
+		// which must cost manifests, not the compaction.
 		const result = await compact(
 			prep,
 			MODEL,
@@ -540,11 +721,44 @@ describe("compact", () => {
 			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], calls),
 		);
 
-		assert.ok(result.summary.includes("capped at 5k tokens"), "the section states the per-file cap");
-		assert.ok(result.summary.includes("x".repeat(20_000)), "the first 5k tokens are kept");
-		assert.ok(!result.summary.includes("x".repeat(20_001)), "and nothing beyond it");
+		assert.ok(result.summary.includes("1k tokens per attachment"), "the section states the cap it stops at");
+		assert.ok(result.summary.includes("### attached file `/tmp/long.md` (no manifest; sample)"));
+		assert.ok(result.summary.includes("x".repeat(4_000)), "the first 1k tokens are kept");
+		assert.ok(!result.summary.includes("x".repeat(4_001)), "and nothing beyond it");
 		assert.ok(result.summary.includes("- `/tmp/shot.png` (image)"));
 		assert.ok(!result.summary.includes("[Image: hints]"), "image blocks carry hints, not content");
+	});
+
+	it("keeps the 10 most recent attachments and drops the earliest", async () => {
+		// Twelve files, 20k chars each: the two oldest leave the section entirely —
+		// not listed, not dumped — and the ten that remain are all cut to 1k tokens.
+		const paths = Array.from({ length: 12 }, (_, index) => `/tmp/bulk-${index}.md`);
+		const prep = preparation({
+			messagesToSummarize: [
+				userMessage(paths.map((path) => `<file name="${path}">\n${path}${"y".repeat(20_000)}\n</file>`).join("\n")),
+			],
+		});
+		const result = await compact(
+			prep,
+			MODEL,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			fakeStreamFn([assistantMessage(SUMMARY_TEXT)], []),
+		);
+
+		assert.equal((result.summary.match(/### attached file/g) ?? []).length, 10, "ten samples, no more");
+		assert.ok(result.summary.includes("- `/tmp/bulk-11.md` (text document)"), "the newest is kept");
+		assert.ok(result.summary.includes("- `/tmp/bulk-2.md` (text document)"), "the tenth-newest is the boundary");
+		assert.ok(!result.summary.includes("/tmp/bulk-1.md"), "the eleventh is dropped, path and all");
+		assert.ok(!result.summary.includes("/tmp/bulk-0.md"), "…as is the oldest");
+		assert.ok(
+			result.summary.includes("- 2 older attachments omitted: the recap keeps the 10 most recent"),
+			"the section says what it left out and why",
+		);
+		assert.ok(result.summary.includes("the 10 most recent, oldest dropped"), "and states the limits it follows");
 	});
 
 	it("re-injects the active plan file when one exists for the session", async () => {
