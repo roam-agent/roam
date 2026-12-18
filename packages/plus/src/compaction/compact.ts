@@ -548,16 +548,55 @@ async function buildPlanSection(sessionId: string | undefined): Promise<string> 
 // complete record of which skills were used — no separate tracking needed.
 const SKILL_INVOCATION_PATTERN = /<skill name="([^"]+)" location="([^"]+)">/g;
 
+// The skill tool's result header (see coding-agent/core/tools/skill.ts), so a
+// skill reloaded by name counts as a use exactly like a /skill: invocation.
+const SKILL_TOOL_RESULT_PATTERN = /^Skill: (.+) at (.+)$/;
+
+// Markers this section writes next to every skill it mentions; the next
+// compaction reads them back. A skill that already has a line in the previous
+// summary counts as recapped, so the body is dumped from then on: a one-line
+// pointer may not survive another summary, and re-recapping it would throw away
+// content the summary already had.
+const SKILL_RECAP_MARKER = "skill-recap";
+const SKILL_DUMP_MARKER = "skill-dump";
+const SKILL_MARKER_PATTERN = /skill-(recap|dump)\s+`([^`]*)`\s+\(`([^`]+)`\)/g;
+
+interface SkillLine {
+	name: string;
+	location: string;
+}
+
 /**
- * Re-inject the content of invoked skills, matching CC's
- * createSkillAttachmentIfNeeded (5k tokens per skill with a truncation marker,
- * 25k total budget, most-recent invocation first). Files are re-read from disk
- * rather than reusing the transcript copy so the model sees current content.
+ * The skill lines this section wrote into an earlier compaction's summary.
+ * They arrive as preparation.previousSummary (the summarizer's
+ * <previous-summary> block), never as one of the summarized messages, so a
+ * skill used before the previous compaction is only visible here.
  */
-function buildSkillsSection(messages: readonly AgentMessage[]): string {
-	const invocations = new Map<string, string>(); // location -> name, most recent last
+function collectSkillLines(previousSummary: string | undefined): SkillLine[] {
+	if (!previousSummary) return [];
+	const lines: SkillLine[] = [];
+	SKILL_MARKER_PATTERN.lastIndex = 0;
+	for (
+		let match = SKILL_MARKER_PATTERN.exec(previousSummary);
+		match !== null;
+		match = SKILL_MARKER_PATTERN.exec(previousSummary)
+	) {
+		lines.push({ name: match[2], location: match[3] });
+	}
+	return lines;
+}
+
+/** Skills used in the summarized region: location -> name, most recent first. */
+function collectSkillUses(messages: readonly AgentMessage[], earlier: readonly SkillLine[]): Map<string, string> {
+	const uses = new Map<string, string>();
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i];
+		if (message.role === "toolResult") {
+			if (message.toolName !== "skill") continue;
+			const match = SKILL_TOOL_RESULT_PATTERN.exec(contentText(message.content).split("\n")[0] ?? "");
+			if (match && !uses.has(match[2])) uses.set(match[2], match[1]);
+			continue;
+		}
 		if (message.role !== "user") continue;
 		const text = contentText(message.content);
 		SKILL_INVOCATION_PATTERN.lastIndex = 0;
@@ -566,16 +605,42 @@ function buildSkillsSection(messages: readonly AgentMessage[]): string {
 			match !== null;
 			match = SKILL_INVOCATION_PATTERN.exec(text)
 		) {
-			if (!invocations.has(match[2])) invocations.set(match[2], match[1]);
+			if (!uses.has(match[2])) uses.set(match[2], match[1]);
 		}
 	}
-	if (invocations.size === 0) return "";
+	// Everything the previous summary lists is older than anything in the region.
+	for (const line of earlier) {
+		if (!uses.has(line.location)) uses.set(line.location, line.name);
+	}
+	return uses;
+}
+
+/**
+ * Record the skills used in the summarized region, matching CC's
+ * createSkillAttachmentIfNeeded (5k tokens per skill with a truncation marker,
+ * 25k total budget, most-recent invocation first).
+ *
+ * A skill used for the first time gets a recap line (name + location) only: the
+ * body is one `skill` tool call away, so the summary does not pay for it. Once
+ * the previous summary already lists that skill (see collectSkillLines), the
+ * recap is not repeated and the body is dumped instead (re-read from disk, so
+ * the model sees current content). A skill whose file cannot be read any more
+ * is skipped, which also drops it from the recap list.
+ */
+function buildSkillsSection(messages: readonly AgentMessage[], previousSummary: string | undefined): string {
+	const earlier = collectSkillLines(previousSummary);
+	const uses = collectSkillUses(messages, earlier);
+	if (uses.size === 0) return "";
+	const recapped = new Set(earlier.map((line) => line.location));
 
 	let totalChars = 0;
 	const maxTotalChars = SKILLS_TOTAL_TOKEN_BUDGET * CHARS_PER_TOKEN;
 	const sections: string[] = [];
-	// Most-recent-first, matching CC's invocation ordering.
-	for (const [location, name] of [...invocations.entries()].reverse()) {
+	for (const [location, name] of uses) {
+		if (!recapped.has(location)) {
+			sections.push(`- ${SKILL_RECAP_MARKER} \`${name}\` (\`${location}\`)`);
+			continue;
+		}
 		const remaining = maxTotalChars - totalChars;
 		const perSkillCap = Math.min(SKILL_TOKEN_CAP * CHARS_PER_TOKEN, remaining);
 		if (perSkillCap <= 0) break;
@@ -584,15 +649,131 @@ function buildSkillsSection(messages: readonly AgentMessage[]): string {
 			const excerpt =
 				content.length > perSkillCap ? `${content.slice(0, perSkillCap)}\n${SKILL_TRUNCATION_MARKER}` : content;
 			totalChars += excerpt.length;
-			sections.push(`### ${name} (\`${location}\`)\n\n${excerpt}`);
+			sections.push(`### ${SKILL_DUMP_MARKER} \`${name}\` (\`${location}\`)\n\n${excerpt}`);
 		} catch {
-			// Deleted/unreadable skill file: skip, like CC's tolerant restore.
+			// Removed skill (or unreadable file): skip it, and dropping the entry is
+			// what takes it out of the next summary's recap list too.
 		}
 	}
 
 	if (sections.length === 0) return "";
-	return `\n\n## Active Skills (post-compact context)\n\n${sections.join("\n\n")}`;
+	return (
+		"\n\n## Skills (post-compact context)\n\n" +
+		"Skills used earlier in this session. Reopen any of them by name with the `skill` tool; " +
+		`entries marked ${SKILL_DUMP_MARKER} already carry their instructions inline.\n\n` +
+		sections.join("\n\n")
+	);
 }
+
+// Attachments reach the transcript in two shapes: an injected `<file name="…">`
+// block (file attachments) and, for images, the path the editor expanded its
+// `[image #N]` marker into, next to an ImageContent block.
+const FILE_ATTACHMENT_PATTERN = /<file name="([^"]+)">([\s\S]*?)<\/file>/g;
+const IMAGE_PATH_TOKEN = /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|tiff?)$/i;
+// Attached content is copied from the transcript, so an attachment stays
+// readable after the file itself is deleted. One cap per file and no total: the
+// agent reads the sample, decides what it needs, and reads the rest by path.
+const ATTACHMENT_TOKEN_CAP = 5_000;
+
+interface Attachment {
+	path: string;
+	kind: "file" | "image";
+	/** Body of the `<file name>` block the model saw; `""` for images and empty blocks. */
+	content: string;
+}
+
+/** Attached files and images in order of first appearance, deduped by path. */
+function collectAttachments(messages: readonly AgentMessage[]): { attachments: Attachment[]; pathlessImages: number } {
+	const attachments: Attachment[] = [];
+	const indexByPath = new Map<string, number>();
+	const record = (path: string, kind: Attachment["kind"], content: string) => {
+		const index = indexByPath.get(path);
+		if (index === undefined) {
+			indexByPath.set(path, attachments.length);
+			attachments.push({ path, kind, content });
+			return;
+		}
+		// Re-attached later: the newest block is the version the model saw last.
+		if (content !== "") attachments[index] = { path, kind, content };
+	};
+
+	let pathlessImages = 0;
+	for (const message of messages) {
+		if (message.role !== "user") continue;
+		const text = contentText(message.content);
+		let images = 0;
+		for (const block of message.content) {
+			if (typeof block !== "string" && block.type === "image") images++;
+		}
+		const imagePaths: string[] = [];
+		for (const token of text.split(/\s+/)) {
+			const candidate = token.replace(/^["'`([{<]+/, "").replace(/["'`)\]}>,.;]+$/, "");
+			if (!IMAGE_PATH_TOKEN.test(candidate)) continue;
+			imagePaths.push(candidate);
+			record(candidate, "image", "");
+		}
+		pathlessImages += Math.max(0, images - imagePaths.length);
+
+		FILE_ATTACHMENT_PATTERN.lastIndex = 0;
+		for (let match = FILE_ATTACHMENT_PATTERN.exec(text); match !== null; match = FILE_ATTACHMENT_PATTERN.exec(text)) {
+			// An image arrives as a `<file name>` block too, but its body is a hint
+			// line, not content — the bytes were never in the transcript.
+			if (IMAGE_PATH_TOKEN.test(match[1])) {
+				record(match[1], "image", "");
+				continue;
+			}
+			record(match[1], "file", match[2].trim());
+		}
+	}
+	return { attachments, pathlessImages };
+}
+
+/**
+ * Record the user's attachments by path so the summary does not orphan them:
+ * the agent can reopen any of them with the read tool instead of relying on a
+ * description the summarizer wrote. Each attached file also carries the head of
+ * the content the model was given, capped per file — enough to judge whether the
+ * file is wanted, and the only copy left once the user deletes it.
+ */
+function buildAttachmentsSection(messages: readonly AgentMessage[]): string {
+	const { attachments, pathlessImages } = collectAttachments(messages);
+	if (attachments.length === 0 && pathlessImages === 0) return "";
+
+	const lines = attachments.map(
+		(attachment) => `- \`${attachment.path}\` (${attachment.kind === "image" ? "image" : "file attachment"})`,
+	);
+	if (pathlessImages > 0) {
+		lines.push(
+			`- ${pathlessImages} image attachment${pathlessImages === 1 ? "" : "s"} without a recorded path ` +
+				"(pasted or inlined; the content cannot be reloaded from disk)",
+		);
+	}
+
+	const dumps: string[] = [];
+	for (const attachment of attachments) {
+		if (attachment.content === "") continue;
+		// One cap per file, no total: the recap stays a fixed-size sample per
+		// attachment, and a file longer than that is read on demand by path.
+		const capChars = ATTACHMENT_TOKEN_CAP * CHARS_PER_TOKEN;
+		const body = attachment.content.slice(0, capChars);
+		dumps.push(`### ${attachment.kind === "file" ? "attached file" : "image"} \`${attachment.path}\`\n\n${body}`);
+	}
+
+	return (
+		"\n\n## Attachments (post-compact context)\n\n" +
+		`Files and images the user attached earlier. Each content below is capped at ${ATTACHMENT_TOKEN_CAP / 1000}k tokens: ` +
+		"that sample is what you judge your need by, then read the path with the read tool for the rest, " +
+		"skipping any path that no longer exists.\n\n" +
+		lines.join("\n") +
+		(dumps.length > 0 ? `\n\n${dumps.join("\n\n")}` : "")
+	);
+}
+
+// Failed tool calls are deliberately absent from the summary: nothing is
+// recapped or saved for them, and listing them would invite re-running a call
+// that already failed. What they leave behind is cleared instead — the
+// compaction-time micro-compact treats an error result like any other, so the
+// next window does not pay for text nothing can use.
 
 /** CC's RecompactionInfo, recorded per session to diagnose compaction loops. */
 export interface RecompactionAnalytics {
@@ -740,7 +921,8 @@ export async function compact(
 	// …then CC-style post-compact re-injection inside the summary text.
 	summary += buildRecentFilesSection(collectReadFilesByRecency(allMessages, new Set(modifiedFiles)));
 	summary += await buildPlanSection(sessionId);
-	summary += buildSkillsSection(allMessages);
+	summary += buildSkillsSection(allMessages, previousSummary);
+	summary += buildAttachmentsSection(allMessages);
 
 	if (!firstKeptEntryId) {
 		throw new Error("First kept entry has no UUID - session may need migration");

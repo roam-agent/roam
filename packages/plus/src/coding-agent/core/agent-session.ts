@@ -31,11 +31,9 @@
  *   ~/.pi/agent/roam-compact-debug.log (see compaction/trace.ts).
  * - AgentSession.getContextUsage -> estimates context right after compaction instead
  *   of reporting "unknown" (see plus/src/context/usage.ts)
- * - AgentSession constructor and AgentSession.prompt -> apply time-based
- *   micro-compact (clearing stale tool results) before the run rebuilds the
- *   dead prompt-cache prefix: once at (re)open and then per prompt submission,
- *   so sessions idling while open match CC's pre-request evaluation (see
- *   plus/src/context/microcompact.ts)
+ * - AgentSession.compact -> after a successful compaction, clear stale tool
+ *   results in the retained tail the compaction kept verbatim; this is the
+ *   only micro-compact pass left (see plus/src/context/microcompact.ts)
  * - AgentSession constructor -> on Windows without any bash (no Git Bash, none
  *   on PATH) and no user-configured shellPath, the built-in "bash" tool can
  *   never succeed, so it is excluded and "powershell" takes its slot in the
@@ -82,13 +80,14 @@ import { getShellConfig } from "../../../../coding-agent/src/utils/shell.ts";
 import { resumeAfterMidRunCompact } from "../../compaction/resume.ts";
 import { createAsyncSerializer } from "../../compaction/serialize.ts";
 import { traceCompactionCall } from "../../compaction/trace.ts";
-import { applyIdleMicroCompact } from "../../context/microcompact.ts";
+import { applyCompactionMicroCompact } from "../../context/microcompact.ts";
 import { getContextUsagePlus } from "../../context/usage.ts";
 import { BackgroundTaskRegistry } from "./background-tasks.ts";
 import { ToolHangWatchdog } from "./hang-watchdog.ts";
 import { InFlightToolTracker } from "./in-flight-tools.ts";
 import { writeSessionArchive, writeSessionSummary } from "./session-share.ts";
 import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
+import { createSkillToolDefinition, type LoadableSkill, SkillCatalog } from "./tools/skill.ts";
 import { createTaskWaitToolDefinition } from "./tools/task-wait.ts";
 import { watchToolLoadout } from "./tools/watched-tool.ts";
 
@@ -122,43 +121,52 @@ export function applyWindowsShellFallback(config: AgentSessionConfig): AgentSess
 	}
 }
 
-/** The upstream privates getSlashCommands reads through a structural cast. */
+/** The upstream privates getSlashCommands and the skill tool read through a structural cast. */
 interface SlashCommandSources {
 	_extensionRunner?: {
 		getRegisteredCommands(): { invocationName: string; description?: string; sourceInfo: SourceInfo }[];
 	};
 	_resourceLoader: {
-		getSkills(): { skills: { name: string; description?: string; sourceInfo: SourceInfo }[] };
+		getSkills(): {
+			skills: { name: string; description?: string; filePath: string; baseDir: string; sourceInfo: SourceInfo }[];
+		};
 	};
 }
 
 /**
  * Detach-capable tool injection (roam): shadows the built-in "bash" with the
- * detachable wrapper and registers "task_wait", both bound to the session's
- * BackgroundTaskRegistry. Custom tools shadow base tools by name in the
- * upstream tool registry, so no baseToolsOverride is needed (which would
- * degrade the definitions to minimal AgentTools). Skipped when "bash" is
- * excluded — the Windows PowerShell fallback — where nothing is detachable
- * yet (carry-over).
+ * detachable wrapper, registers "task_wait" alongside it (both bound to the
+ * session's BackgroundTaskRegistry) and always registers the "skill" loader.
+ * Custom tools shadow base tools by name in the upstream tool registry, so no
+ * baseToolsOverride is needed (which would degrade the definitions to minimal
+ * AgentTools). Detaching is skipped when "bash" is excluded — the Windows
+ * PowerShell fallback — where nothing is detachable yet (carry-over).
  */
 export function applyDetachableTools(
 	config: AgentSessionConfig,
 	taskRegistry: BackgroundTaskRegistry,
+	skillCatalog: SkillCatalog,
 ): AgentSessionConfig {
-	if (config.excludedToolNames?.includes("bash")) return config;
-	const bash = createDetachableBashToolDefinition(config.cwd, taskRegistry, {
-		commandPrefix: config.settingsManager.getShellCommandPrefix(),
-		shellPath: config.settingsManager.getShellPath(),
-	});
-	const taskWait = createTaskWaitToolDefinition(taskRegistry);
-	const active = config.initialActiveToolNames ?? ["read", "bash", "edit", "write"];
+	const detachable = !config.excludedToolNames?.includes("bash");
+	const customTools: ToolDefinition[] = [];
+	if (detachable) {
+		const bash = createDetachableBashToolDefinition(config.cwd, taskRegistry, {
+			commandPrefix: config.settingsManager.getShellCommandPrefix(),
+			shellPath: config.settingsManager.getShellPath(),
+		});
+		customTools.push(bash as ToolDefinition, createTaskWaitToolDefinition(taskRegistry) as ToolDefinition);
+	}
 	// Cast: ToolDefinition's renderCall/renderResult are contravariant in the
 	// typed args, so a concretely-typed definition is not assignable to the
 	// untyped ToolDefinition the registry stores; runtime dispatch is typed.
+	customTools.push(createSkillToolDefinition(skillCatalog) as ToolDefinition);
+
+	const active = config.initialActiveToolNames ?? ["read", "bash", "edit", "write"];
+	const injected = detachable ? ["task_wait", "skill"] : ["skill"];
 	return {
 		...config,
-		customTools: [bash as ToolDefinition, taskWait as ToolDefinition, ...(config.customTools ?? [])],
-		initialActiveToolNames: [...new Set([...active, "task_wait"])],
+		customTools: [...customTools, ...(config.customTools ?? [])],
+		initialActiveToolNames: [...new Set([...active, ...injected])],
 	};
 }
 
@@ -189,6 +197,10 @@ export class AgentSession extends UpstreamAgentSession {
 	// Detached background tasks owned by this session (see background-tasks.ts).
 	private taskRegistry: BackgroundTaskRegistry;
 
+	// Loaded skills for the "skill" tool, attached once the resource loader
+	// exists (the tool itself is built before the session, see skill.ts).
+	private skillCatalog: SkillCatalog;
+
 	// Detaches a call that blocked the turn past the hang threshold (bash as a
 	// background task, other tools as a watched call).
 	private hangWatchdog: ToolHangWatchdog;
@@ -199,14 +211,18 @@ export class AgentSession extends UpstreamAgentSession {
 
 	constructor(config: AgentSessionConfig) {
 		const taskRegistry = new BackgroundTaskRegistry();
-		super(applyDetachableTools(applyWindowsShellFallback(config), taskRegistry));
+		const skillCatalog = new SkillCatalog();
+		super(applyDetachableTools(applyWindowsShellFallback(config), taskRegistry, skillCatalog));
 		this.taskRegistry = taskRegistry;
+		this.skillCatalog = skillCatalog;
+		// The skill tool resolves names late, so binding the catalog here is
+		// enough for it to see every skill loaded by this session.
+		this.skillCatalog.attach(() => this.loadableSkills());
 		this.hangWatchdog = new ToolHangWatchdog(taskRegistry);
 		this.hangWatchdog.start();
 		// Must run before the first run: it wraps the tools the agent executes,
 		// including every later loadout (see tools/watched-tool.ts).
 		watchToolLoadout(this.agent, taskRegistry);
-		this.runIdleMicroCompact();
 
 		// Completion delivery for detached calls: a follow-up into a live run, a
 		// fresh run when idle (the sendCustomMessage delivery matrix). A task's
@@ -251,14 +267,6 @@ export class AgentSession extends UpstreamAgentSession {
 	}
 
 	override async prompt(text: string, options?: PromptOptions): Promise<void> {
-		// CC evaluates the time-based micro-compact trigger before every API call.
-		// The constructor check only covers session open, so a session that stays
-		// open past the idle window (desktop app) must clear stale tool results on
-		// the next submission, before the run rebuilds the dead cache prefix. A gap
-		// cannot accrue mid-run (assistant timestamps refresh), so per-prompt
-		// evaluation matches CC; the projection-based selection is idempotent.
-		this.runIdleMicroCompact();
-
 		// Steer-mode prompts while streaming route through steer() so both entry
 		// points share the detach-on-steer decision (see in-flight-tools.ts).
 		if (options?.streamingBehavior === "steer" && this.isStreaming && !text.startsWith("/")) {
@@ -337,12 +345,15 @@ export class AgentSession extends UpstreamAgentSession {
 		}
 	}
 
-	private runIdleMicroCompact(): void {
+	/**
+	 * Clears stale tool results in the retained tail a compaction kept verbatim.
+	 * Runs once per compaction; a failure must never break the compaction result.
+	 */
+	private applyCompactionTailMicroCompact(): void {
 		try {
-			applyIdleMicroCompact(this.sessionManager);
+			applyCompactionMicroCompact(this.sessionManager);
 		} catch (error) {
-			// Micro-compact must never break session construction or a prompt.
-			console.error("roam: idle micro-compact failed:", error);
+			console.error("roam: compaction micro-compact failed:", error);
 		}
 	}
 
@@ -378,6 +389,20 @@ export class AgentSession extends UpstreamAgentSession {
 			sourceInfo: skill.sourceInfo,
 		}));
 		return [...extensionCommands, ...templates, ...skills];
+	}
+
+	/**
+	 * The loaded skills as the "skill" tool needs them: name, description and
+	 * the SKILL.md path the compaction recaps. Same structural cast as above.
+	 */
+	private loadableSkills(): LoadableSkill[] {
+		const internals = this as unknown as SlashCommandSources;
+		return internals._resourceLoader.getSkills().skills.map((skill) => ({
+			name: skill.name,
+			description: skill.description,
+			filePath: skill.filePath,
+			baseDir: skill.baseDir,
+		}));
 	}
 
 	override compact(customInstructions?: string): Promise<CompactionResult> {
@@ -449,7 +474,11 @@ export class AgentSession extends UpstreamAgentSession {
 				throw new Error(blocker);
 			}
 			try {
-				return await super.compact(customInstructions);
+				const result = await super.compact(customInstructions);
+				// Clearing runs on the projection, which now starts at this
+				// compaction's boundary: only the retained tail is touched.
+				this.applyCompactionTailMicroCompact();
+				return result;
 			} finally {
 				// Resume on BOTH paths: super.compact() aborted the run before
 				// it could fail (summary provider error, cancellation, a race

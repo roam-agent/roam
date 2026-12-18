@@ -40,6 +40,8 @@ interface FakeSession {
 	sendCustomMessage: ReturnType<typeof vi.fn>;
 	/** The override's pre-abort "nothing to compact" check; stubbed per test. */
 	findCompactionBlocker: () => string | undefined;
+	/** Compaction-time tool-result clearing (see context/microcompact.ts). */
+	applyCompactionTailMicroCompact: () => void;
 }
 
 function makeFakeSession(isStreaming: boolean): FakeSession {
@@ -49,6 +51,7 @@ function makeFakeSession(isStreaming: boolean): FakeSession {
 		compactionResumePending: false,
 		sendCustomMessage: vi.fn().mockResolvedValue(undefined),
 		findCompactionBlocker: () => undefined,
+		applyCompactionTailMicroCompact: () => {},
 	};
 }
 
@@ -168,6 +171,27 @@ describe("AgentSession.compact() mid-run resume", () => {
 		await assert.rejects(callCompact(fake), /Nothing to compact/);
 		expect(compactSpy).not.toHaveBeenCalled();
 		expect(fake.sendCustomMessage).not.toHaveBeenCalled();
+	});
+
+	it("clears stale tool results in the retained tail after a successful compaction", async () => {
+		vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
+		const fake = makeFakeSession(false);
+		const clear = vi.fn();
+		fake.applyCompactionTailMicroCompact = clear;
+
+		await callCompact(fake);
+
+		expect(clear).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves the retained tail alone when the compaction fails", async () => {
+		vi.spyOn(UpstreamAgentSession.prototype, "compact").mockRejectedValue(new Error("boom"));
+		const fake = makeFakeSession(false);
+		const clear = vi.fn();
+		fake.applyCompactionTailMicroCompact = clear;
+
+		await assert.rejects(callCompact(fake), /boom/);
+		expect(clear).not.toHaveBeenCalled();
 	});
 
 	it("runs the whole operation inside the serialization queue", async () => {
