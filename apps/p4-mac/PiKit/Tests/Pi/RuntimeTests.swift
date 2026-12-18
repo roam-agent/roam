@@ -88,10 +88,10 @@ import Testing
 		static let files = [
 			"build.json": #"{ "commit": "abc123", "committedAt": "2026-12-01T15:04:05Z", "node": "v26.13.1" }"#,
 			"node/bin/node": "a node",
-			"p4/node_modules/@earendil-works/p4/dist/p4.js": "the command",
-			"p4/node_modules/with space/a file.js": "spaced",
+			"pi-roam/node_modules/@earendil-works/p4/dist/pi-roam.js": "the command",
+			"pi-roam/node_modules/with space/a file.js": "spaced",
 			// A dependency's own file of that name is a payload file like any other: only the root's is the manifest.
-			"p4/node_modules/some-dependency/MANIFEST": "not ours",
+			"pi-roam/node_modules/some-dependency/MANIFEST": "not ours",
 		]
 	}
 
@@ -115,7 +115,7 @@ import Testing
 		#expect(copy.build.node == "v26.13.1")
 		#expect(try String(contentsOf: copy.node, encoding: .utf8) == "a node")
 		#expect(try String(contentsOf: copy.p4, encoding: .utf8) == "the command")
-		let spaced = copy.directory.appending(path: "p4/node_modules/with space/a file.js")
+		let spaced = copy.directory.appending(path: "pi-roam/node_modules/with space/a file.js")
 		#expect(try String(contentsOf: spaced, encoding: .utf8) == "spaced")
 	}
 
@@ -125,15 +125,15 @@ import Testing
 
 		/// Damages the payload of `fixture`; answers the error its copy throws.
 		fileprivate func apply(to fixture: Fixture) throws -> RuntimeCopyError {
-			let spaced = "p4/node_modules/with space/a file.js"
+			let spaced = "pi-roam/node_modules/with space/a file.js"
 			let file = fixture.payload.appending(path: spaced)
 			switch self {
 			case .fileOfAnotherSize:
 				try fixture.write("a longer node", at: "node/bin/node")
 				return .differs("node/bin/node")
 			case .unlistedFile:
-				try fixture.write("more", at: "p4/extra.js")
-				return .unlisted("p4/extra.js")
+				try fixture.write("more", at: "pi-roam/extra.js")
+				return .unlisted("pi-roam/extra.js")
 			case .linkInPlaceOfAFile:
 				// The link's own size is its target's length: 6, as the listed file's ("spaced").
 				try FileManager.default.removeItem(at: file)
@@ -165,10 +165,10 @@ import Testing
 	@Test(arguments: [
 		"not a line",
 		"\(String(repeating: "0", count: 64)) 1 /etc/passwd",
-		"\(String(repeating: "0", count: 64)) 1 p4/../../outside",
-		"\(String(repeating: "0", count: 64)) 1 p4//double",
+		"\(String(repeating: "0", count: 64)) 1 pi-roam/../../outside",
+		"\(String(repeating: "0", count: 64)) 1 pi-roam//double",
 		"\(String(repeating: "0", count: 64)) 6 node/bin/node",
-		"\(String(repeating: "g", count: 64)) 1 p4/nonhex",
+		"\(String(repeating: "g", count: 64)) 1 pi-roam/nonhex",
 	])
 	func aManifestLineThatIsMalformedOrLeavesThePayloadIsRefusedByItsNumber(line: String) throws {
 		try fixture.appendToManifest(line + "\n")
@@ -190,7 +190,7 @@ import Testing
 		#expect(try fixture.copies() == [])
 	}
 
-	@Test(arguments: ["build.json", "node/bin/node", "p4/node_modules/@earendil-works/p4/dist/p4.js"])
+	@Test(arguments: ["build.json", "node/bin/node", "pi-roam/node_modules/@earendil-works/p4/dist/pi-roam.js"])
 	func aManifestWithoutTheBuildNodeOrP4IsRefused(path: String) throws {
 		var files = Fixture.files
 		files[path] = nil
@@ -209,6 +209,17 @@ import Testing
 			FileManager.default.fileExists(atPath: first.directory.appending(path: "kept").path(percentEncoded: false)))
 	}
 
+	@Test func `The key of a manifest read in several pieces is its sha256, the name copies already have`() throws {
+		// Over a piece and no multiple of it: a last piece that is short.
+		var files = Fixture.files
+		for index in 0..<1_000 { files["pi-roam/node_modules/many/\(index).js"] = "\(index)" }
+		try fixture.write(files)
+		let size = try #require(
+			try fixture.payload.appending(path: "MANIFEST").resourceValues(forKeys: [.fileSizeKey]).fileSize)
+		try #require(size > hashPieceSize && size % hashPieceSize != 0)
+		#expect(try fixture.copy().key == (try fixture.key))
+	}
+
 	@Test func aNewPayloadsCopyLeavesTheOtherCopiesAlone() throws {
 		let old = try fixture.copy()
 		var files = Fixture.files
@@ -221,64 +232,25 @@ import Testing
 		#expect(try String(contentsOf: new.node, encoding: .utf8) == "a newer node")
 	}
 
-	@Test func aRemovedCopyIsGoneAndItsKeyIsCopiedAnew() throws {
-		let first = try fixture.copy()
-		try Data("kept".utf8).write(to: first.directory.appending(path: "kept"))
-		let root = fixture.root
-		try bounded { try removeRuntimeCopy(first.key, from: root) }
-		#expect(try fixture.copies() == [])
-		let again = try fixture.copy()
-		#expect(again == first)
-		#expect(
-			!FileManager.default.fileExists(atPath: again.directory.appending(path: "kept").path(percentEncoded: false))
-		)
-	}
-
-	@Test(arguments: ["../outside", "Current", String(repeating: "A", count: 64)])
-	func aKeyThatIsNoKeyIsNotRemoved(key: String) throws {
-		let outside = fixture.root.deletingLastPathComponent().appending(path: "outside", directoryHint: .isDirectory)
-		try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-		_ = try fixture.copy()
-		let root = fixture.root
-		#expect(throws: RuntimeCopyError.notAKey(key)) {
-			try bounded { try removeRuntimeCopy(key, from: root) }
-		}
-		#expect(FileManager.default.fileExists(atPath: outside.path(percentEncoded: false)))
-		let none = fixture.folder.appending(path: "no-root", directoryHint: .isDirectory)
-		#expect(throws: RuntimeCopyError.notAKey(key), "also without a root") {
-			try bounded { try removeRuntimeCopy(key, from: none) }
-		}
-	}
-
-	@Test func aCopyWithAReadOnlyFolderIsRemoved() throws {
-		let copy = try fixture.copy()
-		try #require(chmod(copy.directory.appending(path: "node/bin").path(percentEncoded: false), 0o555) == 0)
-		let root = fixture.root
-		try bounded { try removeRuntimeCopy(copy.key, from: root) }
-		#expect(try fixture.copies() == [])
-	}
-
 	@Test func aPayloadReplacedWhileItIsCopiedLeavesNothingUnderTheKeyItWasReadAs() throws {
-		// The manifest as the copy read it before waiting for the lock; the app replaced meanwhile (an update).
-		let read = try Data(contentsOf: fixture.payload.appending(path: "MANIFEST"))
+		// The manifest's key as the copy read it before waiting for the lock; the app replaced meanwhile (an update).
+		let key = SHA256.hash(data: try Data(contentsOf: fixture.payload.appending(path: "MANIFEST")))
 		var files = Fixture.files
 		files["build.json"] = #"{ "commit": "def456", "committedAt": "2026-12-02T15:04:05Z", "node": "v26.13.1" }"#
 		try fixture.write(files)
 		let (payload, root) = (fixture.payload, fixture.root)
 		#expect(throws: RuntimeCopyError.changed) {
-			try bounded { try copyRuntime(manifest: read, from: payload, into: root) }
+			try bounded { try copyRuntime(key: key, from: payload, into: root) }
 		}
 		#expect(try fixture.copies() == [])
 		#expect(try fixture.copy().build.commit == "def456", "the next copy is the payload as it is then")
 	}
 
 	@Test func whatACrashLeftInAStagingFolderIsClearedByTheNextCopy() throws {
-		// A copy that stopped half done, and a removal that stopped half done.
-		for name in [".staging-copy", ".staging-removal"] {
-			let folder = fixture.root.appending(path: name, directoryHint: .isDirectory)
-			try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-			try Data("half".utf8).write(to: folder.appending(path: "half"))
-		}
+		// A copy that stopped half done.
+		let folder = fixture.root.appending(path: ".staging-copy", directoryHint: .isDirectory)
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		try Data("half".utf8).write(to: folder.appending(path: "half"))
 		let copy = try fixture.copy()
 		#expect(try fixture.copies() == [copy.key])
 	}
@@ -334,7 +306,7 @@ import Testing
 		// Enough files that the copies overlap: without the lock one removes the other's staging folder, or renames
 		// onto the folder the other just renamed into place.
 		var files = Fixture.files
-		for index in 0..<2_000 { files["p4/node_modules/many/\(index).js"] = "\(index)" }
+		for index in 0..<2_000 { files["pi-roam/node_modules/many/\(index).js"] = "\(index)" }
 		try fixture.write(files)
 		let (payload, root) = (fixture.payload, fixture.root)
 		let results = Recorded<Result<RuntimeCopy, any Error>>()
@@ -390,7 +362,7 @@ import Testing
 	}
 }
 
-/// Runs `work` (a copy, a removal) on a thread of its own and returns what it gave, failing the test unless it ended
+/// Runs `work` (a copy) on a thread of its own and returns what it gave, failing the test unless it ended
 /// within 30 s: a runtime lock left held (`flock`) would block the test's own thread, which the suite's time limit
 /// cannot end (README, "How the tests are written").
 ///

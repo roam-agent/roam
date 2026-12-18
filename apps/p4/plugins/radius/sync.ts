@@ -1,14 +1,12 @@
-// The sync of the owner's machines at Radius into Pi (`RadiusSync`, server code of this plugin only). While the Pi is
-// connected it lists the owner's machines at Radius (at each connect, about once a minute, and right after an
-// enrollment or a removal), keeping the last listing for the Radius thing's Settings; while the sync is on (it is
-// until an owner turns it off) it also makes a Radius machine in Pi for a machine new at Radius (by the owner, named as
-// Radius names it), deletes the thing of a machine gone from Radius, and renames the thing of a machine renamed at
-// Radius unless it was renamed in Pi since. What it knows of each machine is kept, by Radius server id: the
-// organization it was listed in (a connection to another one touches none of the first one's), its name at Radius as
-// last synced (what tells a rename in Pi), and where it is in Pi: made (its thing), going (its thing being deleted), or
-// deleted by hand (made again only when an owner adds it back). A machine's thing is made under its Radius server id as
-// the key, so one made again (back in the listing, added back) has the same id and sessions working on it keep their
-// location. Not connected, or with the sync off, nothing in Pi changes. Passes and adds run one after another.
+// The sync of the owner's machines at Radius into Pi (`RadiusSync`, server code of this plugin only).
+// Per machine, by Radius server id, it keeps the organization it was listed in (a connection to another one touches
+// none of the first one's), its name at Radius as last synced (what tells a rename in Pi), and whether its thing is
+// made, going or deleted by hand (made again only when an owner adds it back).
+//
+// A machine's thing is keyed by its Radius server id, so one made again has the same id and sessions working on it
+// keep their location. The sync is on until an owner turns it off; not connected, with it off, or while a lock on the
+// account is being applied or held closed (`effectsOpen`), nothing in Pi changes (a pass runs once it opens). Passes and
+// adds run one after another.
 
 import {
 	bool,
@@ -20,46 +18,62 @@ import {
 	method,
 	type NativeWatchable,
 	obj,
+	ordered,
 	type P4Principal,
 	type Problem,
 	type Reference,
 	reportError,
 	type Static,
 	sleep,
+	sortedSplices,
 	str,
 	union,
+	type Watchable,
 	type Writable,
 	withAbortSignal,
 } from "@earendil-works/p4/v1";
-import { makeThing, Things } from "@earendil-works/p4/v1/server";
+import { effectsOpen, makeThing, Things } from "@earendil-works/p4/v1/server";
+import { accountLock } from "./account-lock.ts";
 import { RadiusAccess, type RadiusAccessValue } from "./contract.server.ts";
 import {
 	type InPi,
 	type ListedMachine,
-	MachineListing,
+	Listing,
+	RadiusAccount,
 	RadiusMachine,
 	RadiusMachineId,
 	RadiusMachineInput,
+	RadiusMachineRow,
 	RadiusServerId,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { radiusPlugin } from "./plugin.ts";
 import { problemOf, radiusError } from "./problems.ts";
+import { Queue } from "./queue.ts";
 import { RadiusApi } from "./radius-api.ts";
 
 /**
- * The sync: whether it is `on`, the owner's `machines` as the Radius thing shows them, `setOn` (on: a pass at once),
- * `add` (machine `server`, listed now, made in Pi: one deleted by hand comes back), `wake` (a pass now, answered once
+ * The owner's machines as the Radius thing lists them, by name, then id, as Chord compares them (by UTF-16 code unit),
+ * so `rowsOf`, sorted by it, and the lists over it agree.
+ */
+const MachineRows = ordered(RadiusMachineRow, { key: ["server"], order: ["name", "server"] });
+
+/**
+ * The sync: whether it is `on`, how Radius's listing stands (`listing`), the owner's machines as the Radius thing lists
+ * them (`rows`, for its lists: each listing and each change of where a machine is in Pi told as splices, so an
+ * unchanged row keeps its object), `setOn` (on: a pass at once, answered once it ran), `writeSwitch` (the switch
+ * written and, on, a pass woken, answered without waiting for it: a `pi.json` push, which must not wait on effects), `add` (machine `server`, listed now, made in Pi: one deleted by hand comes back), `wake` (a pass now, answered once
  * it ran), and what the machine kind's hooks tell it: `made` (after a make's commit) and `gone` (after a delete).
  */
 export const RadiusSync = radiusPlugin.local("sync", {
-	// 2: no `made`. 3: `made` again, told by the kind's `made` (after the commit) instead of its `making`.
-	version: 3,
+	version: 5,
 	params: {},
 	members: {
 		on: bool(),
-		machines: MachineListing,
+		listing: Listing,
+		rows: MachineRows,
 		setOn: method(obj({ on: bool() })),
+		writeSwitch: method(obj({ on: bool() })),
 		add: method(obj({ server: RadiusServerId })),
 		wake: method(obj({})),
 		made: method(obj({ thing: RadiusMachineId, input: RadiusMachineInput })),
@@ -91,13 +105,16 @@ const Synced = radiusPlugin.document("sync", {
 });
 
 /** Radius's last listing: none (not connected, or not listed yet), an organization's machines, or why it failed. */
-type Listing =
+type LastListing =
 	| { readonly kind: "none" }
 	| { readonly kind: "listed"; readonly organization: string; readonly machines: readonly ListedMachine[] }
 	| { readonly kind: "failed"; readonly problem: Problem };
 
 /** Not listed. */
-const NOT_LISTED: Listing = { kind: "none" };
+const NOT_LISTED: LastListing = { kind: "none" };
+
+/** The state `listed` of the listing. */
+const LISTED: Listing = { kind: "listed" };
 
 /** How long the sync waits between two passes, unless woken. */
 const PASS_MS = 60_000;
@@ -106,7 +123,7 @@ const PASS_MS = 60_000;
 export function serveSync(host: FacetHost<P4Principal>): void {
 	host.serve(RadiusSync, (_params, self) => {
 		const synced = self.document(Synced);
-		const listing = self.writable<Listing>(NOT_LISTED);
+		const listing = self.writable<LastListing>(NOT_LISTED);
 		const access = self.registry(RadiusAccess);
 		const sync = new MachineSync({
 			synced,
@@ -114,23 +131,61 @@ export function serveSync(host: FacetHost<P4Principal>): void {
 			access,
 			api: self.get(RadiusApi, {}),
 			things: self.get(Things, {}),
+			open: effectsOpen(self, RadiusAccount.name),
+			passMs: PASS_MS,
 		});
+		// The listing's rows, each with where its machine is in Pi, in the list's order.
+		const shown = self.derive([listing, synced], ([last, { machines }]) => rowsOf(last, machines));
 		self.onLive((ctx) => sync.run(ctx));
-		// A sign-in, a sign-out or a sign-in to another account: a pass now. The first value is the one the first
-		// pass reads.
+		const lock = accountLock(self);
+		/** Writes the sync's switch, refused at its commit while device policy's lock keeps it as it is. */
+		const writeOn = (on: boolean, ctx: Ctx<P4Principal>) =>
+			self.tx(async (tx) => {
+				const draft = await tx.draft(synced);
+				const from = draft.on;
+				draft.on = on;
+				tx.check(() => lock("sync", from, on, ctx));
+			}, ctx);
+		// A sign-in, a sign-out or a sign-in to another account: the listing of the access before goes at once (its rows
+		// are another account's), and a pass now. The first value is the one the first pass reads.
 		let seen: { readonly access: RadiusAccessValue | undefined } | undefined;
 		self.on(access, ({ value }) => {
-			if (seen !== undefined && seen.access !== value) void sync.wake().catch(() => {});
+			if (seen !== undefined && seen.access !== value) {
+				listing.set(NOT_LISTED);
+				void sync.wake().catch(() => {});
+			}
 			seen = { access: value };
+		});
+		// A lock's push landed (or the lock went): a fresh pass follows the listing now, while the sync is on (a pass the
+		// closing stopped never resumes).
+		self.on(sync.open, ({ value }) => {
+			if (value && synced.value.on) void sync.wake().catch(() => {});
 		});
 		return {
 			on: self.derive([synced], ([{ on }]) => on),
-			machines: self.derive([listing, synced], ([last, { machines }]) => shown(last, machines)),
+			listing: self.derive([listing], ([last]) => (last.kind === "listed" ? LISTED : last)),
+			// Attached only while a list reads it: the rows now, then each recompute told as the splices that make it.
+			rows: self.ordered(async (observer, ctx) => {
+				const watch = await shown.watch(ctx);
+				let before = watch.value;
+				watch.start(async (call, context) => {
+					if (call.kind === "failed") return observer.advance(call, context);
+					const after = call.value;
+					const ops = sortedSplices(before, after, MachineRows);
+					before = after;
+					if (ops.length > 0) observer.advance({ kind: "value", value: after, ops, retired: false }, context);
+				});
+				return { value: before, detach: () => void watch.stop() };
+			}),
 			setOn: async ({ on }, ctx) => {
-				await synced.change((draft) => {
-					draft.on = on;
-				}, ctx);
+				await writeOn(on, ctx);
 				if (on) await sync.wake();
+				return null;
+			},
+			writeSwitch: async ({ on }, ctx) => {
+				await writeOn(on, ctx);
+				// The pass's own failures are reported by `run`; a wake the object's end refused needs no word.
+				if (on) void sync.wake().catch(() => {});
 				return null;
 			},
 			add: async ({ server }, ctx) => {
@@ -157,12 +212,16 @@ export function serveSync(host: FacetHost<P4Principal>): void {
  * What a sync works with: the object's document, its listing, the Radius access, Radius's API, and the things layer
  * (the things it makes, renames and deletes wherever they live).
  */
-type SyncParts = {
+export type SyncParts = {
+	/** How long it waits between two passes, unless woken (`PASS_MS`; a test hands in a short one). */
+	readonly passMs: number;
 	readonly synced: HandleOf<typeof Synced>;
-	readonly listing: Writable<Listing>;
+	readonly listing: Writable<LastListing>;
 	readonly access: NativeWatchable<RadiusAccessValue | undefined>;
 	readonly api: Reference<typeof RadiusApi>;
 	readonly things: Reference<typeof Things>;
+	/** Whether Pi may follow the listing: no lock on the account being applied or held closed (`effectsOpen`). */
+	readonly open: Watchable<boolean>;
 };
 
 /** What a failed listing that is no problem of the plugin's says. */
@@ -171,17 +230,26 @@ const FAILED = messages.message("radiusFailed");
 /** Deleted by hand. */
 const DELETED: Static<typeof Place> = { kind: "deleted" };
 
+/** A make nothing stops (an owner's add). */
+const ALWAYS = () => true;
+
 /** The sync's moves, one object per `RadiusSync` object: see the file's head. */
-class MachineSync {
+export class MachineSync {
 	readonly #parts: SyncParts;
 	/** The wait between two passes: aborted to wake the sync (a pass under way is followed by another at once). */
 	#round = new AbortController();
 	/** Settled once the pass that starts next ran. */
 	#next = nextPass();
-	#line: Promise<unknown> = Promise.resolve();
+	// Passes and adds, one at a time.
+	readonly #line = new Queue();
 
 	constructor(parts: SyncParts) {
 		this.#parts = parts;
+	}
+
+	/** Whether Pi may follow the listing now (see `SyncParts.open`). */
+	get open(): Watchable<boolean> {
+		return this.#parts.open;
 	}
 
 	/** Passes until the object ends: one now, then one a minute or when woken. */
@@ -212,7 +280,7 @@ class MachineSync {
 	/** Waits until the next pass is due, or the sync is woken; rejects when the object ends. */
 	async #rest(ctx: Ctx<P4Principal>): Promise<void> {
 		try {
-			await sleep(PASS_MS, withAbortSignal(this.#round.signal, ctx));
+			await sleep(this.#parts.passMs, withAbortSignal(this.#round.signal, ctx));
 		} catch (error) {
 			if (ctx.abortSignal?.aborted === true) throw error;
 		}
@@ -220,15 +288,19 @@ class MachineSync {
 
 	/** Makes machine `server`, listed now, in Pi unless a thing of it is there: one deleted by hand comes back. */
 	add(server: string, context: Ctx<P4Principal>): Promise<void> {
-		return this.#inLine(async () => {
+		return this.#line.run(async () => {
 			const now = this.#parts.access.value;
 			if (now === undefined) throw radiusError(messages.message("notSignedIn"), "");
-			const machine = (await this.#parts.api.list(context)).find((one) => one.server === server);
+			const listed = await this.#parts.api.list(context);
+			// Signed in again while it listed: the answer is the account's before, and so would the machine be.
+			if (this.#parts.access.value !== now) throw radiusError(messages.message("signedInAgain"), "");
+			const machine = listed.find((one) => one.server === server);
 			if (machine === undefined) throw radiusError(messages.message("notListed"), "");
 			const entry = this.#entryOf(server);
 			if (entry !== undefined && entry.place.kind !== "deleted") return;
 			await this.write(server, undefined, context);
-			await this.#makeInPi({ server, organization: now.organization, name: nameAt(machine) }, context);
+			// An owner's add: no switch or lock of the sync's stops it.
+			await this.#makeInPi({ server, organization: now.organization, name: nameAt(machine) }, ALWAYS, context);
 		});
 	}
 
@@ -263,31 +335,27 @@ class MachineSync {
 
 	/** One pass: the listing, then Pi following it while the sync is on. */
 	#pass(context: Ctx<P4Principal>): Promise<void> {
-		return this.#inLine(async () => {
+		return this.#line.run(async () => {
 			const now = this.#parts.access.value;
 			if (now === undefined) return this.#parts.listing.set(NOT_LISTED);
 			const machines = await this.#list(now, context);
-			if (machines !== undefined && this.#parts.synced.value.on)
-				await this.#follow(machines, now.organization, context);
+			if (machines !== undefined && this.#following()) await this.#follow(machines, now.organization, context);
 		});
 	}
 
 	/**
-	 * Lists the owner's machines with access `now`, keeping the listing (the one kept while Radius answers the same, so
-	 * its readers see a change only); `undefined` when it failed.
+	 * Lists the owner's machines with access `now`, keeping the listing (its readers see the rows that changed: `rows`
+	 * tells splices); `undefined` when it failed, or when the Pi signed in again (or out) while it listed: that answer,
+	 * or its failure, is the access before's, kept nowhere (the change's own pass lists again).
 	 */
 	async #list(now: RadiusAccessValue, context: Ctx<P4Principal>): Promise<readonly ListedMachine[] | undefined> {
-		try {
-			const machines = await this.#parts.api.list(context);
-			const last = this.#parts.listing.value;
-			const same =
-				last.kind === "listed" && last.organization === now.organization && sameMachines(last.machines, machines);
-			if (!same) this.#parts.listing.set({ kind: "listed", organization: now.organization, machines });
-			return machines;
-		} catch (error) {
-			this.#parts.listing.set({ kind: "failed", problem: problemOf(error, FAILED) });
-			return undefined;
-		}
+		const answered = await this.#parts.api.list(context).then(
+			(machines) => ({ kind: "listed", organization: now.organization, machines }) as const,
+			(error: unknown) => ({ kind: "failed", problem: problemOf(error, FAILED) }) as const,
+		);
+		if (this.#parts.access.value !== now) return undefined;
+		this.#parts.listing.set(answered);
+		return answered.kind === "listed" ? answered.machines : undefined;
 	}
 
 	/** Makes, renames and deletes what Radius's listing `machines` of `organization` asks. */
@@ -295,6 +363,9 @@ class MachineSync {
 		const listed = new Set<string>();
 		for (const machine of machines) {
 			listed.add(machine.server);
+			// The sync turned off, or a lock on the account closed the effects, meanwhile: the pass stops here (a fresh
+			// one follows once they open, the sync on).
+			if (!this.#following()) return;
 			const entry = this.#entryOf(machine.server);
 			const name = nameAt(machine);
 			if (entry === undefined) {
@@ -305,16 +376,25 @@ class MachineSync {
 		}
 		for (const [server, entry] of Object.entries(this.#parts.synced.value.machines)) {
 			if (entry.organization !== organization || listed.has(server)) continue;
+			if (!this.#following()) return;
 			// Gone from Radius: the memory of a hand delete goes with it; a thing goes (its `deleted` forgets it).
 			if (entry.place.kind === "deleted") await this.write(server, undefined, context);
 			else await this.#remove(server, entry, entry.place.thing, context);
 		}
 	}
 
+	/**
+	 * Whether a pass may change Pi now: the sync on and its effects open (no lock on the account being applied or held
+	 * closed). Read again after every wait, right before each change.
+	 */
+	#following(): boolean {
+		return this.#parts.synced.value.on && this.#parts.open.value;
+	}
+
 	/** Makes machine `input` in Pi, keeping its entry; a failure is reported, the next pass tries again. */
 	async #make(input: Static<typeof RadiusMachineInput>, context: Ctx<P4Principal>): Promise<void> {
 		try {
-			await this.#makeInPi(input, context);
+			await this.#makeInPi(input, () => this.#following(), context);
 		} catch (error) {
 			reportError(`radius: machine ${input.server} was not made in Pi`, error, context);
 		}
@@ -326,12 +406,18 @@ class MachineSync {
 	 * committed make writes it, so a failed or cancelled one leaves none and the next pass makes it again (a failed
 	 * make's undo runs `deleted`, which finds no entry to mark; a retry's make waits for that retirement). A make whose
 	 * answer never came back (a crash right after its commit) gets its entry from the kind's `made`, rerun at the start.
+	 * Nothing is made when `may` says no after the reads before the make (a pass the sync's switch or lock stopped).
 	 */
-	async #makeInPi(input: Static<typeof RadiusMachineInput>, context: Ctx<P4Principal>): Promise<void> {
+	async #makeInPi(
+		input: Static<typeof RadiusMachineInput>,
+		may: () => boolean,
+		context: Ctx<P4Principal>,
+	): Promise<void> {
 		const { things } = this.#parts;
 		const { server, organization, name } = input;
 		const pi = await things.pi({}, context);
 		const by = { kind: "person", person: await things.owner({}, context) } as const;
+		if (!may()) return;
 		const made = { workspace: pi, name, input, by, key: server };
 		const { thing } = await makeThing(things, RadiusMachine, made, context);
 		await this.write(server, { organization, name, place: { kind: "made", thing } }, context);
@@ -350,15 +436,26 @@ class MachineSync {
 	): Promise<void> {
 		const { things } = this.#parts;
 		const now = await things.nameOf({ thing }, context);
-		// Deleted meanwhile: its `deleted` says how.
-		if (now === null) return;
+		// Deleted meanwhile: its `deleted` says how; stopped meanwhile: a later pass follows it.
+		if (now === null || !this.#following()) return;
 		if (now === entry.name) await things.rename({ thing, name }, context);
 		await this.write(server, { ...entry, name }, context);
 	}
 
-	/** Deletes thing `thing` of machine `server`, gone from Radius. */
+	/**
+	 * Deletes thing `thing` of machine `server`, gone from Radius; stopped while its going was written (see
+	 * `#following`), its entry is put back as it was while it still says that going, and a later pass deletes it.
+	 */
 	async #remove(server: string, entry: Entry, thing: RadiusMachineId, context: Ctx<P4Principal>): Promise<void> {
 		await this.write(server, { ...entry, place: { kind: "going", thing } }, context);
+		if (!this.#following()) {
+			// Put back only the going this pass wrote: a hand deletion told meanwhile (`gone`) stands.
+			await this.#parts.synced.change((draft) => {
+				const now = Object.hasOwn(draft.machines, server) ? draft.machines[server] : undefined;
+				if (now?.place.kind === "going" && now.place.thing === thing) draft.machines[server] = entry;
+			}, context);
+			return;
+		}
 		await this.#parts.things.remove({ thing }, context);
 	}
 
@@ -367,13 +464,6 @@ class MachineSync {
 		const { machines } = this.#parts.synced.value;
 		// `server` may be Radius's or a caller's text: an inherited property is no entry.
 		return Object.hasOwn(machines, server) ? machines[server] : undefined;
-	}
-
-	/** Runs `fn` after every earlier pass and add settled. */
-	#inLine<T>(fn: () => Promise<T>): Promise<T> {
-		const run = this.#line.then(fn, fn);
-		this.#line = run.catch(() => undefined);
-		return run;
 	}
 }
 
@@ -384,39 +474,32 @@ function nextPass(): PromiseWithResolvers<void> {
 	return next;
 }
 
-/** Whether listings `a` and `b` name the same machines alike, in the same order (field by field). */
-function sameMachines(a: readonly ListedMachine[], b: readonly ListedMachine[]): boolean {
-	return (
-		a.length === b.length &&
-		a.every((one, at) => {
-			const other = b[at]!;
-			return (
-				one.server === other.server &&
-				one.name === other.name &&
-				one.status === other.status &&
-				one.lastSeenAt === other.lastSeenAt
-			);
-		})
-	);
-}
-
 /** Machine `machine`'s name at Radius: its id when Radius names it nothing. */
 function nameAt(machine: ListedMachine): string {
 	return machine.name ?? machine.server;
 }
 
-/** The listing `last` as the Radius thing shows it, each machine with where it is in Pi by `machines`. */
-function shown(last: Listing, machines: Readonly<Record<string, Entry>>): MachineListing {
-	switch (last.kind) {
-		case "none":
-		case "failed":
-			return last;
-		case "listed":
-			return {
-				kind: "listed",
-				machines: last.machines.map((machine) => ({ ...machine, inPi: inPiOf(machines, machine.server) })),
-			};
-	}
+/**
+ * The rows of listing `last` (none unless listed), each machine with its name at Radius and where it is in Pi by
+ * `machines`, in `MachineRows`' order.
+ */
+function rowsOf(last: LastListing, machines: Readonly<Record<string, Entry>>): RadiusMachineRow[] {
+	if (last.kind !== "listed") return [];
+	return last.machines
+		.map((machine) => ({
+			server: machine.server,
+			name: nameAt(machine),
+			status: machine.status,
+			lastSeenAt: machine.lastSeenAt,
+			inPi: inPiOf(machines, machine.server),
+		}))
+		.sort(byNameThenServer);
+}
+
+/** `MachineRows`' order: by name, then id, by UTF-16 code unit (as Chord compares them). */
+function byNameThenServer(a: RadiusMachineRow, b: RadiusMachineRow): number {
+	if (a.name !== b.name) return a.name < b.name ? -1 : 1;
+	return a.server < b.server ? -1 : a.server > b.server ? 1 : 0;
 }
 
 /** Where machine `server` is in Pi by `machines`. */

@@ -47,13 +47,15 @@ export const SessionBackupRow = obj({ session: SessionId, state: BackupState, ch
 export type SessionBackupRow = Static<typeof SessionBackupRow>;
 
 /**
- * The sessions in state `state`, the longest in it first. One list per screen and state (`screen` is the screen's
- * id). `more` loads the next page. For a holder of Manage on the backup thing `backup` held in `workspace` (one tick
- * decides the overview and its lists).
+ * The sessions in state `state` at target `target` (the chosen one, as the backup thing's `target` names it), the
+ * longest in it first. One list per screen, target and state (`screen` is the screen's id). `more` loads the next page.
+ * For a holder of Manage on the backup thing `backup` held in `workspace` (one tick decides the overview and its
+ * lists).
  */
 export const BackupsList = backupPlugin.remote("list", {
-	version: 1,
-	params: { workspace: WorkspaceId, backup: BackupId, screen: str(), state: StateKind },
+	// 2: a target's sessions (`target`), a state's problem (`BackupState` version 2).
+	version: 2,
+	params: { workspace: WorkspaceId, backup: BackupId, screen: str(), target: BackupTargetId, state: StateKind },
 	hostAddress: () => Server(),
 	// Admitted while the caller's answer on the backup thing gives Manage (`server.ts`).
 	admission: obj({}),
@@ -118,6 +120,12 @@ export const UNREACHABLE = backupPlugin.id("unreachable");
 export const INVALID_TARGET = backupPlugin.id("invalid-target");
 
 /**
+ * Backup is off, a lock on it is being applied, or the target changed while the upload waited: nothing begins (the
+ * worker's own switch follows soon; until then retried).
+ */
+export const BACKUP_PAUSED = backupPlugin.id("paused");
+
+/**
  * For a session's worker, about its own session (the session comes from the worker's identity, not from params).
  * `enabled` says whether to back up the store: whether the Pi is backed up. The worker turns the store's outbox on once
  * it is. `device` is this Pi server's device id, the one its slots carry (`device.ts`); `target` the
@@ -135,7 +143,8 @@ export const INVALID_TARGET = backupPlugin.id("invalid-target");
  * metadata at the target, what it is a copy of and from which Pi server filled in by the server, never the worker.
  */
 export const SessionBackup = backupPlugin.remote("session", {
-	version: 1,
+	// 2: a report's state says why as a problem (`BackupState` version 2).
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	// A session's worker only (`server.ts`): its admission carries the worker's session.

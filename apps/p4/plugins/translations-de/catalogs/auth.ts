@@ -24,7 +24,8 @@ export const catalog = {
 		signIn: "Anmelden",
 		doesntWork: "Klappt nicht?",
 		pasteEndedOn: "Füge die Adresse ein, auf der du gelandet bist",
-		startFailed: "Anmelden konnte nicht starten. Versuche es erneut.",
+		pasteReturn: (address: string) =>
+			`Nach der Anmeldung zeigt dein Browser eine Seite, die nicht lädt (${address}). Kopiere die Adresse dieser Seite und füge sie hier ein.`,
 		chooseMethod: "Wie möchtest du dich anmelden?",
 		withBrowser: "Mit dem Browser anmelden",
 		pasteCode: "Stattdessen einen Code einfügen",
@@ -39,8 +40,6 @@ export const catalog = {
 		enablingAccess: (provider: string) => `API-Zugang bei ${provider} wird freigeschaltet…`,
 		failed: "Anmelden ist fehlgeschlagen.",
 		failedTo: (provider: string) => `Anmelden bei ${provider} ist fehlgeschlagen.`,
-		failedWith: (why: string) => why,
-		failedPiAi: (why: string) => why,
 		olderCode:
 			"Dieser Code stammt von einem früheren Versuch, dich anzumelden. Versuche es erneut und füge dann den neuen Code ein.",
 		olderAddress:

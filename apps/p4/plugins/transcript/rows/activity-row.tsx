@@ -1,14 +1,9 @@
-// A run of the agent's work between two texts as one line (p3's activity wheel, on Elanor's Ticker): while the agent
-// works, each step rolls in as it happens, the newest facing the reader in the present tense ("Running npm test") and
-// breathing, a failed one negative, the newest thought below the line (`Ticker.Detail`); once the run is over the line
-// rolls to its summary in the past tense ("Read 3 files, ran 2 commands · 6 steps") and turns quiet. The run's time and
-// a chevron end the line; pressed, it shows the run in the steps view (`steps-view.tsx`). The words are the tool
-// cards' (`ToolCards`): the transcript knows no tool by name. It rolls only for what this element saw happen (`live`):
-// a conversation opened again mounts its lines at their newest item. It re-renders when a step comes or a call's status
-// changes, never for a call's output or a streamed token: a streaming thought and a streaming call's words are
-// components of their own over the streaming answer. A thought that arrives while the reader watches is written in
-// letter by letter (`WrittenIn`, the Text reveal spec); one there before shows at once. A line waiting for its run's
-// first step shows itself to `WaitingLines`, for an answer that takes its place (`in-place.ts`).
+// A run of the agent's work between two texts as one line (an activity wheel, on Elanor's Ticker).
+// The words are the tool cards' (`ToolCards`): the transcript knows no tool by name. It rolls only for what this
+// element saw happen (`live`): a conversation opened again mounts its lines at their newest item. It re-renders when a
+// step comes or a call's status changes, never for a call's output or a streamed token: a streaming thought and a
+// streaming call's words are components of their own. The braille comet starting a running line is a stand-in until
+// the design's own sign of a working agent.
 
 import { Ticker } from "@earendil-works/elanor-react";
 import type { EpochMs, SessionId, TableItem } from "@earendil-works/p4/v1";
@@ -47,10 +42,12 @@ import {
 import type { LiveStore } from "../live-store.ts";
 import { messages } from "../messages.ts";
 import { type CallRef, type RunState, type Step, stepId } from "../rows.ts";
-import { useShownRun } from "../steps-shown.ts";
+import { useRunShown } from "../steps-shown.ts";
 import { type StreamingStep, streamingCallPart, streamingId, useStreamingSteps } from "../streaming-steps.ts";
 import { useLiveSelection, useLiveSlice, useTranscript } from "../transcript-context.ts";
 import { WrittenIn } from "../written-in.tsx";
+import styles from "./rows.module.css";
+import { WorkingMarkView } from "./working-mark.tsx";
 
 /** No steps: the run's line before anything of it is committed. */
 export const NO_STEPS: readonly Step[] = [];
@@ -82,8 +79,9 @@ export function ActivityRow(props: {
 	const committedAt = useMemo(() => new Set(steps.map((step) => entryTime(entryOf(step)))), [steps]);
 	const streaming = useStreamingSteps(model.live, state !== "settled", props.after, committedAt);
 	// Whether this element saw its run going on: only then are its new steps and its end happening before the reader.
-	const watched = useRef(false);
-	if (going) watched.current = true;
+	// State set during render, React's way (a ref written here would keep what a dropped render saw).
+	const [watched, setWatched] = useState(false);
+	if (going && !watched) setWatched(true);
 	const root = useRef<HTMLDivElement>(null);
 	useEffect(
 		() => (answeredAt === undefined || root.current === null ? undefined : shown.watch(root.current, answeredAt)),
@@ -137,8 +135,7 @@ export function ActivityRow(props: {
 	const lastStreaming = streaming.at(-1);
 	const newest =
 		lastStreaming !== undefined ? streamingId(lastStreaming) : last === undefined ? undefined : stepId(last);
-	const [showing] = useShownRun(session);
-	const open = run !== undefined && showing?.conversation === conversation && showing.run === run;
+	const open = useRunShown(session, conversation, run);
 	// A line before any step has nothing to show.
 	const press =
 		side === undefined || run === undefined
@@ -151,8 +148,9 @@ export function ActivityRow(props: {
 						...(value === undefined || value === newest || value === "done" ? {} : { step: value }),
 					});
 	return (
-		<Ticker.Root ref={root} active={going} live={watched.current}>
+		<Ticker.Root ref={root} active={going} live={watched}>
 			<Ticker.Line
+				className={styles.line}
 				data-transcript-activity=""
 				render={
 					press === undefined
@@ -162,6 +160,11 @@ export function ActivityRow(props: {
 							)
 				}
 			>
+				{going ? (
+					<span className={styles.working} data-transcript-working="">
+						<WorkingMarkView working />
+					</span>
+				) : null}
 				<Ticker.Viewport>{items}</Ticker.Viewport>
 				<Ticker.End aria-hidden>
 					<RunTime from={startOf(steps, streaming)} to={going ? undefined : endOf(steps, streaming)} />
@@ -170,10 +173,18 @@ export function ActivityRow(props: {
 			</Ticker.Line>
 			{thought === undefined ? null : (
 				<Ticker.Detail data-transcript-thought="">
-					{/* Keyed by the thought: a new one is written in from its first letter. */}
-					<WrittenIn key={thought.id} id={thought.id} reveal={reveals.of(thought.id)} complete={thought.complete}>
-						{thought.kind === "streaming" ? <StreamingThought at={thought.at} /> : thoughtWords(thought.text)}
-					</WrittenIn>
+					{/* Its room only grows while the run goes on: a shorter thought after a longer one moves nothing below. */}
+					<div ref={onlyGrows}>
+						{/* Keyed by the thought: a new one is written in from its first letter. */}
+						<WrittenIn
+							key={thought.id}
+							id={thought.id}
+							reveal={reveals.of(thought.id)}
+							complete={thought.complete}
+						>
+							{thought.kind === "streaming" ? <StreamingThought at={thought.at} /> : thoughtWords(thought.text)}
+						</WrittenIn>
+					</div>
 				</Ticker.Detail>
 			)}
 		</Ticker.Root>
@@ -421,4 +432,21 @@ function RunTime({ from, to }: { readonly from: number | undefined; readonly to:
 /** Whole seconds in `ms`, never below 0 (the worker's clock and the page's may differ). */
 function seconds(ms: number): number {
 	return Math.max(0, Math.floor(ms / 1000));
+}
+
+/**
+ * Keeps `element` at least as tall as it has been since it mounted (a running line's thought, mounted while the run goes
+ * on): a thought shorter than the one before keeps the room, so the rows below stay. The thought's own frame caps it
+ * (Elanor's `Ticker.Detail`, a few lines); the room goes with the thought once the run is over.
+ */
+function onlyGrows(element: HTMLDivElement): () => void {
+	let most = 0;
+	const observer = new ResizeObserver(([entry]) => {
+		const height = entry!.borderBoxSize[0]!.blockSize;
+		if (height <= most) return;
+		most = height;
+		element.style.minBlockSize = `${height}px`;
+	});
+	observer.observe(element);
+	return () => observer.disconnect();
 }

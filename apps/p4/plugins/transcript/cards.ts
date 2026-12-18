@@ -1,13 +1,5 @@
-// A tool call as its card sees it (target §18, "Tool cards"): the call's fields from Durable's live slot while it runs
-// (`pending`, `running`, `sleeping` and `waiting` as `parked`, `done`) with its running output and `details()`, then
-// from its result entry (its text without the diagnostics Durable appends to it, `details`, images, diagnostics, the
-// time it ran; code
-// mode's nested calls from its `details.calls`, their arguments parsed whole where code mode kept them whole); what it
-// gave back as shown (`shownOutput`: a failure without output by its error's words); how it ended from the result's
-// last diagnostic (`interrupted`: a restart cut it, counted as an error; `aborted` and `abandoned`: cancelled). And a
-// call's words (`callLabel`: the card's `running` words while it runs, else its `describe` words), which a card row
-// and a run's line show alike; and a run's summary: each tool's card's summary for its calls, in the order the tools
-// were first called, the generic words for a tool without a card.
+// A tool call as its card sees it (target §18, "Tool cards"): from Durable's live slot while it runs, then its result.
+// How it ended comes from the result's last diagnostic: `interrupted` (a restart cut it) counts as an error.
 
 import type { JsonObject, JsonValue, MessageData, SessionId, TableItem } from "@earendil-works/p4/v1";
 import type { ImageReference } from "@earendil-works/p4/v1/sessions";
@@ -43,15 +35,12 @@ type ListedCall = {
 	readonly status: "running" | "ok" | "error" | "cancelled";
 	readonly durationMs?: number;
 	readonly error?: string;
+	/** What it acted on (its tool's `subject()`), kept whole; absent in a stored result without subjects. */
+	readonly subject?: JsonObject;
 };
 
 /** Code mode's tool (Durable's `CODEMODE_TOOL_NAME`, a worker export the page can't import). */
 export const CODEMODE_TOOL = "codemode";
-
-/** A card's line for `call`: its label's verb and object (`text` writes the verb), else the generic words. */
-export function cardWords(label: Label | undefined, call: CardCall, text: (message: MessageData) => string): string {
-	return label === undefined ? genericWords(call) : [text(label.verb), label.object].filter(Boolean).join(" ");
-}
 
 /**
  * A call's label (its card's): the `running` words while it runs or waits to (else the `describe` words), the
@@ -59,7 +48,7 @@ export function cardWords(label: Label | undefined, call: CardCall, text: (messa
  */
 export function callLabel(card: ToolCard | undefined, call: CardCall): Label | undefined {
 	const running = call.status === "running" || call.status === "pending";
-	return (running ? card?.running?.(call) : undefined) ?? card?.describe?.(call).label;
+	return (running ? card?.running?.(call) : undefined) ?? card?.describe?.(call);
 }
 
 /** A short string argument the generic card names a call by: at most this long. */
@@ -107,7 +96,6 @@ export function cardCallOf(call: CallRef, status: CallStatus, session: SessionId
 		args: { kind: "object", value: call.args },
 		status,
 		session,
-		...(call.turn === undefined ? {} : { turn: call.turn }),
 	};
 }
 
@@ -138,12 +126,7 @@ export function toolCallOf(
 	// Durable appends the diagnostics, rendered for the model, as the content's last text: not the tool's output, and
 	// the card has them as `diagnostics`.
 	const content = diagnostics.length === 0 ? message.content : message.content.slice(0, -1);
-	// Only code mode's result lists a script's calls in `details.calls` (its schema); another tool's details are its
-	// own.
-	const listed =
-		call.name === CODEMODE_TOOL
-			? (message.details as { calls?: readonly ListedCall[] } | undefined)?.calls
-			: undefined;
+	const listed = listedCalls(call);
 	return {
 		...card,
 		toolCall: call.toolCall,
@@ -154,6 +137,16 @@ export function toolCallOf(
 		...(message.durationMs === undefined ? {} : { durationMs: message.durationMs }),
 		...(listed === undefined ? {} : { calls: listed.map((each) => settledNested(each, call.toolCall, card)) }),
 	};
+}
+
+/**
+ * A settled script's calls as code mode's result lists them (`details.calls`, its schema); none for a call that isn't
+ * a settled script (another tool's details are its own) or a list without them.
+ */
+export function listedCalls(call: CallRef): readonly ListedCall[] | undefined {
+	if (call.name !== CODEMODE_TOOL || call.result === undefined) return undefined;
+	const details = (call.result.model?.[0] as unknown as ResultMessage | undefined)?.details;
+	return (details as { calls?: readonly ListedCall[] } | undefined)?.calls;
 }
 
 /**
@@ -176,12 +169,12 @@ export function callFailed(status: CallStatus): boolean {
 
 /**
  * A run's summary of `calls`, in the order the tools were first called: each tool's summary (`cards`'), else the
- * generic words naming the tool with its count (`generic`: "used web_fetch 3 times"), joined; the first part capitalized
- * by its own words (each summary writes its own case). A call known only by its result counts under its tool's name too:
- * no card sees it.
+ * generic words naming the tool with its count (`generic`: "used web_fetch 3 times"), joined; the first part
+ * capitalized by its own words (each summary writes its own case). A call known only by its result counts under its
+ * tool's name too: no card sees it.
  */
 export function activityWords(
-	calls: readonly CallRef[],
+	calls: readonly Pick<CallRef, "kind" | "name">[],
 	cards: ReadonlyMap<string, TableItem<ToolCardEntry>> | undefined,
 	text: (message: MessageData) => string,
 	generic: (tool: string, count: number) => string,
@@ -235,17 +228,17 @@ function diagnosticsOf(result: EntryRecord): readonly ToolDiagnostic[] {
  */
 const LIVE_NESTED = new WeakMap<LiveNestedSlot, NestedCall>();
 
-/** `slot`'s nested call in `script`'s turn: the one made for it before while the session and turn are the same. */
-function keptNested(slot: LiveNestedSlot, script: Pick<CardCall, "session" | "turn">): NestedCall {
+/** `slot`'s nested call in `script`'s session: the one made for it before while the session is the same. */
+function keptNested(slot: LiveNestedSlot, script: Pick<CardCall, "session">): NestedCall {
 	const kept = LIVE_NESTED.get(slot);
-	if (kept !== undefined && kept.session === script.session && kept.turn === script.turn) return kept;
+	if (kept !== undefined && kept.session === script.session) return kept;
 	const made = liveNested(slot, script);
 	LIVE_NESTED.set(slot, made);
 	return made;
 }
 
-/** A running script's nested call from its slot, in the script's turn (`script`'s session and turn). */
-export function liveNested(slot: LiveNestedSlot, script: Pick<CardCall, "session" | "turn">): NestedCall {
+/** A running script's nested call from its slot, in the script's session (`script`'s). */
+export function liveNested(slot: LiveNestedSlot, script: Pick<CardCall, "session">): NestedCall {
 	const status: CallStatus =
 		slot.summary !== undefined
 			? slot.summary.isError
@@ -259,7 +252,6 @@ export function liveNested(slot: LiveNestedSlot, script: Pick<CardCall, "session
 		args: { kind: "object", value: slot.arguments as JsonObject },
 		status,
 		session: script.session,
-		...(script.turn === undefined ? {} : { turn: script.turn }),
 		toolCall: slot.callId,
 		depth: slot.callId.split("/").length - 1,
 		...(slot.output === undefined ? {} : { output: slot.output }),
@@ -286,20 +278,21 @@ export function nestedToolCall(nested: NestedCall): ToolCall {
 }
 
 /**
- * A settled script's nested call from its result's list, in the script's turn: its arguments whole when their compact
- * JSON was short enough to keep (most calls), else the cut text.
+ * A settled script's nested call from its result's list, in the script's session: its arguments whole when their compact
+ * JSON was short enough to keep (most calls), else the cut text; what it acted on as its list kept it (`subject`,
+ * `null` when the list kept none).
  */
-function settledNested(listed: ListedCall, parent: string, script: Pick<CardCall, "session" | "turn">): NestedCall {
+function settledNested(listed: ListedCall, parent: string, script: Pick<CardCall, "session">): NestedCall {
 	return {
 		name: listed.name,
 		args: listedArgs(listed.args),
 		status: listed.status === "ok" ? "done" : listed.status,
 		session: script.session,
-		...(script.turn === undefined ? {} : { turn: script.turn }),
 		toolCall: `${parent}/c${listed.id}`,
 		depth: 1,
 		...(listed.error === undefined ? {} : { error: listed.error }),
 		...(listed.durationMs === undefined ? {} : { durationMs: listed.durationMs }),
+		subject: listed.subject ?? null,
 	};
 }
 
@@ -307,7 +300,7 @@ function settledNested(listed: ListedCall, parent: string, script: Pick<CardCall
  * A listed call's arguments: code mode keeps them as compact JSON cut for display, so a short call's parse whole (an
  * object) and a long one's doesn't (the cut text). Stored text, a trust boundary: parsed, never trusted.
  */
-function listedArgs(text: string): CardArgs {
+export function listedArgs(text: string): CardArgs {
 	try {
 		const value: unknown = JSON.parse(text);
 		if (typeof value === "object" && value !== null && !Array.isArray(value))
@@ -318,28 +311,64 @@ function listedArgs(text: string): CardArgs {
 	return { kind: "cut", text };
 }
 
-/** No standalone tools. */
-const NO_TOOLS: ReadonlySet<string> = new Set();
+/** The tools some of whose calls are rows of their own, by name: all of them, or those its card's test picks. */
+export type Standalone = ReadonlyMap<string, true | ((args: CardArgs) => boolean)>;
 
-/** The names of the tools whose cards are `standalone`: their calls are rows of their own, outside their run. */
-export function standaloneTools(cards: ReadonlyMap<string, TableItem<ToolCardEntry>> | undefined): ReadonlySet<string> {
-	const names = [...(cards?.values() ?? [])].filter((item) => item.value.card.standalone === true);
-	return names.length === 0 ? NO_TOOLS : new Set(names.map((item) => item.value.tool));
+/** No standalone tools. */
+const NO_TOOLS: Standalone = new Map();
+
+/** The tools whose cards are `standalone` (see `Standalone`). */
+export function standaloneTools(cards: ReadonlyMap<string, TableItem<ToolCardEntry>> | undefined): Standalone {
+	const shown = [...(cards?.values() ?? [])].filter((item) => item.value.card.standalone !== undefined);
+	return shown.length === 0 ? NO_TOOLS : new Map(shown.map((item) => [item.value.tool, item.value.card.standalone!]));
 }
 
 /**
- * Where each call's result for the reader shows, by its tool's card (`hasResult`; a card with a `Result` and no
- * `hasResult` after the answer): a committed call as its result says it ended, one still running as pending.
+ * Whether tool `name`'s call is a row of its own; `args`, its arguments, read only for a tool whose card tests them
+ * (a script's listed call keeps them as text, parsed then).
+ */
+export function isStandalone(standalone: Standalone, name: string, args: () => CardArgs): boolean {
+	const which = standalone.get(name);
+	return which === true || (which?.(args()) ?? false);
+}
+
+/** No script's call shows a result. */
+const NO_RESULTS: readonly NestedCall[] = [];
+
+/**
+ * Whether each call's result for the reader shows in place, by its tool's card (`hasResult`; a card with a `Result`
+ * and no `hasResult`: yes): a committed call as its result says it ended, one still running as pending. And a settled
+ * script's calls whose results show at the script's place: those of a tool whose card has a `Result` and says so of the
+ * call (`hasResult` of it as a call of the run, `nestedToolCall`), a `standalone` tool's left out (they are rows of
+ * their own).
  */
 export function resultPlacement(
 	cards: ReadonlyMap<string, TableItem<ToolCardEntry>> | undefined,
 	session: SessionId,
 ): ResultPlacement {
-	return (call) => {
-		const card = cards?.get(call.name)?.value.card;
-		if (card?.Result === undefined) return false;
-		if (card.hasResult === undefined) return "after";
-		const status = call.result === undefined ? "pending" : resultStatus(call.result);
-		return card.hasResult(toolCallOf(call, undefined, undefined, status, session));
+	return {
+		of: (call) => {
+			const card = cards?.get(call.name)?.value.card;
+			if (card?.result === undefined) return false;
+			if (card.hasResult === undefined) return true;
+			const status = call.result === undefined ? "pending" : resultStatus(call.result);
+			return card.hasResult(toolCallOf(call, undefined, undefined, status, session));
+		},
+		nested: (call) => {
+			const listed = listedCalls(call);
+			if (listed === undefined) return NO_RESULTS;
+			const script = { session };
+			const shown: NestedCall[] = [];
+			for (const each of listed) {
+				// The cards first: only a call of a tool with a result is made a call to ask.
+				const card = cards?.get(each.name)?.value.card;
+				if (card?.result === undefined) continue;
+				if (card.standalone === true || card.standalone?.(listedArgs(each.args))) continue;
+				const nested = settledNested(each, call.toolCall, script);
+				if (card.hasResult !== undefined && !card.hasResult(nestedToolCall(nested))) continue;
+				shown.push(nested);
+			}
+			return shown.length === 0 ? NO_RESULTS : shown;
+		},
 	};
 }

@@ -11,11 +11,13 @@
 // clock: no interval anywhere in the plugin, no timer or stamp without an event. Failures: a folder's watch that can't
 // start or breaks starts over once (every watch closed, read and watched anew), and a second failure stops following,
 // told once with why, logged in one line (folder and code, never a value); a first read that fails starts over the same
-// way; a shell that is not read stops at once. Windows' registry: a helper starts after the first read, each line it
+// way; a later read that fails while watched is told once and the watch goes on, the next good read telling every
+// value again, then that it resumed; a shell that is not read stops at once. Windows' registry: a helper starts after the first read, each line it
 // prints reads once, its end starts over once, a second end stops; it is stopped with the watch. Close ends the
 // watches, the helper and the timer, and a read under way tells nothing after it. On this machine, a folder's real
 // watch (`fs.watch`) tells an entry's change, a missing folder as missing, and its folder removed, or made again at its
-// path, as gone (each once the watch is live: on macOS a folder's watch misses what changed before); on macOS a file's
+// path, as gone (each once the watch is live: on macOS a folder's watch misses what changed before; on Linux its own
+// rename is gone, also when the folder made again has the old inode number); on macOS a file's
 // own watch tells a change written right after it started, an editor's replacement by a rename, and its end on an
 // error; no file is watched itself elsewhere, nor a folder or a missing file; a file's stamp hashed in chunks; a
 // folder's stamp is its entries' names (nothing below it read), stamps compared field by field; a pipe's stamp is
@@ -78,6 +80,8 @@ type Machine = {
 	readonly timers: Timer[];
 	readonly log: string[];
 	readonly told: [string, string | undefined][];
+	/** What the watch told of its reads failing and resuming, in order. */
+	readonly readsTold: ("unread" | "resumed")[];
 	readonly stopped: StopReason[];
 	reads: number;
 	/** How many stamps were taken. */
@@ -116,6 +120,7 @@ beforeEach(() => {
 		timers: [],
 		log: [],
 		told: [],
+		readsTold: [],
 		stopped: [],
 		reads: 0,
 		stamped: 0,
@@ -206,6 +211,8 @@ async function drained(): Promise<void> {
 function watching(): EnvWatch {
 	return new EnvWatch(m.deps, {
 		changed: (name, value) => m.told.push([name, value]),
+		unread: () => m.readsTold.push("unread"),
+		resumed: () => m.readsTold.push("resumed"),
 		stopped: (reason) => m.stopped.push(reason),
 	});
 }
@@ -568,8 +575,41 @@ describe("a folder's watch failing", () => {
 		watch.follow(new Set(["OPENAI_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY"]));
 		await drained();
 		assert.deepEqual(m.log, ["shell-env: the login shell could not be read"], "once, a fixed text");
+		assert.deepEqual(m.readsTold, ["unread"], "told once");
 		assert.deepEqual(m.stopped, []);
 		assert.deepEqual(open(), ["/home/ann"], "still watched: a change reads again");
+		watch.close();
+	});
+
+	it("tells every value again at the read that succeeds after a failed one, then that it resumed", async () => {
+		m.stamps.set("/home/ann/.zshrc", "1");
+		m.answer = () => shell({ OPENAI_API_KEY: "sk-1" });
+		const watch = watching();
+		watch.follow(new Set(["OPENAI_API_KEY", "GEMINI_API_KEY"]));
+		await drained();
+		assert.deepEqual(m.told, [
+			["OPENAI_API_KEY", "sk-1"],
+			["GEMINI_API_KEY", undefined],
+		]);
+		m.answer = () => new Error("unreadable");
+		watch.follow(new Set(["OPENAI_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY"]));
+		await drained();
+		assert.deepEqual(m.readsTold, ["unread"]);
+		m.answer = () => shell({ OPENAI_API_KEY: "sk-1" });
+		m.stamps.set("/home/ann/.zshrc", "2");
+		m.folders.get("/home/ann")?.onEvent({ kind: "change", name: ".zshrc" });
+		settle();
+		await drained();
+		assert.deepEqual(
+			m.told.slice(2),
+			[
+				["OPENAI_API_KEY", "sk-1"],
+				["GEMINI_API_KEY", undefined],
+				["XAI_API_KEY", undefined],
+			],
+			"every value again, an unchanged one too",
+		);
+		assert.deepEqual(m.readsTold, ["unread", "resumed"]);
 		watch.close();
 	});
 
@@ -893,10 +933,33 @@ describe("a folder's watch on this machine", () => {
 			throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
 		});
 		syncBuiltinESMExports();
-		made[0]?.listener("rename", "conf.d");
+		// An event naming the folder itself that isn't its removal (a change of its own attributes) checks it.
+		made[0]?.listener("change", "conf.d");
 		await told.promise;
 		assert.deepEqual(events, [{ kind: "failed", code: "EACCES" }]);
 	});
+
+	// ERNDL-1770: ext4 gives a folder made again at once the removed one's inode number, so the check took it for the
+	// same folder and the watch stayed on the old one (in a batch of 8, 6 runs hung in "tells its folder made again").
+	it(
+		"tells its own rename on Linux as gone, also when the folder at its path has the same inode",
+		{ skip: process.platform !== "linux" },
+		async (t) => {
+			const folder = join(root, "conf.d");
+			await mkdir(folder);
+			const made = fakeWatches(t);
+			const events: FolderEvent[] = [];
+			const told = Promise.withResolvers<void>();
+			const start = systemWatchDeps().watchFolder(folder, (event) => {
+				events.push(event);
+				told.resolve();
+			});
+			assert.equal(start.kind, "watching");
+			made[0]?.listener("rename", "conf.d");
+			await told.promise;
+			assert.deepEqual(events, [{ kind: "gone" }], "its own rename is its removal or move");
+		},
+	);
 
 	it(
 		"tells a file's watch ending on an error to its owner, which watches it again",

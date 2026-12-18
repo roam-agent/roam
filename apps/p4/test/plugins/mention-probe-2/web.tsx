@@ -1,5 +1,6 @@
 // The second mention probe's page side (after the first in plugin order): a picks type found at once, its group after
-// the first probe's own; a button in the row below the field that inserts `z`, after the first probe's three.
+// the first probe's own; a button in the row below the field that inserts `z`, after the first probe's three; a chip in
+// the row under the composer's frame that inserts `an idea`.
 
 import { defineFacet, Translations } from "@earendil-works/p4/v1";
 import { rankLabel } from "@earendil-works/p4/v1/mentions";
@@ -10,13 +11,22 @@ import { useEffect } from "react";
 import { messages, PickMention, secondProbePlugin } from "./contract.ts";
 
 export default defineFacet((_host, self) => {
-	mentionType(self, PickMention, { title: messages.message("picks"), Icon: DescriptionIcon, Source: PickSource });
+	mentionType(self, PickMention, { title: messages.message("picks"), icon: DescriptionIcon, source: PickSource });
 	composerPart(self, {
 		slot: "footer",
 		part: secondProbePlugin.id("footer-z"),
-		Button: ({ insert }) => (
+		button: ({ insert }) => (
 			<button data-probe-button="footer-z" onClick={() => insert("z ")} type="button">
 				z
+			</button>
+		),
+	});
+	composerPart(self, {
+		slot: "below",
+		part: secondProbePlugin.id("below-idea"),
+		button: ({ insert }) => (
+			<button data-probe-button="below-idea" onClick={() => insert("an idea ")} type="button">
+				An idea
 			</button>
 		),
 	});

@@ -1,6 +1,7 @@
 // Pi's private agent (`agent.ts`): a server starting after a crash stops the agent the crashed one left (its pid file)
 // and replaces its socket at the same derived path; the agent's folder and pid file go when it exits, and its close is
-// awaited; a key leaves it only confirmed by the agent's list, and a removal that can't be confirmed stops the agent.
+// awaited; a key leaves it only confirmed by the agent's list, and a removal that can't be confirmed stops the agent; an
+// ssh-add that exits before reading its input (a listing reads none, a missing agent) fails by its exit alone.
 
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -92,11 +93,11 @@ describe("tied to the server", () => {
 		try {
 			await agent.socket();
 			process.kill(await pidOf());
+			// The exit's cleanup removes the folder, then the pid file: both are awaited, not the folder alone.
 			await eventually(
-				() => existsSync(paths.dir),
+				() => existsSync(paths.dir) || existsSync(paths.pidFile),
 				(there) => !there,
 			);
-			assert.ok(!existsSync(paths.pidFile), "the folder and the pid file go with the agent");
 		} finally {
 			await agent.close();
 		}
@@ -107,7 +108,7 @@ describe("a key leaving the agent", () => {
 	it("is confirmed by the agent's list; one that can't be confirmed stops the agent", async () => {
 		const agent = new Agent(paths);
 		try {
-			const key = makeManagedKey("p4-ssh-test");
+			const key = makeManagedKey("pi-roam-ssh-test");
 			const blob = key.publicKey.split(" ").slice(0, 2).join(" ");
 			await agent.load(BOX, key.publicKey, key.privateKey);
 			assert.deepEqual(listed(), [blob]);
@@ -122,6 +123,22 @@ describe("a key leaving the agent", () => {
 			await agent.socket();
 			assert.notEqual(await pidOf(), pid, "the next need starts a new agent");
 			assert.deepEqual(listed(), [], "with no key in it");
+		} finally {
+			await agent.close();
+		}
+	});
+});
+
+describe("ssh-add exiting before it reads its input", () => {
+	// The lane's red (ERNDL-1770): `ssh-add -L` reads no input, so under load it exited before the empty input's write,
+	// whose EPIPE went unhandled and failed the server's process.
+	it("fails the load by ssh-add's own exit, the server's process unharmed", async () => {
+		const agent = new Agent(paths);
+		try {
+			await agent.socket();
+			// No agent at the socket: ssh-add exits at once, before it reads the key it was given.
+			await rm(paths.socket);
+			await assert.rejects(agent.load(BOX, "ssh-ed25519 AAAA", new Uint8Array(1 << 20)), /ssh-add failed/);
 		} finally {
 			await agent.close();
 		}

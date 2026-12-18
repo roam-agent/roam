@@ -1,9 +1,9 @@
 // Every state a sign-in shows, in a browser at both widths (`sign-in-form.tsx`), over the flows probe's scripted flow
 // in place of GitHub Copilot's (`test/plugins/flows-probe`, a `CredentialFlows` entry), each method started by its
 // press: a browser login's address with its pasted code under "Doesn't work?", a wrong code ending the attempt with the
-// flow's own words and Try again, the right one done; a device code with its progress, waiting; an API key's masked
-// question. Nothing scrolls sideways at 360 px. A failure of the flow's own words (`failures: "own"`) stays as it wrote
-// it, also where pi-ai's table has the same words.
+// flow's own words and Try again, the right one done; a device code (step 1, its address step 2) with its progress,
+// waiting; an API key's masked question. Nothing scrolls sideways at 360 px. A failure of the flow's own words
+// (`failures: "own"`) stays as it wrote it, also where pi-ai's table has the same words.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -42,10 +42,10 @@ async function paste(w: PageWorld, code: string): Promise<void> {
 	await w.shows("[data-providers-doesnt-work]");
 	await b.settled("[data-providers-doesnt-work]");
 	await b.click("[data-providers-doesnt-work]");
-	await w.shows("[data-providers-doesnt-work-sheet] [data-providers-prompt]");
-	await b.settled("[data-providers-doesnt-work-sheet] [data-providers-prompt]");
-	await b.type("[data-providers-doesnt-work-sheet] [data-providers-prompt]", code);
-	await b.click("[data-providers-doesnt-work-sheet] [data-providers-submit]");
+	await w.shows("[data-providers-doesnt-work-ways] [data-providers-prompt]");
+	await b.settled("[data-providers-doesnt-work-ways] [data-providers-prompt]");
+	await b.type("[data-providers-doesnt-work-ways] [data-providers-prompt]", code);
+	await b.click("[data-providers-doesnt-work-ways] [data-providers-submit]");
 }
 
 describe("a sign-in's states", { skip: BROWSER_SKIP }, () => {
@@ -69,6 +69,14 @@ describe("a sign-in's states", { skip: BROWSER_SKIP }, () => {
 				await pick("device");
 				await w.shows("[data-providers-device-code]");
 				assert.equal(await b.text("[data-providers-device-code]"), "7F3A-K9QD");
+				// Numbered as they came: the code step 1, the address it is entered at step 2.
+				assert.match(
+					await b.evaluate<string>(
+						`document.querySelector("[data-providers-device-code]").closest("li").textContent`,
+					),
+					/^1/,
+				);
+				assert.match(await b.text("[data-providers-verify]"), /^2/);
 				assert.match(await b.text("[data-things-make-step]"), /Waiting for you to confirm on GitHub/);
 				assert.equal(await b.evaluate(SIDEWAYS), false, "the device code fits");
 				await pick("key");
