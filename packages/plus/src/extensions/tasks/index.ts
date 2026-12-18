@@ -18,7 +18,13 @@
  * stretch of tool rounds could leave a task in_progress for its whole duration:
  * every few rounds that touched no task, a short hidden reminder carries the
  * current list back so statuses are corrected while the work happens, not
- * batched at the end.
+ * batched at the end. The check turn is the one turn with no work to do, so it
+ * is also the one turn a model can hang: a model whose API cannot send an empty
+ * assistant message answers it with a stub tool call instead (`TaskList`, `bash
+ * true`), and since a tool call is not a final answer the run never settles.
+ * The check therefore allows only the tools that mutate the list, for a bounded
+ * number of rounds; any other call is refused with `terminate` and the run ends
+ * right after that batch.
  *
  * Use these to break multi-step work into trackable tasks: create the plan up
  * front, mark tasks in_progress while working on them, and complete them as
@@ -93,7 +99,9 @@ function storeFor(ctx: ExtensionContext): TaskStore {
 /**
  * Prompt for the hidden post-response check. The model decides what the list
  * needs: new tasks, removals, status changes, and cleanup once everything is
- * done. Empty responses are expected when nothing needs adjusting.
+ * done. A check that has nothing to adjust must answer without a tool call:
+ * models whose API drops an empty assistant message answer `ok` instead, which
+ * is why the no-op answer is spelled out both ways.
  */
 function buildTaskCheckPrompt(tasks: Task[]): string {
 	return [
@@ -107,7 +115,8 @@ function buildTaskCheckPrompt(tasks: Task[]): string {
 		"- delete tasks that are no longer needed",
 		"- set statuses to match reality: in_progress for what you are working on now, completed for finished work",
 		"- if every task is completed and nothing remains, delete the completed tasks so the list starts clean",
-		"If the list already matches reality, do nothing. Do not add commentary: use the task tools only, or answer with an empty message.",
+		"If the list already matches reality, do nothing. Do not add commentary and call no tool: answer with an empty message, or just `ok` when you cannot send an empty one.",
+		"TaskCreate and TaskUpdate are the only tools this check may call; any other call is refused and ends the run.",
 		"The run continues by itself after this check: do not stop and do not wait for the user.",
 	].join("\n");
 }
@@ -126,6 +135,17 @@ const ROUNDS_PER_STATUS_REMINDER = 3;
 
 /** Tool calls that change the list; a round with one of these resets the reminder counter. */
 const TASK_MUTATION_TOOLS = new Set(["TaskCreate", "TaskUpdate"]);
+
+/**
+ * Tool rounds the hidden check turn may spend before the queue stops it. The
+ * check either adjusts the list in one round or has nothing to do, so this only
+ * bounds a model that keeps calling the mutating tools instead of answering.
+ */
+const MAX_CHECK_TOOL_ROUNDS = 4;
+
+/** Refusal the model gets for a tool call the check turn does not allow. */
+const CHECK_TOOL_BLOCK_REASON =
+	"The task check is complete: TaskCreate and TaskUpdate are the only tools it may call. Answer with text instead.";
 
 /** Stop the queue after this many checks in a row that neither used a tool nor changed the list. */
 const MAX_STALLED_CHECKS = 2;
@@ -282,6 +302,9 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 	// Tool rounds since the last TaskCreate/TaskUpdate, so a long working turn
 	// gets a status reminder instead of holding stale statuses until the check.
 	let roundsWithoutTaskMutation = 0;
+	// Tool rounds the check turn has spent, bounding a model that keeps calling
+	// the list tools instead of ending the check.
+	let checkToolRounds = 0;
 	// Prompt nudge + current-list recall, mirroring the memory extension.
 	// Stale cleanup: a user-started run means the session was idle, so any
 	// leftover list belongs to finished or abandoned work — wipe it unless a
@@ -297,6 +320,7 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 		workedSinceContinue = false;
 		lastOpenTasks = [];
 		roundsWithoutTaskMutation = 0;
+		checkToolRounds = 0;
 		const store = storeFor(ctx);
 		if (event.messageType === "user") {
 			const tasks = await store.list();
@@ -381,6 +405,7 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 			return;
 		}
 		if (event.toolResults.length > 0) {
+			if (phase === "checking") checkToolRounds++;
 			// A working round (the model called tools) keeps the run going by itself,
 			// so nothing here ends the turn — but the check only runs at a final
 			// answer, so a long stretch of tool work would leave the list stale the
@@ -424,6 +449,7 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 		checkedForResponse = true;
 		approvedThisRun = false;
 		phase = "checking";
+		checkToolRounds = 0;
 		return {
 			entries: [
 				...event.entries,
@@ -439,6 +465,19 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 			],
 			continue: true,
 		};
+	});
+
+	// The check turn is the fallback for a model that answers it with a tool call
+	// instead of text: with no work to do, such a model substitutes a stub call
+	// (`TaskList`, `bash true`) every round, and because a tool-call stop is not a
+	// final answer the run never settles (kimi-for-coding, 223 rounds on
+	// 2026-12-18). A refused call carries `terminate`, and a batch whose calls all
+	// block ends the run right after it (see shouldTerminateToolBatch in
+	// packages/agent/src/agent-loop.ts), so the check costs a single round.
+	pi.on("tool_call", (event) => {
+		if (phase !== "checking") return;
+		if (TASK_MUTATION_TOOLS.has(event.toolName) && checkToolRounds < MAX_CHECK_TOOL_ROUNDS) return;
+		return { block: true, terminate: true, reason: CHECK_TOOL_BLOCK_REASON };
 	});
 
 	// An interrupted run (Esc) or one that ends inside a hidden turn resets the

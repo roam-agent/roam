@@ -64,6 +64,13 @@ export const REDIRECTS = new Map([
 		"packages/plus/src/coding-agent/modes/interactive/components/footer.ts",
 	],
 	["packages/coding-agent/src/config.ts", "packages/plus/src/coding-agent/core/config.ts"],
+	// Identity: the default system-prompt preamble names roam instead of pi, so a
+	// session asked who it is answers roam (upstream's text says "running inside
+	// pi"). A caller-supplied customPrompt or forceSystemPrompt still wins.
+	[
+		"packages/coding-agent/src/core/system-prompt.ts",
+		"packages/plus/src/coding-agent/core/system-prompt.ts",
+	],
 	["packages/agent/src/agent.ts", "packages/plus/src/agent/agent.ts"],
 	// Client identity: User-Agent reports "roam" instead of "pi" in provider usage logs.
 	// Upstream moved the header from ai/src/utils/pi-user-agent.ts into the ClientIdentity

@@ -29,14 +29,21 @@ type TurnEndHandler = (
 
 type AgentEndHandler = (event: unknown, ctx: unknown) => Promise<void>;
 
+type ToolCallHandler = (
+	event: { toolName: string },
+	ctx: unknown,
+) => { block?: boolean; terminate?: boolean; reason?: string } | undefined;
+
 function captureHandlers(): {
 	turnEnd: TurnEndHandler;
 	agentEnd: AgentEndHandler;
 	planApproved: () => void;
+	toolCall: ToolCallHandler;
 } {
 	let turnEnd: TurnEndHandler | undefined;
 	let agentEnd: AgentEndHandler | undefined;
 	let planApproved: (() => void) | undefined;
+	let toolCall: ToolCallHandler | undefined;
 	const pi = {
 		registerTool: () => {},
 		registerCommand: () => {},
@@ -44,6 +51,7 @@ function captureHandlers(): {
 		on: (event: string, fn: unknown) => {
 			if (event === "turn_end") turnEnd = fn as TurnEndHandler;
 			if (event === "agent_end") agentEnd = fn as AgentEndHandler;
+			if (event === "tool_call") toolCall = fn as ToolCallHandler;
 		},
 		events: {
 			on: (channel: string, fn: () => void) => {
@@ -54,8 +62,8 @@ function captureHandlers(): {
 		},
 	};
 	registerTasks(pi as unknown as ExtensionAPI);
-	if (!turnEnd || !agentEnd || !planApproved) throw new Error("task check handlers were not registered");
-	return { turnEnd, agentEnd, planApproved };
+	if (!turnEnd || !agentEnd || !planApproved || !toolCall) throw new Error("task handlers were not registered");
+	return { turnEnd, agentEnd, planApproved, toolCall };
 }
 
 function makeCtx(listId: string, notifications: string[] = []): unknown {
@@ -262,5 +270,73 @@ describe("post-response task check", () => {
 		});
 		await handlers.agentEnd(undefined, makeCtx(listId));
 		assert.equal(refreshed.length, 1);
+	});
+});
+
+describe("check turn tool guard", () => {
+	it("offers a no-op answer a model without empty messages can send", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+
+		const result = await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+		const prompt = result?.entries[0].content ?? "";
+		assert.match(prompt, /empty message/);
+		assert.match(prompt, /`ok`/);
+		assert.match(prompt, /TaskCreate and TaskUpdate are the only tools this check may call/);
+	});
+
+	it("refuses a stub tool call during the check and ends the run after the batch", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		// TaskList and a no-op bash call are what kimi-for-coding substituted for
+		// the empty answer; both are refused with terminate so the run settles.
+		for (const toolName of ["TaskList", "bash"]) {
+			const blocked = handlers.toolCall({ toolName }, undefined);
+			assert.ok(blocked);
+			assert.equal(blocked.block, true);
+			assert.equal(blocked.terminate, true);
+			assert.match(blocked.reason ?? "", /TaskCreate and TaskUpdate/);
+		}
+	});
+
+	it("allows the list mutations the check asks for", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		assert.equal(handlers.toolCall({ toolName: "TaskUpdate" }, undefined), undefined);
+		assert.equal(handlers.toolCall({ toolName: "TaskCreate" }, undefined), undefined);
+	});
+
+	it("stops allowing list mutations once the check has spent its rounds", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		for (let round = 0; round < 3; round++) {
+			await handlers.turnEnd(makeTurnEnd({ toolResults: [{ toolName: "TaskUpdate" }] }), makeCtx(listId));
+		}
+		assert.equal(handlers.toolCall({ toolName: "TaskCreate" }, undefined), undefined);
+
+		await handlers.turnEnd(makeTurnEnd({ toolResults: [{ toolName: "TaskUpdate" }] }), makeCtx(listId));
+		assert.equal(handlers.toolCall({ toolName: "TaskCreate" }, undefined)?.terminate, true);
+	});
+
+	it("leaves tool calls alone outside the check", async () => {
+		const handlers = captureHandlers();
+		assert.equal(handlers.toolCall({ toolName: "bash" }, undefined), undefined);
+
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+		// The queue turn hands the work out; its tools are the model's business.
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+		assert.equal(handlers.toolCall({ toolName: "bash" }, undefined), undefined);
 	});
 });
