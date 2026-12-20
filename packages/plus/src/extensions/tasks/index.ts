@@ -24,7 +24,9 @@
  * true`), and since a tool call is not a final answer the run never settles.
  * The check therefore allows only the tools that mutate the list, for a bounded
  * number of rounds; any other call is refused with `terminate` and the run ends
- * right after that batch.
+ * right after that batch. Its reply is bookkeeping, not an answer: the text is
+ * blanked before it reaches the transcript, so the check only moves tasks and
+ * the user never sees a trailing `ok`.
  *
  * Use these to break multi-step work into trackable tasks: create the plan up
  * front, mark tasks in_progress while working on them, and complete them as
@@ -101,7 +103,9 @@ function storeFor(ctx: ExtensionContext): TaskStore {
  * needs: new tasks, removals, status changes, and cleanup once everything is
  * done. A check that has nothing to adjust must answer without a tool call:
  * models whose API drops an empty assistant message answer `ok` instead, which
- * is why the no-op answer is spelled out both ways.
+ * is why the no-op answer is spelled out both ways. The check's `message_end`
+ * handler blanks that reply before it is persisted or rendered, so the model has
+ * a legal no-op answer while the user still sees nothing.
  */
 function buildTaskCheckPrompt(tasks: Task[]): string {
 	return [
@@ -478,6 +482,23 @@ export function registerTasks(pi: ExtensionAPI, options: RegisterTasksOptions = 
 		if (phase !== "checking") return;
 		if (TASK_MUTATION_TOOLS.has(event.toolName) && checkToolRounds < MAX_CHECK_TOOL_ROUNDS) return;
 		return { block: true, terminate: true, reason: CHECK_TOOL_BLOCK_REASON };
+	});
+
+	// The check turn has no answer to give the user: it adjusts the list and is
+	// silent. Its no-op reply is `ok` (or a line of commentary), which hosts would
+	// render as a trailing assistant bubble after every response; blanking the
+	// text keeps the check to the list tools alone. Hosts render an empty
+	// assistant message as nothing, and the wire skips it ("Skip assistant
+	// messages that have no content and no tool calls"). Thinking and tool calls
+	// stay: providers replay them, and the tool calls are the list updates the
+	// check exists for. An errored answer keeps its text so the failure is visible.
+	pi.on("message_end", (event) => {
+		if (phase !== "checking") return;
+		const message = event.message;
+		if (message.role !== "assistant") return;
+		if (message.stopReason === "aborted" || message.stopReason === "error" || message.errorMessage) return;
+		if (!message.content.some((block) => block.type === "text" && block.text.trim())) return;
+		return { message: { ...message, content: message.content.filter((block) => block.type !== "text") } };
 	});
 
 	// An interrupted run (Esc) or one that ends inside a hidden turn resets the

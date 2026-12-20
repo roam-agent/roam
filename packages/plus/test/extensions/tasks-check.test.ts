@@ -34,16 +34,31 @@ type ToolCallHandler = (
 	ctx: unknown,
 ) => { block?: boolean; terminate?: boolean; reason?: string } | undefined;
 
+type Message = {
+	role: string;
+	content: Array<{ type: string; text?: string; thinking?: string; id?: string; name?: string }>;
+	stopReason?: string;
+	errorMessage?: string;
+};
+
+type MessageEndHandler = (event: { message: Message }, ctx: unknown) => { message?: Message } | undefined;
+
+function makeReply(content: Message["content"], extra: Partial<Message> = {}): Message {
+	return { role: "assistant", content, stopReason: "stop", ...extra };
+}
+
 function captureHandlers(): {
 	turnEnd: TurnEndHandler;
 	agentEnd: AgentEndHandler;
 	planApproved: () => void;
 	toolCall: ToolCallHandler;
+	messageEnd: MessageEndHandler;
 } {
 	let turnEnd: TurnEndHandler | undefined;
 	let agentEnd: AgentEndHandler | undefined;
 	let planApproved: (() => void) | undefined;
 	let toolCall: ToolCallHandler | undefined;
+	let messageEnd: MessageEndHandler | undefined;
 	const pi = {
 		registerTool: () => {},
 		registerCommand: () => {},
@@ -52,6 +67,7 @@ function captureHandlers(): {
 			if (event === "turn_end") turnEnd = fn as TurnEndHandler;
 			if (event === "agent_end") agentEnd = fn as AgentEndHandler;
 			if (event === "tool_call") toolCall = fn as ToolCallHandler;
+			if (event === "message_end") messageEnd = fn as MessageEndHandler;
 		},
 		events: {
 			on: (channel: string, fn: () => void) => {
@@ -62,8 +78,10 @@ function captureHandlers(): {
 		},
 	};
 	registerTasks(pi as unknown as ExtensionAPI);
-	if (!turnEnd || !agentEnd || !planApproved || !toolCall) throw new Error("task handlers were not registered");
-	return { turnEnd, agentEnd, planApproved, toolCall };
+	if (!turnEnd || !agentEnd || !planApproved || !toolCall || !messageEnd) {
+		throw new Error("task handlers were not registered");
+	}
+	return { turnEnd, agentEnd, planApproved, toolCall, messageEnd };
 }
 
 function makeCtx(listId: string, notifications: string[] = []): unknown {
@@ -338,5 +356,87 @@ describe("check turn tool guard", () => {
 		// The queue turn hands the work out; its tools are the model's business.
 		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
 		assert.equal(handlers.toolCall({ toolName: "bash" }, undefined), undefined);
+	});
+});
+
+describe("check turn reply", () => {
+	it("blanks the no-op answer so no trailing ok reaches the transcript", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		const result = handlers.messageEnd({ message: makeReply([{ type: "text", text: "ok" }]) }, undefined);
+		assert.ok(result?.message);
+		assert.deepEqual(result.message.content, []);
+		assert.equal(result.message.stopReason, "stop", "the turn still ends as a final answer");
+	});
+
+	it("blanks commentary but keeps the thinking and list calls the check made", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		const result = handlers.messageEnd(
+			{
+				message: makeReply([
+					{ type: "thinking", thinking: "#1 is done" },
+					{ type: "text", text: "Marking #1 completed." },
+					{ type: "toolCall", id: "call-1", name: "TaskUpdate" },
+				]),
+			},
+			undefined,
+		);
+		assert.ok(result?.message);
+		assert.deepEqual(
+			result.message.content.map((block) => block.type),
+			["thinking", "toolCall"],
+		);
+	});
+
+	it("leaves an answer that already has no text alone", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		assert.equal(handlers.messageEnd({ message: makeReply([]) }, undefined), undefined);
+		assert.equal(handlers.messageEnd({ message: makeReply([{ type: "text", text: "  " }]) }, undefined), undefined);
+	});
+
+	it("keeps the text of an errored answer", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		const failed = makeReply([{ type: "text", text: "rate limited" }], { stopReason: "error" });
+		assert.equal(handlers.messageEnd({ message: failed }, undefined), undefined);
+		const aborted = makeReply([{ type: "text", text: "partial" }], { stopReason: "aborted" });
+		assert.equal(handlers.messageEnd({ message: aborted }, undefined), undefined);
+	});
+
+	it("leaves the answer alone outside the check", async () => {
+		const handlers = captureHandlers();
+		// No hidden turn in flight: the user's own answer keeps its text.
+		assert.equal(handlers.messageEnd({ message: makeReply([{ type: "text", text: "ok" }]) }, undefined), undefined);
+
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+		// The queue turn works a task; whatever it answers is the user's answer.
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+		assert.equal(handlers.messageEnd({ message: makeReply([{ type: "text", text: "ok" }]) }, undefined), undefined);
+	});
+
+	it("leaves a non-assistant message alone", async () => {
+		const handlers = captureHandlers();
+		const listId = `check-${++sessionSeq}`;
+		await tasks.TaskStore.forList(listId).create({ subject: "One", description: "1" });
+		await handlers.turnEnd(makeTurnEnd(), makeCtx(listId));
+
+		const user = { role: "user", content: [{ type: "text", text: "ok" }] };
+		assert.equal(handlers.messageEnd({ message: user }, undefined), undefined);
 	});
 });
