@@ -80,7 +80,7 @@ export function createTaskWaitToolDefinition(registry: BackgroundTaskRegistry) {
 						content: [
 							{
 								type: "text" as const,
-								text: `Wait interrupted by a new user message; background task ${task_id} is still running. Its output will be delivered automatically when it finishes.`,
+								text: `Wait interrupted by a new user message; background task ${task_id} is still running. Answer the message, then decide whether to keep working with it (task_wait) or end it (task_kill); its output is otherwise delivered automatically when it finishes.`,
 							},
 						],
 						details: { taskId: task_id, status: "still-running" } as TaskWaitDetails,

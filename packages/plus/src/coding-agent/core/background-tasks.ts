@@ -41,6 +41,12 @@ export type WaitForTaskResult =
 	| { kind: "still-running" }
 	| { kind: "unknown-task" };
 
+/** Result of ending a background task on the model's decision. */
+export type KillTaskResult =
+	| { kind: "killed"; command: string }
+	| { kind: "already-finished"; command: string; outcome: TaskOutcome }
+	| { kind: "unknown-task" };
+
 /**
  * Why a tool call is being resolved early. A steer hands the queued user
  * message back to the model; the hang watchdog hands it a call that blocked
@@ -108,6 +114,8 @@ interface TaskRecord {
 	outputChars: number;
 	outcome?: TaskOutcome;
 	consumedByWaiter: boolean;
+	/** The model ended the task (killTask): the outcome is the kill's failure, not news to deliver. */
+	cancelled: boolean;
 	/** Waiters blocked on this task right now; incremented synchronously at wait entry so the done handler (which runs before waiter continuations) sees them. */
 	activeWaiters: number;
 }
@@ -247,6 +255,7 @@ export class BackgroundTaskRegistry {
 			lastOutputAt: startedAt,
 			outputChars: 0,
 			consumedByWaiter: false,
+			cancelled: false,
 			activeWaiters: 0,
 		};
 		this.tasks.set(taskId, task);
@@ -258,7 +267,7 @@ export class BackgroundTaskRegistry {
 			// task_wait is consuming the outcome. The record is read through this
 			// closure because settle() removes it from the executions map long
 			// before a detached task's done resolves.
-			if (this.disposed || task.consumedByWaiter || task.activeWaiters > 0) {
+			if (this.disposed || task.cancelled || task.consumedByWaiter || task.activeWaiters > 0) {
 				return;
 			}
 			if (record.placeholderReturned) {
@@ -443,6 +452,25 @@ export class BackgroundTaskRegistry {
 		} finally {
 			task.activeWaiters--;
 		}
+	}
+
+	/**
+	 * End a running task on the model's decision (see tools/task-kill.ts): kill
+	 * its process tree and suppress the completion notification, because the
+	 * outcome is no longer wanted. The record keeps the kill's outcome, so a
+	 * later wait still sees why the task stopped.
+	 */
+	killTask(taskId: number): KillTaskResult {
+		const task = this.tasks.get(taskId);
+		if (!task) {
+			return { kind: "unknown-task" };
+		}
+		if (task.outcome) {
+			return { kind: "already-finished", command: task.command, outcome: task.outcome };
+		}
+		task.cancelled = true;
+		task.kill();
+		return { kind: "killed", command: task.command };
 	}
 
 	/** Kill every still-running task's process tree and suppress further notifications (session dispose). */

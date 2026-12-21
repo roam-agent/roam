@@ -49,9 +49,11 @@
  *   detaches in-flight detachable tools (the roam bash wrapper, task_wait) —
  *   each resolves early with a placeholder result while its process keeps
  *   running as a background task, so the turn ends now and the message is
- *   delivered at the immediate inter-turn boundary. A steer never aborts
- *   anything. Non-detachable tools in flight keep upstream behavior:
- *   injection at the next inter-turn boundary.
+ *   delivered at the immediate inter-turn boundary. The placeholder makes the
+ *   command's fate the model's decision: answer the message first, then
+ *   continue with the task (task_wait), end it (task_kill), or leave it until
+ *   it finishes. A steer never aborts anything. Non-detachable tools in
+ *   flight keep upstream behavior: injection at the next inter-turn boundary.
  * - AgentSession.exportToRoam / exportSummaryMarkdown -> roam additions (no
  *   upstream equivalent): the shareable `.roam` archive `roam import` restores,
  *   and its readable half as plain markdown (see ./session-share.ts).
@@ -88,6 +90,7 @@ import { InFlightToolTracker } from "./in-flight-tools.ts";
 import { writeSessionArchive, writeSessionSummary } from "./session-share.ts";
 import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
 import { createSkillToolDefinition, type LoadableSkill, SkillCatalog } from "./tools/skill.ts";
+import { createTaskKillToolDefinition } from "./tools/task-kill.ts";
 import { createTaskWaitToolDefinition } from "./tools/task-wait.ts";
 import { watchToolLoadout } from "./tools/watched-tool.ts";
 
@@ -135,8 +138,9 @@ interface SlashCommandSources {
 
 /**
  * Detach-capable tool injection (roam): shadows the built-in "bash" with the
- * detachable wrapper, registers "task_wait" alongside it (both bound to the
- * session's BackgroundTaskRegistry) and always registers the "skill" loader.
+ * detachable wrapper, registers "task_wait" and "task_kill" alongside it
+ * (both bound to the session's BackgroundTaskRegistry) and always registers
+ * the "skill" loader.
  * Custom tools shadow base tools by name in the upstream tool registry, so no
  * baseToolsOverride is needed (which would degrade the definitions to minimal
  * AgentTools). Detaching is skipped when "bash" is excluded — the Windows
@@ -154,7 +158,11 @@ export function applyDetachableTools(
 			commandPrefix: config.settingsManager.getShellCommandPrefix(),
 			shellPath: config.settingsManager.getShellPath(),
 		});
-		customTools.push(bash as ToolDefinition, createTaskWaitToolDefinition(taskRegistry) as ToolDefinition);
+		customTools.push(
+			bash as ToolDefinition,
+			createTaskWaitToolDefinition(taskRegistry) as ToolDefinition,
+			createTaskKillToolDefinition(taskRegistry) as ToolDefinition,
+		);
 	}
 	// Cast: ToolDefinition's renderCall/renderResult are contravariant in the
 	// typed args, so a concretely-typed definition is not assignable to the
@@ -162,7 +170,7 @@ export function applyDetachableTools(
 	customTools.push(createSkillToolDefinition(skillCatalog) as ToolDefinition);
 
 	const active = config.initialActiveToolNames ?? ["read", "bash", "edit", "write"];
-	const injected = detachable ? ["task_wait", "skill"] : ["skill"];
+	const injected = detachable ? ["task_wait", "task_kill", "skill"] : ["skill"];
 	return {
 		...config,
 		customTools: [...customTools, ...(config.customTools ?? [])],

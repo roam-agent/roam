@@ -187,6 +187,54 @@ describe("BackgroundTaskRegistry.waitForTask", () => {
 	});
 });
 
+describe("BackgroundTaskRegistry.killTask", () => {
+	it("kills a running task and delivers no completion", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const notifier = vi.fn();
+		registry.setNotifier(notifier);
+		const kill = vi.fn();
+		const done = deferred<TaskOutcome>();
+		const { execution } = registerTask(registry, "call-1", done.promise, kill);
+		registry.detach("call-1", { kind: "steer" });
+		execution.markPlaceholderReturned();
+		execution.settle();
+
+		expect(registry.killTask(1)).toEqual({ kind: "killed", command: "cmd-call-1" });
+		expect(kill).toHaveBeenCalledTimes(1);
+		// The kill's failure outcome is recorded but not announced: the model
+		// ended the task on purpose.
+		done.resolve({ status: "failed", outputText: "aborted" });
+		await flush();
+		expect(notifier).not.toHaveBeenCalled();
+		await expect(registry.waitForTask(1, 100)).resolves.toEqual({
+			kind: "finished",
+			command: "cmd-call-1",
+			outcome: { status: "failed", outputText: "aborted" },
+		});
+	});
+
+	it("reports a finished task as already finished", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const kill = vi.fn();
+		const done = deferred<TaskOutcome>();
+		registerTask(registry, "call-1", done.promise, kill);
+		done.resolve(completedOutcome);
+		await flush();
+
+		expect(registry.killTask(1)).toEqual({
+			kind: "already-finished",
+			command: "cmd-call-1",
+			outcome: completedOutcome,
+		});
+		expect(kill).not.toHaveBeenCalled();
+	});
+
+	it("returns unknown-task for an unregistered id", () => {
+		const registry = new BackgroundTaskRegistry();
+		expect(registry.killTask(99)).toEqual({ kind: "unknown-task" });
+	});
+});
+
 describe("BackgroundTaskRegistry.killAll", () => {
 	it("kills running tasks and leaves finished ones alone", async () => {
 		const registry = new BackgroundTaskRegistry();

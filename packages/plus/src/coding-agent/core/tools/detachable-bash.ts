@@ -8,15 +8,16 @@
  * request. On detach it resolves early with a placeholder result — the turn
  * ends, the queued steer is delivered at the immediate boundary (or the model
  * gets to decide whether a stuck call is hung), and the command keeps running
- * as a background task whose output is delivered when the process exits (or
- * via task_wait when the next step needs the result).
+ * as a background task whose output is delivered when the process exits. The
+ * placeholder hands the model the decision about that task: keep working with
+ * it (task_wait), end it (task_kill, see tools/task-kill.ts), or leave it.
  *
  * Everything else stays upstream: output accumulation, temp-file spill,
  * timeout enforcement, and process-tree kill live in the wrapped definition.
  * The tool's own timeout still applies after detach, so detached tasks
  * cannot run forever. A run abort (Esc) before detach behaves exactly like
  * upstream; after detach the run's signal is unlinked, so only session
- * dispose (the registry's kill) can stop the task.
+ * dispose (the registry's kill) or task_kill can stop the task.
  */
 
 import { type BashToolOptions, createBashToolDefinition } from "../../../../../coding-agent/src/core/tools/bash.ts";
@@ -31,7 +32,7 @@ type BashResult = Awaited<ReturnType<BashExecute>>;
 
 /** Model-facing contract appended to the upstream bash guidelines. */
 const DETACH_GUIDELINE =
-	"A running bash call can be detached as a background task when the user steers mid-run, or when it has blocked the turn for 10 minutes and may be hung: the call then returns early with a task id while the command keeps running. A detached task is NOT finished — do not assume its effects are visible. Its output is delivered automatically on completion; call task_wait with the task id when your next step depends on its result.";
+	"A running bash call can be detached as a background task when the user steers mid-run, or when it has blocked the turn for 10 minutes and may be hung: the call then returns early with a task id while the command keeps running. A detached task is NOT finished — do not assume its effects are visible. Answer the user's message, then decide this command's fate: call task_wait with the task id when your next step depends on its result, call task_kill when the job it served is no longer wanted, otherwise leave it running and its output is delivered on completion. A steer that only asked a question does not end the job you were doing: resume that job in the same turn.";
 
 /** Characters of output in a bash update; the liveness signal the watchdog reads. */
 function updateChars(update: BashUpdate): number {
@@ -62,8 +63,11 @@ function steerPlaceholderText(taskId: number, command: string): string {
 	return (
 		`Command detached as background task ${taskId}: "${command}" is still running.\n` +
 		"- Do NOT assume it completed or that its effects (files, installs, state) are visible yet.\n" +
-		"- Its output will be delivered automatically when it finishes.\n" +
-		`- If the user's steering message depends on this command's result, call task_wait with task_id ${taskId} before proceeding.`
+		"- Answer the user's message, then decide what happens to this command and say it in your answer:\n" +
+		`  - still needed by the job you were doing: call task_wait with task_id ${taskId} when your next step depends on its result;\n` +
+		`  - the message supersedes it, or it was the wrong move: call task_kill with task_id ${taskId};\n` +
+		"  - otherwise leave it running: its output is delivered automatically when it finishes.\n" +
+		"- A message that only asked a question does not end the job you were doing: resume that job in this same turn instead of stopping at the answer."
 	);
 }
 
@@ -84,7 +88,7 @@ function hangPlaceholderText(
 	return (
 		`Command detached as background task ${taskId} after ${formatDuration(request.elapsedMs)} without finishing: "${command}". It may be hung.\n` +
 		`- Liveness: ${activity}. A hung process is silent and burns no CPU; sample the CPU time twice to tell a slow command from a stuck one: ps -Ao pid,etime,time,pcpu,stat,command | grep <a stable fragment of the command>.\n` +
-		"- If it is hung: kill <pid> and continue without it. Do NOT assume it completed or that its effects (files, installs, state) are visible.\n" +
+		`- If it is hung: call task_kill with task_id ${taskId} (or kill <pid>) and continue without it. Do NOT assume it completed or that its effects (files, installs, state) are visible.\n` +
 		`- If it is still working: call task_wait with task_id ${taskId} when your next step depends on its result. Its output is also delivered automatically when it finishes.`
 	);
 }

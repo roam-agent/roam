@@ -90,6 +90,10 @@ describe("detachable bash", () => {
 		const text = placeholder.content[0].type === "text" ? placeholder.content[0].text : "";
 		expect(text).toContain("detached as background task 1");
 		expect(text).toContain("task_wait");
+		// The placeholder is a decision, not just a notice: answer, then keep or
+		// end the command, and resume a job the question interrupted.
+		expect(text).toContain("task_kill with task_id 1");
+		expect(text).toContain("resume that job");
 		expect(placeholder.structuredContent).toBeUndefined();
 
 		// The command still finishes and its output is delivered by the registry.
@@ -121,6 +125,7 @@ describe("detachable bash", () => {
 		expect(text).toContain("ps -Ao pid,etime,time,pcpu,stat,command");
 		expect(text).toContain("kill <pid>");
 		expect(text).toContain("task_wait with task_id 1");
+		expect(text).toContain("task_kill with task_id 1");
 	});
 
 	it("suppresses output updates after the placeholder is returned", async () => {
@@ -219,6 +224,24 @@ describe("detachable bash", () => {
 		expect(calls[0].signal?.aborted).toBe(true);
 		// Disposed: the failure is not delivered.
 		await flush();
+		expect(notifier).not.toHaveBeenCalled();
+	});
+
+	it("killTask aborts the detached command's signal and delivers no completion", async () => {
+		const registry = new BackgroundTaskRegistry();
+		const notifier = vi.fn();
+		registry.setNotifier(notifier);
+		const { operations, calls } = fakeOperations();
+		const tool = createDetachableBashToolDefinition(process.cwd(), registry, { operations });
+
+		const running = tool.execute("call-1", { command: "sleep 60" }, signal(), undefined, noCtx);
+		registry.detach("call-1", { kind: "steer" });
+		await running;
+
+		expect(registry.killTask(1)).toEqual({ kind: "killed", command: "sleep 60" });
+		expect(calls[0].signal?.aborted).toBe(true);
+		await flush();
+		// The model ended the task on purpose: its failure is not delivered.
 		expect(notifier).not.toHaveBeenCalled();
 	});
 
