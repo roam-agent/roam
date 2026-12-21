@@ -60,7 +60,6 @@
 - Post-compact re-injection of the active plan file and invoked skills into the compaction summary (openclaude's `createPlanAttachmentIfNeeded` / `createSkillAttachmentIfNeeded`), alongside the existing recent-files re-injection.
 - Recompaction analytics (openclaude's `RecompactionInfo`) persisted in the compaction entry's `details`: whether the compaction continues a chain, turns consumed since the previous compaction, the previous pre-compact token count, and a `willRetriggerNextTurn` prediction; set `PI_COMPACT_ANALYTICS` for a stderr diagnostic line.
 - `/settings` gains an "Auto-compact threshold" row (70%/80%/85%/90%/95%, default 80%), injected into the settings selector by the plus wrapper. The choice persists to `~/.pi/agent/roam-settings.json` and applies as a percent of the effective context window, replacing the CC buffer math as the user-facing default — unlike `PI_AUTOCOMPACT_PCT_OVERRIDE`, which stays a session-scoped test knob capped at the CC buffer.
-- `/settings` gains a "Context floor" row (13000–65536 tokens, default 13000) for the floor under the effective context window: the window used for auto-compact math never drops below the output reserve plus this many tokens, even for small-context models. The choice persists to `~/.pi/agent/roam-settings.json` and can only raise the built-in 13k floor (the issue-#635 guarantee stays intact); `PI_CONTEXT_FLOOR_TOKENS` overrides it for the session.
 - `/settings` gains a "Context window cap" row ("No cap"/131072/262144/524288/1048576, default "No cap") capping the context window used for auto-compact math and the footer fullness meter at min(model window, cap). The choice persists to `~/.pi/agent/roam-settings.json`; `PI_AUTO_COMPACT_WINDOW` keeps its session-scoped can-only-lower semantics on top.
 
 ### Changed
@@ -93,4 +92,4 @@
 
 ### Removed
 
-- The deprecated `roam run` command. `roam --as <name>` (one-off launch under a profile) and plain `roam` (default profile, if set) replace it; hub dispatch is now management-only (`profile`, `use`, `unuse`).
+- The context floor row in `/settings` (`src/coding-agent/ui/settings-selector.ts`): the room kept free for a summary is a fixed 13000 tokens now (`AUTOCOMPACT_FLOOR_BUFFER_TOKENS` in `packages/plus/src/context/detection.ts`), so the pane lists only the auto-compact threshold and the context window cap, and the row values/ordering are unchanged for the remaining two (regression: `test/ui/settings-selector.test.ts`).

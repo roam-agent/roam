@@ -3,7 +3,7 @@
  *
  * Knobs that upstream pi's SettingsManager has no schema for live in one
  * top-level `roam` object inside the agent settings.json — starting with
- * the auto-compaction threshold/floor/cap chosen in the /settings UI (see
+ * the auto-compaction threshold/cap chosen in the /settings UI (see
  * coding-agent/ui/settings-selector.ts), plus free-form host-owned keys
  * (readRoamSettings/updateRoamSettings) for embedding hosts such as the
  * roam desktop (defaultPermissionMode, desktopTheme, sidebarWidth).
@@ -37,13 +37,6 @@ import { getBaseAgentDir, readSettingsFileObject } from "../coding-agent/core/pr
 export interface PlusSettings {
 	/** Percent (1-100) of the effective context window at which auto-compaction triggers. */
 	autoCompactThresholdPercent?: number;
-	/**
-	 * Minimum floor buffer (tokens) for the effective context window: the window
-	 * used for auto-compact math never drops below the summary reservation plus
-	 * this many tokens. Must be >= DEFAULT_CONTEXT_FLOOR_TOKENS — the setting can
-	 * only raise the floor, never below the small-context guarantee.
-	 */
-	contextFloorTokens?: number;
 	/**
 	 * Cap (tokens) on the context window used for auto-compact threshold math
 	 * and the footer fullness meter: the window is min(model.contextWindow, cap).
@@ -141,10 +134,6 @@ function sanitizePlusSettings(raw: Record<string, unknown>): PlusSettings {
 	if (typeof percent === "number" && Number.isFinite(percent) && percent > 0 && percent <= 100) {
 		result.autoCompactThresholdPercent = percent;
 	}
-	const floor = raw.contextFloorTokens;
-	if (typeof floor === "number" && Number.isSafeInteger(floor) && floor >= MIN_CONTEXT_FLOOR_TOKENS) {
-		result.contextFloorTokens = floor;
-	}
 	const cap = raw.contextWindowCapTokens;
 	if (typeof cap === "number" && Number.isSafeInteger(cap) && cap >= MIN_CONTEXT_WINDOW_CAP_TOKENS) {
 		result.contextWindowCapTokens = cap;
@@ -179,51 +168,6 @@ export function formatAutoCompactThresholdPercent(percent: number): string {
 export function parseAutoCompactThresholdChoice(choice: string): number {
 	const parsed = Number.parseFloat(choice.replace(/%$/, ""));
 	return Number.isFinite(parsed) && parsed > 0 && parsed <= 100 ? parsed : DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT;
-}
-
-/**
- * Default context floor buffer: matches detection.ts's
- * AUTOCOMPACT_FLOOR_BUFFER_TOKENS, the pre-#1949 floor that guarantees a
- * usable (non-negative-threshold) effective window for small-context models.
- */
-export const DEFAULT_CONTEXT_FLOOR_TOKENS = 13_000;
-
-/**
- * Lowest context floor the block accepts. The built-in 13k floor stays the
- * guaranteed minimum, so the setting can only raise the floor — lowering it
- * would re-open the negative-threshold failure on tiny models (issue #635).
- */
-export const MIN_CONTEXT_FLOOR_TOKENS = DEFAULT_CONTEXT_FLOOR_TOKENS;
-
-/** Effective context floor tokens: persisted choice, else the 13k default. */
-export function getContextFloorTokens(): number {
-	return sanitizePlusSettings(readRoamSettings()).contextFloorTokens ?? DEFAULT_CONTEXT_FLOOR_TOKENS;
-}
-
-/** Persist a choice; undefined resets to the default (deletes the key). */
-export function setContextFloorTokens(tokens: number | undefined): void {
-	if (tokens !== undefined && (!Number.isSafeInteger(tokens) || tokens < MIN_CONTEXT_FLOOR_TOKENS)) {
-		throw new Error(`Invalid context floor tokens: ${tokens}`);
-	}
-	updateRoamSettings({ contextFloorTokens: tokens });
-}
-
-/** UI label for a token count ("32768"). */
-export function formatContextFloorTokens(tokens: number): string {
-	return `${tokens}`;
-}
-
-/**
- * Parse a UI choice back to tokens: plain integers, or a "k"/"K" suffix as
- * Ki tokens ("32k" → 32768). Unparseable or below-minimum input yields the default.
- */
-export function parseContextFloorChoice(choice: string): number {
-	const trimmed = choice.trim().toLowerCase();
-	const match = /^(\d+(?:\.\d+)?)k?$/.exec(trimmed);
-	if (!match) return DEFAULT_CONTEXT_FLOOR_TOKENS;
-	const parsed = Number.parseFloat(match[1]) * (trimmed.endsWith("k") ? 1024 : 1);
-	const rounded = Math.round(parsed);
-	return Number.isSafeInteger(rounded) && rounded >= MIN_CONTEXT_FLOOR_TOKENS ? rounded : DEFAULT_CONTEXT_FLOOR_TOKENS;
 }
 
 /**

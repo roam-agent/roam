@@ -68,7 +68,7 @@ roam wraps pi with **hub profiles**: named provider/model/thinking/token bundles
 - **Plain tool blocks** — tool status reads as text, never colored blocks.
 - **Tab title + spinner** — terminal tab brands as `pi+ - [session title -] dir` with a braille busy spinner.
 - **Vim modal editing** — `/vim` or `"vim": true`: insert/normal/visual modes, motions with counts, `d c y` operators, undo/redo, prompt search.
-- **Settings rows** — `/settings` gains auto-compact threshold, context floor, and context-window cap.
+- **Settings rows** — `/settings` gains auto-compact threshold and context-window cap.
 - **Shell completion** — `roam completion bash|zsh` covers hub subcommands (with dynamic profile names) plus pi's native commands.
 
 The welcome banner, compact/plain degradation on narrow terminals, and `resumed <id> · <title>` on resume/fork come with the UI layer.

@@ -45,7 +45,6 @@ upstream packages stay pristine so they can be synced/updated without merge conf
 | `PI_MAX_CONTEXT_TOKENS` | number | Overrides `model.contextWindow` after model resolution |
 | `PI_AUTO_COMPACT_WINDOW` | number | Session cap on the threshold-math window (lowers the persisted cap) |
 | `PI_AUTOCOMPACT_PCT_OVERRIDE` | 1–100 | Auto-compact threshold as % of effective window (capped at default) |
-| `PI_CONTEXT_FLOOR_TOKENS` | number ≥ 13000 | Context floor override (only raises the built-in 13k floor) |
 | `PI_BLOCKING_LIMIT_OVERRIDE` | number | Blocking limit override |
 | `PI_DISABLE_COMPACT` | truthy | Disables all compaction (incl. manual) |
 | `PI_DISABLE_AUTO_COMPACT` | truthy | Disables threshold-triggered auto-compaction |

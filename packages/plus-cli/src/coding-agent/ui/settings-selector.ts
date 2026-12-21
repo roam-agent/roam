@@ -27,24 +27,17 @@ import {
 } from "../../../../coding-agent/src/modes/interactive/components/settings-selector.ts";
 import {
 	formatAutoCompactThresholdPercent,
-	formatContextFloorTokens,
 	formatContextWindowCapTokens,
 	getAutoCompactThresholdPercent,
-	getContextFloorTokens,
 	getContextWindowCapTokens,
 	parseAutoCompactThresholdChoice,
-	parseContextFloorChoice,
 	parseContextWindowCapChoice,
 	setAutoCompactThresholdPercent,
-	setContextFloorTokens,
 	setContextWindowCapTokens,
 } from "../../../../plus/src/context/plus-settings.ts";
 
 const THRESHOLD_ITEM_ID = "autocompact-threshold";
 const THRESHOLD_VALUES = ["70%", "80%", "85%", "90%", "95%"];
-
-const CONTEXT_FLOOR_ITEM_ID = "context-floor";
-const CONTEXT_FLOOR_VALUES = ["13000", "16384", "24576", "32768", "65536"];
 
 const CONTEXT_WINDOW_CAP_ITEM_ID = "context-window-cap";
 const CONTEXT_WINDOW_CAP_VALUES = ["No cap", "131072", "262144", "524288", "1048576"];
@@ -67,10 +60,6 @@ export class SettingsSelectorComponent extends UpstreamSettingsSelectorComponent
 				setAutoCompactThresholdPercent(parseAutoCompactThresholdChoice(newValue));
 				return;
 			}
-			if (id === CONTEXT_FLOOR_ITEM_ID) {
-				setContextFloorTokens(parseContextFloorChoice(newValue));
-				return;
-			}
 			if (id === CONTEXT_WINDOW_CAP_ITEM_ID) {
 				setContextWindowCapTokens(parseContextWindowCapChoice(newValue));
 				return;
@@ -86,14 +75,6 @@ export class SettingsSelectorComponent extends UpstreamSettingsSelectorComponent
 			values: THRESHOLD_VALUES,
 		});
 		internals.items.splice(2, 0, {
-			id: CONTEXT_FLOOR_ITEM_ID,
-			label: "Context floor",
-			description:
-				"Minimum usable context for auto-compact math: the effective context window never drops below the output reserve plus this many tokens, even for small-context models (default 13000; only raises the built-in floor).",
-			currentValue: formatContextFloorTokens(getContextFloorTokens()),
-			values: CONTEXT_FLOOR_VALUES,
-		});
-		internals.items.splice(3, 0, {
 			id: CONTEXT_WINDOW_CAP_ITEM_ID,
 			label: "Context window cap",
 			description:

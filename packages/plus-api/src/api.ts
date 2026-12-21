@@ -39,8 +39,8 @@
  *   programmatic form of `pi install`/`remove`/`list`/`update --extensions`)
  *   is re-exported from ./packages.ts, wrapping coding-agent's
  *   DefaultPackageManager with explicit cwd/agentDir and a project-trust guard
- * - the roam context settings (auto-compact threshold percent, context floor,
- *   context window cap — the roam block of the base agent settings.json, plus
+ * - the roam context settings (auto-compact threshold percent, context
+ *   window cap — the roam block of the base agent settings.json, plus
  *   the generic readRoamSettings/updateRoamSettings for host-owned keys) are
  *   re-exported from packages/plus's plus-settings module
  * - session sharing (the programmatic form of `/export` and `roam import`) is

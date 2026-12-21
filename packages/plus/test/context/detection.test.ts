@@ -43,7 +43,6 @@ beforeEach(() => {
 		"PI_DISABLE_AUTO_COMPACT",
 		"PI_AUTO_COMPACT_WINDOW",
 		"PI_AUTOCOMPACT_PCT_OVERRIDE",
-		"PI_CONTEXT_FLOOR_TOKENS",
 		"PI_BLOCKING_LIMIT_OVERRIDE",
 		"PI_AUTOCOMPACT_FAILURE_COOLDOWN_MS",
 	]) {
@@ -136,29 +135,9 @@ describe("getEffectiveContextWindowSize", () => {
 		assert.equal(getEffectiveContextWindowSize(), 100_000 - MAX_OUTPUT_TOKENS_FOR_SUMMARY);
 	});
 
-	it("raises the floor for small-context models when a context floor is persisted", () => {
-		// 30k - 20k reserve = 10k, below 20k + 32k = 52k → floored at the setting.
-		persistRoam({ contextFloorTokens: 32_768 });
+	it("keeps small-context models above the built-in 13k floor", () => {
+		// 30k - 20k reserve = 10k, below 20k + 13k = 33k → floored at the constant.
 		setCurrentModel({ contextWindow: 30_000, maxTokens: 64_000 });
-		assert.equal(getEffectiveContextWindowSize(), MAX_OUTPUT_TOKENS_FOR_SUMMARY + 32_768);
-	});
-
-	it("leaves big windows untouched when a context floor is persisted", () => {
-		persistRoam({ contextFloorTokens: 32_768 });
-		// 200k - 20k reserve = 180k, far above 20k + 32k → no effect.
-		assert.equal(getEffectiveContextWindowSize(), 200_000 - MAX_OUTPUT_TOKENS_FOR_SUMMARY);
-	});
-
-	it("PI_CONTEXT_FLOOR_TOKENS wins over the persisted floor", () => {
-		persistRoam({ contextFloorTokens: 32_768 });
-		process.env.PI_CONTEXT_FLOOR_TOKENS = "65536";
-		setCurrentModel({ contextWindow: 30_000, maxTokens: 64_000 });
-		assert.equal(getEffectiveContextWindowSize(), MAX_OUTPUT_TOKENS_FOR_SUMMARY + 65_536);
-	});
-
-	it("clamps PI_CONTEXT_FLOOR_TOKENS at the built-in 13k minimum", () => {
-		setCurrentModel({ contextWindow: 30_000, maxTokens: 64_000 });
-		process.env.PI_CONTEXT_FLOOR_TOKENS = "1000";
 		assert.equal(getEffectiveContextWindowSize(), MAX_OUTPUT_TOKENS_FOR_SUMMARY + AUTOCOMPACT_FLOOR_BUFFER_TOKENS);
 	});
 });

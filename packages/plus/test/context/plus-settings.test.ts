@@ -10,21 +10,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "vitest";
 import {
 	DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT,
-	DEFAULT_CONTEXT_FLOOR_TOKENS,
 	formatAutoCompactThresholdPercent,
-	formatContextFloorTokens,
 	formatContextWindowCapTokens,
 	getAutoCompactThresholdPercent,
-	getContextFloorTokens,
 	getContextWindowCapTokens,
-	MIN_CONTEXT_FLOOR_TOKENS,
 	MIN_CONTEXT_WINDOW_CAP_TOKENS,
 	parseAutoCompactThresholdChoice,
-	parseContextFloorChoice,
 	parseContextWindowCapChoice,
 	readRoamSettings,
 	setAutoCompactThresholdPercent,
-	setContextFloorTokens,
 	setContextWindowCapTokens,
 	updateRoamSettings,
 } from "../../src/context/plus-settings.ts";
@@ -93,19 +87,6 @@ describe("typed getters read the roam block", () => {
 		assert.equal(getAutoCompactThresholdPercent(), 95);
 	});
 
-	it("ignores out-of-range or non-integer context floor values", () => {
-		for (const bad of [0, 12_999, 13_000.5, NaN, "32768", null]) {
-			writeBlock({ contextFloorTokens: bad });
-			assert.equal(getContextFloorTokens(), DEFAULT_CONTEXT_FLOOR_TOKENS, `value: ${String(bad)}`);
-		}
-	});
-
-	it("accepts a valid context floor", () => {
-		writeBlock({ autoCompactThresholdPercent: 85, contextFloorTokens: 32_768 });
-		assert.equal(getAutoCompactThresholdPercent(), 85);
-		assert.equal(getContextFloorTokens(), 32_768);
-	});
-
 	it("ignores out-of-range or non-integer context window cap values", () => {
 		for (const bad of [0, 32_767, 32_768.5, NaN, "262144", null]) {
 			writeBlock({ contextWindowCapTokens: bad });
@@ -114,7 +95,7 @@ describe("typed getters read the roam block", () => {
 	});
 
 	it("accepts a valid context window cap", () => {
-		writeBlock({ autoCompactThresholdPercent: 85, contextFloorTokens: 32_768, contextWindowCapTokens: 262_144 });
+		writeBlock({ autoCompactThresholdPercent: 85, contextWindowCapTokens: 262_144 });
 		assert.equal(getContextWindowCapTokens(), 262_144);
 	});
 });
@@ -153,33 +134,6 @@ describe("setAutoCompactThresholdPercent", () => {
 			someUnknownKey: 42,
 			roam: { autoCompactThresholdPercent: 95, desktopTheme: "light" },
 		});
-	});
-});
-
-describe("setContextFloorTokens", () => {
-	it("round-trips through the block", () => {
-		setContextFloorTokens(32_768);
-		assert.equal(getContextFloorTokens(), 32_768);
-		assert.deepEqual(readRoamSettings(), { contextFloorTokens: 32_768 });
-	});
-
-	it("resetting to undefined restores the 13k default", () => {
-		setContextFloorTokens(32_768);
-		setContextFloorTokens(undefined);
-		assert.equal(getContextFloorTokens(), DEFAULT_CONTEXT_FLOOR_TOKENS);
-		assert.deepEqual(readRoamSettings(), {});
-	});
-
-	it("rejects floors below the built-in 13k minimum and non-integers", () => {
-		for (const bad of [0, 12_999, 13_000.5, NaN]) {
-			assert.throws(() => setContextFloorTokens(bad), /Invalid context floor tokens/);
-		}
-	});
-
-	it("preserves the threshold key in the block", () => {
-		writeBlock({ autoCompactThresholdPercent: 85 });
-		setContextFloorTokens(65_536);
-		assert.deepEqual(readRoamSettings(), { autoCompactThresholdPercent: 85, contextFloorTokens: 65_536 });
 	});
 });
 
@@ -268,34 +222,6 @@ describe("context window cap choice parsing", () => {
 
 	it("minimum accepted cap is 32k", () => {
 		assert.equal(MIN_CONTEXT_WINDOW_CAP_TOKENS, 32_768);
-	});
-});
-
-describe("context floor choice parsing", () => {
-	it("round-trips labels", () => {
-		assert.equal(formatContextFloorTokens(13_000), "13000");
-		assert.equal(parseContextFloorChoice("32768"), 32_768);
-	});
-
-	it("accepts a k suffix as Ki tokens", () => {
-		assert.equal(parseContextFloorChoice("32k"), 32_768);
-		assert.equal(parseContextFloorChoice("32K"), 32_768);
-	});
-
-	it("maps every UI choice through parse+format unchanged", () => {
-		for (const choice of ["13000", "16384", "24576", "32768", "65536"]) {
-			assert.equal(formatContextFloorTokens(parseContextFloorChoice(choice)), choice);
-		}
-	});
-
-	it("falls back to the default for unparseable or below-minimum input", () => {
-		assert.equal(parseContextFloorChoice("auto"), DEFAULT_CONTEXT_FLOOR_TOKENS);
-		assert.equal(parseContextFloorChoice("10k"), DEFAULT_CONTEXT_FLOOR_TOKENS);
-		assert.equal(parseContextFloorChoice(""), DEFAULT_CONTEXT_FLOOR_TOKENS);
-	});
-
-	it("minimum accepted floor equals the built-in 13k buffer", () => {
-		assert.equal(MIN_CONTEXT_FLOOR_TOKENS, DEFAULT_CONTEXT_FLOOR_TOKENS);
 	});
 });
 

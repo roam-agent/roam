@@ -980,18 +980,16 @@ export declare function refreshTasks(listId: string): Promise<Task[]>;
 // roam settings store — the `roam` block of the base agent
 // ~/.pi/agent/settings.json (resolved through the hub-profile layering, so CLI
 // and embedded hosts share exactly one store). Auto-compaction threshold
-// percent, context floor buffer and context window cap are the typed keys;
-// readRoamSettings/updateRoamSettings expose the block generically for
-// host-owned keys (e.g. a desktop app's defaultPermissionMode, theme, sidebar
-// width). Re-exported from packages/plus/src/context/plus-settings.ts; the
-// runtime bundle inlines the module.
+// percent and the context window cap are the typed keys;
+// readRoamSettings/updateRoamSettings expose the block generically
+// for host-owned keys (e.g. a desktop app's defaultPermissionMode, theme,
+// sidebar width). Re-exported from packages/plus/src/context/plus-settings.ts;
+// the runtime bundle inlines the module.
 // ---------------------------------------------------------------------------
 
 export interface PlusSettings {
 	/** Percent (1-100) of the effective context window at which auto-compaction triggers. */
 	autoCompactThresholdPercent?: number;
-	/** Minimum floor buffer (tokens) for the effective context window (>= 13000). */
-	contextFloorTokens?: number;
 	/** Cap (tokens >= 32768) on the context window used for auto-compact math. */
 	contextWindowCapTokens?: number;
 }
@@ -1009,14 +1007,6 @@ export declare function getAutoCompactThresholdPercent(): number;
 export declare function setAutoCompactThresholdPercent(percent: number | undefined): void;
 export declare function formatAutoCompactThresholdPercent(percent: number): string;
 export declare function parseAutoCompactThresholdChoice(choice: string): number;
-
-/** Default/built-in minimum context floor buffer. */
-export declare const DEFAULT_CONTEXT_FLOOR_TOKENS: number;
-export declare const MIN_CONTEXT_FLOOR_TOKENS: number;
-export declare function getContextFloorTokens(): number;
-export declare function setContextFloorTokens(tokens: number | undefined): void;
-export declare function formatContextFloorTokens(tokens: number): string;
-export declare function parseContextFloorChoice(choice: string): number;
 
 /** Lowest accepted context window cap; undefined means no cap. */
 export declare const MIN_CONTEXT_WINDOW_CAP_TOKENS: number;

@@ -34,12 +34,10 @@ import {
 	createPlusUIContext,
 	createTerminalAuthInteraction,
 	DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT,
-	DEFAULT_CONTEXT_FLOOR_TOKENS,
 	DEFAULT_MCP_LOGIN_TIMEOUT_MS,
 	DefaultResourceLoader,
 	findProfile,
 	getAutoCompactThresholdPercent,
-	getContextFloorTokens,
 	getContextWindowCapTokens,
 	getDefaultProfileName,
 	getDirectoryProfile,
@@ -67,7 +65,6 @@ import {
 	resolveProfileForDirectory,
 	SettingsManager,
 	setAutoCompactThresholdPercent,
-	setContextFloorTokens,
 	setContextWindowCapTokens,
 	setDefaultProfile,
 	subscribeToRecapFailures,
@@ -551,7 +548,7 @@ describe("session history management", () => {
 });
 
 describe("roam context settings", () => {
-	it("threshold/floor/cap round-trip through the roam block of settings.json", () => {
+	it("threshold/cap round-trip through the roam block of settings.json", () => {
 		const dir = mkdtempSync(join(tmpdir(), "plus-sdk-settings-"));
 		const file = join(dir, "settings.json");
 		const previous = process.env.PI_CODING_AGENT_DIR;
@@ -561,28 +558,23 @@ describe("roam context settings", () => {
 		try {
 			// Defaults with no file present.
 			expect(getAutoCompactThresholdPercent()).toBe(DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT);
-			expect(getContextFloorTokens()).toBe(DEFAULT_CONTEXT_FLOOR_TOKENS);
 			expect(getContextWindowCapTokens()).toBeUndefined();
 			// Persist and read back.
 			setAutoCompactThresholdPercent(95);
-			setContextFloorTokens(32768);
 			setContextWindowCapTokens(262144);
 			expect(readRoamSettings()).toEqual({
 				autoCompactThresholdPercent: 95,
-				contextFloorTokens: 32768,
 				contextWindowCapTokens: 262144,
 			});
 			// The block lives in the agent settings.json alongside upstream keys.
 			expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
 				roam: {
 					autoCompactThresholdPercent: 95,
-					contextFloorTokens: 32768,
 					contextWindowCapTokens: 262144,
 				},
 			});
 			// Reset removes the key (undefined = default / no cap).
 			setAutoCompactThresholdPercent(undefined);
-			setContextFloorTokens(undefined);
 			setContextWindowCapTokens(undefined);
 			expect(readRoamSettings()).toEqual({});
 			expect(getAutoCompactThresholdPercent()).toBe(DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT);

@@ -48,7 +48,7 @@ await session.prompt("Review this repository");
   (`getDirectoryProfile/recordDirectoryProfile/profileNameForAgentDir` are
   exported for hosts managing the memory themselves).
 - The roam context settings ship as a library: `readRoamSettings/updateRoamSettings`
-  and the `get/setAutoCompactThresholdPercent`, `get/setContextFloorTokens`,
+  and the `get/setAutoCompactThresholdPercent`,
   `get/setContextWindowCapTokens` helpers (plus formatters/parsers) manage the
   `roam` block of the base agent `settings.json` that drives auto-compaction
   trigger math — the same store the roam TUI `/settings` rows edit. Hosts store
