@@ -6,7 +6,7 @@
  * "Nothing to compact (session too small)" — but neither the TUI nor the
  * desktop host explains the caller's identity or timing. Set
  * PI_COMPACT_DEBUG=1 (or PI_COMPACT_DEBUG=<file>) and every AgentSession
- * compact() entry, join, and pre-flight short-circuit is appended to
+ * compact() entry, join, duplicate, and pre-flight short-circuit is appended to
  * <agent dir>/roam-compact-debug.log (or <file>) with the call stack, so
  * the next occurrence names its caller. The agent dir is the base one under a
  * hub profile (see coding-agent/core/profile-settings.ts): diagnostics belong
@@ -21,7 +21,7 @@ import { getAgentDir } from "../../../coding-agent/src/config.ts";
 import { getBaseAgentDir } from "../coding-agent/core/profile-settings.ts";
 
 export interface CompactionTraceState {
-	/** Where in the compact() override the trace fires: enter | join | block. */
+	/** Where in the compact() override the trace fires: enter | join | duplicate | block. */
 	stage: string;
 	customInstructions?: string;
 	isStreaming: boolean;

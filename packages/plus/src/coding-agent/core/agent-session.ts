@@ -190,6 +190,13 @@ export class AgentSession extends UpstreamAgentSession {
 	// resumed run's agent_start, not by the dispatch settling.
 	private compactionResumePending = false;
 
+	// Result of the compaction that landed most recently, held until the
+	// resumed run starts. A compact() request inside that window has nothing
+	// left to summarize (the branch was just rewritten), so it is answered with
+	// this result instead of summarizing the summary (see the compact()
+	// override). Undefined after a failed compaction, so a retry still runs.
+	private lastCompaction: CompactionResult | undefined;
+
 	// In-flight tool calls for the detach-on-steer decision, fed by session
 	// events (see in-flight-tools.ts).
 	private inFlightTools = new InFlightToolTracker();
@@ -253,6 +260,7 @@ export class AgentSession extends UpstreamAgentSession {
 				// A run is live now, so isStreaming covers liveness from here on
 				// (see compactionResumePending and the compact() override).
 				this.compactionResumePending = false;
+				this.lastCompaction = undefined;
 			} else if (event.type === "agent_settled") {
 				void this.runDeferredSteerCommands();
 			}
@@ -438,6 +446,28 @@ export class AgentSession extends UpstreamAgentSession {
 			});
 			return this.compactionInFlight;
 		}
+		// Answer a duplicate request with the compaction that just landed. The
+		// window is "compacted, and the resumed run has not started yet": no new
+		// message exists since the boundary, so a second summary can only
+		// summarize the summary. A resumed run that is already streaming is not
+		// deduped — it may hold new output, so it goes through the pre-flight
+		// below (which rejects a shrinking no-op) like any other request.
+		// Production bug (roam-desktop session 01a28846): right after a mid-run
+		// compaction landed, a caller re-fired it from a pre-compaction estimate
+		// (93660 tokens against the 52733 the fresh branch measures); the
+		// duplicate kept the aborted stub as its retained tail, doubling the
+		// summary cost and replacing a good compaction boundary with a worse one.
+		if (!this.isStreaming && this.compactionResumePending && this.lastCompaction) {
+			traceCompactionCall({
+				stage: "duplicate",
+				customInstructions,
+				isStreaming: this.isStreaming,
+				joinActive: false,
+				resumePending: true,
+				blocker: `already compacted (${this.lastCompaction.tokensBefore} tokens before)`,
+			});
+			return Promise.resolve(this.lastCompaction);
+		}
 		const promise = this.serializeCompaction(async () => {
 			// Capture before super.compact(): the manual path aborts the
 			// in-flight run, so isStreaming is false long before the result
@@ -478,6 +508,7 @@ export class AgentSession extends UpstreamAgentSession {
 				// Clearing runs on the projection, which now starts at this
 				// compaction's boundary: only the retained tail is touched.
 				this.applyCompactionTailMicroCompact();
+				this.lastCompaction = result;
 				return result;
 			} finally {
 				// Resume on BOTH paths: super.compact() aborted the run before

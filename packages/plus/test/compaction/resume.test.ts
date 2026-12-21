@@ -37,6 +37,8 @@ interface FakeSession {
 	isStreaming: boolean;
 	/** Cleared by the session's agent_start subscription, not by the dispatch. */
 	compactionResumePending: boolean;
+	/** The compaction that landed last; cleared with the resume-pending flag. */
+	lastCompaction: CompactionResult | undefined;
 	sendCustomMessage: ReturnType<typeof vi.fn>;
 	/** The override's pre-abort "nothing to compact" check; stubbed per test. */
 	findCompactionBlocker: () => string | undefined;
@@ -49,6 +51,7 @@ function makeFakeSession(isStreaming: boolean): FakeSession {
 		serializeCompaction: (fn) => fn(),
 		isStreaming,
 		compactionResumePending: false,
+		lastCompaction: undefined,
 		sendCustomMessage: vi.fn().mockResolvedValue(undefined),
 		findCompactionBlocker: () => undefined,
 		applyCompactionTailMicroCompact: () => {},
@@ -192,6 +195,64 @@ describe("AgentSession.compact() mid-run resume", () => {
 
 		await assert.rejects(callCompact(fake), /boom/);
 		expect(clear).not.toHaveBeenCalled();
+	});
+
+	it("answers a duplicate compact() inside the resume-pending window with the landed result", async () => {
+		// roam-desktop 01a28846: a second caller re-fired compaction from a
+		// pre-compaction estimate right after the first one landed (93660 tokens
+		// against the 52733 the fresh branch measures). Nothing was produced in
+		// between — the resumed run had not started — so summarizing again only
+		// re-summarizes the summary and keeps the aborted stub as the tail.
+		const compactSpy = vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
+		const fake = makeFakeSession(false);
+		fake.compactionResumePending = true;
+		fake.lastCompaction = COMPACTION_RESULT;
+
+		const result = await callCompact(fake);
+
+		assert.equal(result, COMPACTION_RESULT);
+		expect(compactSpy).not.toHaveBeenCalled();
+		expect(fake.sendCustomMessage).not.toHaveBeenCalled();
+	});
+
+	it("still compacts a request that arrives after the resumed run started", async () => {
+		const compactSpy = vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
+		const fake = makeFakeSession(false);
+		// agent_start cleared the window: the run is live and new messages exist.
+		fake.compactionResumePending = false;
+		fake.lastCompaction = undefined;
+
+		await callCompact(fake);
+
+		expect(compactSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not dedupe a request while the resumed run is already streaming", async () => {
+		// The window is "compacted, resumed run not started yet". Once it streams
+		// there may be new output, so the request goes through the pre-flight
+		// like any other — a shrinking no-op still rejects instead of silently
+		// answering with an older result.
+		const compactSpy = vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
+		const fake = makeFakeSession(true);
+		fake.compactionResumePending = true;
+		fake.lastCompaction = COMPACTION_RESULT;
+		fake.findCompactionBlocker = () => "Nothing to compact (session too small)";
+
+		await assert.rejects(callCompact(fake), /Nothing to compact/);
+		expect(compactSpy).not.toHaveBeenCalled();
+	});
+
+	it("retries a compaction that failed inside the resume-pending window", async () => {
+		// A failed compaction leaves the resume pending but arms nothing: the
+		// session was not shrunk, so a retry must reach upstream.
+		const compactSpy = vi.spyOn(UpstreamAgentSession.prototype, "compact").mockResolvedValue(COMPACTION_RESULT);
+		const fake = makeFakeSession(false);
+		fake.compactionResumePending = true;
+		fake.lastCompaction = undefined;
+
+		await callCompact(fake);
+
+		expect(compactSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it("runs the whole operation inside the serialization queue", async () => {
