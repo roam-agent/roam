@@ -71,23 +71,34 @@ function timestampOf(messages: AgentMessage[]): number {
 	return messages.reduce((max, m) => Math.max(max, m.timestamp), NOW);
 }
 
+interface CompactHooks {
+	onComplete?: (result: unknown) => void;
+	onError?: (error: Error) => void;
+}
+
 interface FakeCtx {
 	mode: string;
 	hasUI: boolean;
 	projection: ProjectedSessionEntry[];
 	usage: ContextUsage | undefined;
 	compactCalls: number;
+	compactHooks: CompactHooks[];
 	confirmCalls: { title: string; message: string }[];
 	confirmAnswer: boolean;
 }
 
-function fakeCtx(overrides: Partial<FakeCtx> = {}): { ctx: ExtensionContext; fake: FakeCtx } {
+function fakeCtx(overrides: Partial<FakeCtx> = {}): {
+	ctx: ExtensionContext;
+	fake: FakeCtx;
+	completeCompaction: () => void;
+} {
 	const fake: FakeCtx = {
 		mode: "tui",
 		hasUI: true,
 		projection: [],
 		usage: undefined,
 		compactCalls: 0,
+		compactHooks: [],
 		confirmCalls: [],
 		confirmAnswer: true,
 		...overrides,
@@ -104,8 +115,9 @@ function fakeCtx(overrides: Partial<FakeCtx> = {}): { ctx: ExtensionContext; fak
 			getBranch: () => fake.projection.map((p) => p.sourceEntry),
 		},
 		getContextUsage: () => fake.usage,
-		compact: () => {
+		compact: (options?: CompactHooks) => {
 			fake.compactCalls++;
+			fake.compactHooks.push(options ?? {});
 		},
 		ui: {
 			confirm: async (title: string, message: string) => {
@@ -114,7 +126,10 @@ function fakeCtx(overrides: Partial<FakeCtx> = {}): { ctx: ExtensionContext; fak
 			},
 		},
 	} as unknown as ExtensionContext;
-	return { ctx, fake };
+	const completeCompaction = (): void => {
+		fake.compactHooks.at(-1)?.onComplete?.({});
+	};
+	return { ctx, fake, completeCompaction };
 }
 
 type TurnEndResult = { entries?: { type: string; targetId: string; replacement: unknown }[] } | undefined;
@@ -135,7 +150,6 @@ function captureGuard() {
 	return {
 		turnEnd,
 		messageEnd,
-		agentStart: () => dispatch("agent_start"),
 		agentSettled: () => dispatch("agent_settled"),
 		sessionStart,
 	};
@@ -315,15 +329,15 @@ describe("message_end: per-message detection (thinking, tool use, response)", ()
 		assert.equal(fake.compactCalls, 1);
 	});
 
-	it("resets the run guard on agent_start and agent_settled", () => {
+	it("resets the run guard when the compaction completes and on agent_settled", () => {
 		process.env.PI_MAX_ACTIVE_MESSAGES = "3";
 		const projection = [
 			entry("e1", [userMessage("one")]),
 			entry("e2", [userMessage("two")]),
 			entry("e3", [userMessage("three")]),
 		];
-		const { ctx, fake } = fakeCtx({ projection });
-		const { messageEnd, agentStart, agentSettled } = captureGuard();
+		const { ctx, fake, completeCompaction } = fakeCtx({ projection });
+		const { messageEnd, agentSettled } = captureGuard();
 
 		messageEnd({ type: "message_end", message: toolResultMessage("fourth") } as never, ctx);
 		assert.equal(fake.compactCalls, 1);
@@ -331,12 +345,19 @@ describe("message_end: per-message detection (thinking, tool use, response)", ()
 		messageEnd({ type: "message_end", message: toolResultMessage("fifth") } as never, ctx);
 		assert.equal(fake.compactCalls, 1);
 
-		agentStart();
+		// The aborted run settles before the compaction lands: the guard stays up.
+		agentSettled();
 		messageEnd({ type: "message_end", message: toolResultMessage("sixth") } as never, ctx);
+		assert.equal(fake.compactCalls, 1);
+
+		// Completion resets the run scope so the next crossing fires again.
+		completeCompaction();
+		messageEnd({ type: "message_end", message: toolResultMessage("seventh") } as never, ctx);
 		assert.equal(fake.compactCalls, 2);
 
+		completeCompaction();
 		agentSettled();
-		messageEnd({ type: "message_end", message: toolResultMessage("seventh") } as never, ctx);
+		messageEnd({ type: "message_end", message: toolResultMessage("eighth") } as never, ctx);
 		assert.equal(fake.compactCalls, 3);
 	});
 
@@ -418,11 +439,11 @@ describe("message_end: per-message detection (thinking, tool use, response)", ()
 		assert.deepEqual(result?.entries, [{ type: "context_edit", targetId: "old", replacement: null }]);
 	});
 
-	it("threshold trigger fires only once per run and resets on agent_start and agent_settled", () => {
+	it("threshold trigger fires only once per run until the compaction completes", () => {
 		const big = "x".repeat(8000); // ~2000 tokens, over the 1918 threshold
 		const projection = [entry("old", [userMessage(big, NOW - 60_000)])];
-		const { ctx, fake } = fakeCtx({ projection });
-		const { messageEnd, agentStart, agentSettled } = captureGuard();
+		const { ctx, fake, completeCompaction } = fakeCtx({ projection });
+		const { messageEnd, agentSettled } = captureGuard();
 
 		messageEnd({ type: "message_end", message: toolResultMessage("first") } as never, ctx);
 		assert.equal(fake.compactCalls, 1);
@@ -431,12 +452,17 @@ describe("message_end: per-message detection (thinking, tool use, response)", ()
 		messageEnd({ type: "message_end", message: toolResultMessage("second") } as never, ctx);
 		assert.equal(fake.compactCalls, 1);
 
-		agentStart();
+		agentSettled();
 		messageEnd({ type: "message_end", message: toolResultMessage("third") } as never, ctx);
+		assert.equal(fake.compactCalls, 1);
+
+		completeCompaction();
+		messageEnd({ type: "message_end", message: toolResultMessage("fourth") } as never, ctx);
 		assert.equal(fake.compactCalls, 2);
 
+		completeCompaction();
 		agentSettled();
-		messageEnd({ type: "message_end", message: toolResultMessage("fourth") } as never, ctx);
+		messageEnd({ type: "message_end", message: toolResultMessage("fifth") } as never, ctx);
 		assert.equal(fake.compactCalls, 3);
 	});
 

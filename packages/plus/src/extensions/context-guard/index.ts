@@ -37,7 +37,7 @@
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ExtensionAPI } from "../../../../coding-agent/src/core/extensions/types.ts";
+import type { ExtensionAPI, ExtensionContext } from "../../../../coding-agent/src/core/extensions/types.ts";
 import {
 	type DetectionModel,
 	getAutoCompactThreshold,
@@ -92,14 +92,36 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 	//   branch), so a per-message crossing is never lost between boundaries.
 	let forceCompactionFired = false;
 	let thresholdCrossedMidRun = false;
+	// True between a ctx.compact() call and its completion (or failure): the
+	// run it aborted settles first (agent_settled), then the compaction lands.
+	let compactionRequested = false;
 
 	const resetRunState = (): void => {
 		forceCompactionFired = false;
 		thresholdCrossedMidRun = false;
 	};
 
-	pi.on("agent_start", () => resetRunState());
-	pi.on("agent_settled", () => resetRunState());
+	// Ask for compaction; flags stay up until this request settles. The run
+	// this aborts settles before the compaction lands, so resetting on that
+	// agent_settled (or on the resumed run's start) let the just-compacted
+	// projection re-fire from the pre-compaction estimate — the repeated
+	// back-to-back compaction loop.
+	const requestCompaction = (ctx: ExtensionContext): void => {
+		compactionRequested = true;
+		ctx.compact({
+			onComplete: () => {
+				compactionRequested = false;
+				resetRunState();
+			},
+			onError: () => {
+				compactionRequested = false;
+			},
+		});
+	};
+
+	pi.on("agent_settled", () => {
+		if (!compactionRequested) resetRunState();
+	});
 
 	// Detect and refresh token usage after each thinking/response, tool
 	// execution, and user/custom message — every message_end, not only the turn
@@ -108,6 +130,15 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 	// into the projection explicitly.
 	pi.on("message_end", (event, ctx) => {
 		if (isCompactDisabled()) return;
+		// An aborted or failed response is not new context: a compaction that
+		// aborted the run (or a stale run being cancelled) must not re-trigger
+		// itself from the stub message it left behind.
+		if (
+			event.message.role === "assistant" &&
+			(event.message.stopReason === "aborted" || event.message.stopReason === "error")
+		) {
+			return;
+		}
 
 		const projection = ctx.sessionManager.buildSessionProjection();
 		const messages: readonly AgentMessage[] = [...projection.messages, event.message];
@@ -117,7 +148,7 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 		const limit = getMaxActiveMessagesLimit();
 		if (!forceCompactionFired && limit !== undefined && isOverActiveMessageLimit(messages, limit)) {
 			forceCompactionFired = true;
-			ctx.compact();
+			requestCompaction(ctx);
 			return;
 		}
 
@@ -134,7 +165,7 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 		if (exceedsAutoCompactThreshold(messages, model)) {
 			thresholdCrossedMidRun = true;
 			forceCompactionFired = true;
-			ctx.compact();
+			requestCompaction(ctx);
 		}
 	});
 
@@ -153,7 +184,8 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 		// already fired it for this run).
 		const limit = getMaxActiveMessagesLimit();
 		if (!forceCompactionFired && limit !== undefined && isOverActiveMessageLimit(projection.messages, limit)) {
-			ctx.compact();
+			forceCompactionFired = true;
+			requestCompaction(ctx);
 			return;
 		}
 
@@ -200,7 +232,7 @@ export function registerContextGuard(pi: ExtensionAPI): void {
 			// rest of startup, including the subscription — always drain first)
 			// so the "Compacting context..." indicator actually shows.
 			setTimeout(() => {
-				ctx.compact();
+				requestCompaction(ctx);
 			}, 0);
 		}
 	});

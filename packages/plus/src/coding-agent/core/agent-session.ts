@@ -76,6 +76,7 @@ import {
 } from "../../../../coding-agent/src/core/agent-session.ts";
 import { type CompactionResult, prepareCompaction } from "../../../../coding-agent/src/core/compaction/compaction.ts";
 import type { ContextUsage, InputSource, ToolDefinition } from "../../../../coding-agent/src/core/extensions/types.ts";
+import { getLatestCompactionEntry, type SessionEntry } from "../../../../coding-agent/src/core/session-manager.ts";
 import type { SlashCommandInfo } from "../../../../coding-agent/src/core/slash-commands.ts";
 import type { SourceInfo } from "../../../../coding-agent/src/core/source-info.ts";
 import { getShellConfig } from "../../../../coding-agent/src/utils/shell.ts";
@@ -204,6 +205,18 @@ export class AgentSession extends UpstreamAgentSession {
 	// this result instead of summarizing the summary (see the compact()
 	// override). Undefined after a failed compaction, so a retry still runs.
 	private lastCompaction: CompactionResult | undefined;
+
+	// Set synchronously when compact() accepts a request and cleared when its
+	// promise settles. Upstream's turn-boundary auto-compaction
+	// (_compactBeforeNextAssistantResponse -> _exceedsCompactionThreshold, also
+	// reached from the virtual-model route) re-checks the threshold right after
+	// an extension's message_end ran; without this gate it started its own
+	// summary while super.compact() was still aborting the run and waiting for
+	// idle, so TWO compactions landed back-to-back: the winner at the real
+	// crossing and the loser minutes later on the already shrunk branch
+	// (production: session 01a296d5, tokensBefore 98032 then 48169, 36s apart).
+	// The gate is read by the patched _exceedsCompactionThreshold below.
+	compactionRequested = false;
 
 	// In-flight tool calls for the detach-on-steer decision, fed by session
 	// events (see in-flight-tools.ts).
@@ -476,6 +489,7 @@ export class AgentSession extends UpstreamAgentSession {
 			});
 			return Promise.resolve(this.lastCompaction);
 		}
+		this.compactionRequested = true;
 		const promise = this.serializeCompaction(async () => {
 			// Capture before super.compact(): the manual path aborts the
 			// in-flight run, so isStreaming is false long before the result
@@ -547,6 +561,7 @@ export class AgentSession extends UpstreamAgentSession {
 		void promise
 			.catch(() => {})
 			.finally(() => {
+				this.compactionRequested = false;
 				if (this.compactionInFlight === promise) this.compactionInFlight = undefined;
 			});
 		return promise;
@@ -565,6 +580,7 @@ export class AgentSession extends UpstreamAgentSession {
 		if (!model) return undefined; // let the idle/no-run upstream path report it
 		const settings = this.settingsManager.getCompactionSettings(model);
 		const pathEntries = this.sessionManager.getBranch();
+		if (!hasNewWorkSinceLastCompaction(pathEntries)) return "Already compacted";
 		if (prepareCompaction(pathEntries, settings)) return undefined;
 		const lastEntry = pathEntries[pathEntries.length - 1];
 		if (lastEntry?.type === "compaction") return "Already compacted";
@@ -589,3 +605,58 @@ export class AgentSession extends UpstreamAgentSession {
 		return writeSessionSummary(this.sessionManager, outputPath);
 	}
 }
+
+/**
+ * True when the branch holds at least one completed piece of work after its
+ * latest compaction boundary. Right after a compaction only the aborted
+ * assistant stub (and custom bookkeeping messages) sit past the boundary, so a
+ * compaction requested or checked there can only summarize the freshly written
+ * summary. Production loop: two compactions landed 36 s apart — the first at
+ * tokensBefore 98032, the second at 48169 (below the 88857 threshold), i.e. a
+ * check that still measured the pre-compaction usage anchor triggered it.
+ */
+function hasNewWorkSinceLastCompaction(branch: readonly SessionEntry[]): boolean {
+	const boundary = getLatestCompactionEntry([...branch]);
+	if (!boundary) return true;
+	return branch.slice(branch.indexOf(boundary) + 1).some((entry) => {
+		if (entry.type !== "message") return false;
+		const message = entry.message;
+		if (message.role !== "assistant") return true;
+		return message.stopReason !== "aborted" && message.stopReason !== "error";
+	});
+}
+
+// Upstream auto-compacts at the turn boundary (_compactBeforeNextAssistantResponse)
+// and for a routed virtual model (inside prepareRequest), both through this
+// TS-private method. Gate it while a plus compact() request is pending: that
+// request aborts the run and summarizes once idle, so an upstream check here
+// would race it and land a second compaction on the shrunk branch. Also gate
+// it until new work exists past the latest compaction boundary — see
+// hasNewWorkSinceLastCompaction.
+const sessionPrototype = AgentSession.prototype as unknown as {
+	compactionRequested: boolean;
+	_exceedsCompactionThreshold(this: AgentSession, model: unknown, projection: unknown): boolean;
+	_checkCompaction(this: AgentSession, assistantMessage: unknown, skipAbortedCheck?: boolean): Promise<void>;
+};
+const upstreamExceedsCompactionThreshold = sessionPrototype._exceedsCompactionThreshold;
+
+sessionPrototype._exceedsCompactionThreshold = function (this: AgentSession, model, projection): boolean {
+	if (this.compactionRequested) return false;
+	if (!hasNewWorkSinceLastCompaction(this.sessionManager.getBranch())) return false;
+	return upstreamExceedsCompactionThreshold.call(this, model, projection);
+};
+
+// The per-run check (_checkCompaction) decides the threshold case from
+// buildSessionContext() messages with the un-redirected estimator inside the
+// bundled SDK, where a retained pre-compaction assistant message's usage is
+// still the latest anchor: right after a compaction it reads the old ~98k
+// usage against a branch that really holds ~48k, and fires a second
+// compaction (production: tokensBefore 98032 then 48169, 36s apart, zero user
+// turns between them). Gate it on the same branch-state rule as above; the
+// aborted stub a compaction leaves behind is not new work.
+const upstreamCheckCompaction = sessionPrototype._checkCompaction;
+
+sessionPrototype._checkCompaction = function (this: AgentSession, assistantMessage, skipAbortedCheck): Promise<void> {
+	if (!hasNewWorkSinceLastCompaction(this.sessionManager.getBranch())) return Promise.resolve();
+	return upstreamCheckCompaction.call(this, assistantMessage, skipAbortedCheck);
+};

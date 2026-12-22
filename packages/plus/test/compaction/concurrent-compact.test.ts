@@ -37,10 +37,11 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import {
 	type FauxResponseStep,
 	fauxAssistantMessage,
+	fauxToolCall,
 	registerFauxProvider,
 	streamSimple,
 } from "@earendil-works/pi-ai/compat";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../../../coding-agent/src/core/auth-storage.ts";
 import type { ExtensionRunner } from "../../../coding-agent/src/core/extensions/index.ts";
 import { convertToLlm } from "../../../coding-agent/src/core/messages.ts";
@@ -350,6 +351,86 @@ describe("concurrent manual compaction", () => {
 			// which the desktop renders as a failure notice. Post-fix: nothing.
 			expect(events.filter((event) => event.type === "compaction_start").length).toBe(0);
 			expect(compactionEnds(events).length).toBe(0);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("a threshold compaction requested from a message_end is not doubled by upstream's turn-boundary check", async () => {
+		// Production bug (session 01a296d5): context-guard's mid-run ctx.compact()
+		// raced upstream's turn-boundary _compactBeforeNextAssistantResponse; both
+		// summarized, so two compactions landed 36s apart (tokensBefore 98032 then
+		// 48169). PI_AUTOCOMPACT_PCT_OVERRIDE=1 puts the threshold at 1% of the
+		// effective window (~1110 tokens) so the 40KB tool result crosses it.
+		vi.stubEnv("PI_AUTOCOMPACT_PCT_OVERRIDE", "1");
+		const extension: InlineExtension = (pi) => {
+			let fired = false;
+			pi.on("message_end", (event, ctx) => {
+				if (fired || event.message.role !== "toolResult") return;
+				fired = true;
+				ctx.compact({ onError: () => {} });
+			});
+			pi.on("session_before_compact", async (event) => ({
+				compaction: {
+					summary: "summary from extension",
+					firstKeptEntryId: event.preparation.firstKeptEntryId,
+					tokensBefore: event.preparation.tokensBefore,
+				},
+			}));
+		};
+		const { session, sessionManager, events, cleanup } = await createPlusHarness({
+			extension,
+			responses: [
+				fauxAssistantMessage([fauxToolCall("bash", { command: "head -c 40000 /dev/zero | tr '\\0' 'x'" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("answer after compaction"),
+				fauxAssistantMessage(RESUME_TEXT),
+			],
+		});
+		try {
+			await session.prompt("do the task");
+			await session.waitForIdle();
+
+			expect(compactionEnds(events).length).toBe(1);
+			const compactions = sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+			expect(compactions.length).toBe(1);
+		} finally {
+			cleanup();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("the per-run compaction check does not re-fire on the aborted stub after a compaction", async () => {
+		// The resumed run's _prepareRun checks the last assistant message before
+		// prompting; after a compaction the only assistant past the boundary is
+		// the aborted stub, whose usage is zero (or, for a retained message, the
+		// pre-compaction anchor). No new work exists, so no compaction may start.
+		const { session, sessionManager, events, cleanup } = await createPlusHarness({
+			extension: holdExtension(0),
+			responses: [fauxAssistantMessage("unused")],
+		});
+		try {
+			await session.compact();
+			const startsAfterCompact = events.filter((event) => event.type === "compaction_start").length;
+			const stub = {
+				...fauxAssistantMessage("partial work", { stopReason: "aborted" }),
+				timestamp: Date.now(),
+			};
+			sessionManager.appendMessage(stub);
+
+			const checkCompaction = (
+				session as unknown as {
+					_checkCompaction(message: AgentMessage, skipAbortedCheck: boolean): Promise<void>;
+				}
+			)._checkCompaction.bind(session);
+			await checkCompaction(stub, false);
+			await session.waitForIdle();
+
+			expect(events.filter((event) => event.type === "compaction_start").length).toBe(startsAfterCompact);
+			expect(sessionManager.getEntries().filter((entry) => entry.type === "compaction").length).toBe(1);
+			// A compaction request in the same state is refused outright.
+			await expect(session.compact()).rejects.toThrow(/Already compacted|Nothing to compact/);
 		} finally {
 			cleanup();
 		}
