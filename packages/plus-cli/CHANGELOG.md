@@ -92,4 +92,5 @@
 
 ### Removed
 
+- The deprecated `roam run` command. `roam --as <name>` (one-off launch under a profile) and plain `roam` (default profile, if set) replace it; hub dispatch is now management-only (`profile`, `use`, `unuse`).
 - The context floor row in `/settings` (`src/coding-agent/ui/settings-selector.ts`): the room kept free for a summary is a fixed 13000 tokens now (`AUTOCOMPACT_FLOOR_BUFFER_TOKENS` in `packages/plus/src/context/detection.ts`), so the pane lists only the auto-compact threshold and the context window cap, and the row values/ordering are unchanged for the remaining two (regression: `test/ui/settings-selector.test.ts`).
