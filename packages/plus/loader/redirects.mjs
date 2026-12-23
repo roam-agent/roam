@@ -28,6 +28,11 @@ export const REDIRECTS = new Map([
 	// that echo the listed source back from another cwd (pi-plus-desktop) could
 	// not remove or update them. The wrapper widens the matching; see its header.
 	["packages/coding-agent/src/core/package-manager.ts", "packages/plus/src/coding-agent/core/package-manager.ts"],
+	// Hub profiles run on the shared agent dir: a loader constructed directly
+	// with a profile agent dir still resolves/lists skills, prompts, themes and
+	// packages from the shared base dir and builds its settings manager layered
+	// against the profile. See packages/plus/src/coding-agent/core/resource-loader.ts.
+	["packages/coding-agent/src/core/resource-loader.ts", "packages/plus/src/coding-agent/core/resource-loader.ts"],
 	// Provider request timeouts: the socket must not cap a request at the
 	// between-bytes idle timeout (undici's headersTimeout is a first-byte budget),
 	// and the dispatcher is armed from SettingsManager.create so embedded hosts
