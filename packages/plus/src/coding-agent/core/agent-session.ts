@@ -42,6 +42,12 @@
  *   the session-executable slash-command set for embedding hosts, exposed on
  *   this subclass so the SDK bundle's redirects hand hosts the same class
  *   upstream factories use (see the getSlashCommands doc below)
+ * - AgentSession.prompt -> prompts submitted while a compaction (or branch
+ *   summary) is in flight are queued and re-dispatched when it settles,
+ *   instead of being rejected by upstream's "Cannot submit a prompt while
+ *   compaction is in progress" guard (extension commands still execute
+ *   immediately). The TUI keeps its own compaction queue; SDK hosts
+ *   (roam-desktop, RPC) previously lost the message to that rejection.
  * - AgentSession.steer -> roam steering, non-blocking (see
  *   plus/src/coding-agent/core/in-flight-tools.ts and background-tasks.ts):
  *   a slash command naming a registered extension command is deferred to the
@@ -123,6 +129,14 @@ export function applyWindowsShellFallback(config: AgentSessionConfig): AgentSess
 			initialActiveToolNames: active,
 		};
 	}
+}
+
+/** A prompt parked while a compaction is in flight, with its caller's settle hooks. */
+interface DeferredCompactionPrompt {
+	text: string;
+	options?: PromptOptions;
+	resolve: () => void;
+	reject: (error: unknown) => void;
 }
 
 /** The upstream privates getSlashCommands and the skill tool read through a structural cast. */
@@ -237,6 +251,16 @@ export class AgentSession extends UpstreamAgentSession {
 	// boundary instead of throwing mid-run.
 	private deferredSteerCommands: string[] = [];
 
+	// Prompts submitted while a compaction (or branch summary) is in flight.
+	// Upstream prompt() throws for that window before any queueing and the
+	// TUI's compaction queue lives in interactive-mode, so SDK hosts
+	// (roam-desktop, RPC) lost the message; the prompt is parked here and
+	// re-dispatched once the compaction settles (see the prompt() override).
+	private deferredCompactionPrompts: DeferredCompactionPrompt[] = [];
+
+	// Active drain of deferredCompactionPrompts; one drain at a time, FIFO.
+	private deferredCompactionDrain: Promise<void> | undefined;
+
 	constructor(config: AgentSessionConfig) {
 		const taskRegistry = new BackgroundTaskRegistry();
 		const skillCatalog = new SkillCatalog();
@@ -296,6 +320,29 @@ export class AgentSession extends UpstreamAgentSession {
 	}
 
 	override async prompt(text: string, options?: PromptOptions): Promise<void> {
+		// Extension commands execute immediately, even during a run or a
+		// compaction: upstream runs them before its compaction guard, and the
+		// TUI lets them through during compaction as well.
+		if ((options?.expandPromptTemplates ?? true) && text.startsWith("/") && this.findExtensionCommand(text)) {
+			await super.prompt(text, options);
+			return;
+		}
+		// Park a prompt submitted while a compaction (or branch summary) is in
+		// flight instead of letting upstream's guard reject it. The call settles
+		// with the re-dispatched prompt's fate after the compaction: queued into
+		// the resumed run, or the starting prompt when the session is idle.
+		if (this.shouldDeferPrompt()) {
+			await new Promise<void>((resolve, reject) => {
+				this.deferredCompactionPrompts.push({ text, options, resolve, reject });
+				void this.drainDeferredCompactionPrompts();
+			});
+			return;
+		}
+		await this.dispatchPrompt(text, options);
+	}
+
+	/** Upstream's prompt path without the extension-command and compaction-deferral branches. */
+	private async dispatchPrompt(text: string, options?: PromptOptions): Promise<void> {
 		// Steer-mode prompts while streaming route through steer() so both entry
 		// points share the detach-on-steer decision (see in-flight-tools.ts).
 		if (options?.streamingBehavior === "steer" && this.isStreaming && !text.startsWith("/")) {
@@ -303,6 +350,116 @@ export class AgentSession extends UpstreamAgentSession {
 			return;
 		}
 		await super.prompt(text, options);
+	}
+
+	/**
+	 * True while upstream's prompt() would reject with "Cannot submit a prompt
+	 * while compaction is in progress": manual compaction (upstream's controller
+	 * or the plus wrapper's serialized compaction window) and branch summary.
+	 * Auto-compaction during a live run is deliberately NOT included — the run
+	 * is streaming and upstream queues the prompt into it.
+	 */
+	private isCompactionBlockingPrompt(): boolean {
+		const internals = this as unknown as {
+			_compactionAbortController?: AbortController;
+			_branchSummaryAbortController?: AbortController;
+		};
+		return (
+			this.compactionInFlight !== undefined ||
+			internals._compactionAbortController !== undefined ||
+			internals._branchSummaryAbortController !== undefined
+		);
+	}
+
+	/** Whether prompt() should park the input: a blocking compaction, or a drain already in progress. */
+	private shouldDeferPrompt(): boolean {
+		return (
+			this.isCompactionBlockingPrompt() ||
+			this.deferredCompactionDrain !== undefined ||
+			this.deferredCompactionPrompts.length > 0
+		);
+	}
+
+	/** Waits until no compaction or branch summary blocks prompt submission. */
+	private async waitForCompactionIdle(): Promise<void> {
+		while (this.isCompactionBlockingPrompt()) {
+			const inFlight = this.compactionInFlight;
+			if (inFlight) {
+				// The parked prompt is delivered whichever way the compaction ends;
+				// the compaction's own rejection belongs to its caller.
+				await inFlight.catch(() => undefined);
+				continue;
+			}
+			await this.waitForIdle();
+		}
+	}
+
+	/** Re-dispatches parked prompts in submission order once compaction settles. */
+	private drainDeferredCompactionPrompts(): Promise<void> {
+		if (!this.deferredCompactionDrain) {
+			this.deferredCompactionDrain = (async () => {
+				try {
+					while (this.deferredCompactionPrompts.length > 0) {
+						await this.waitForCompactionIdle();
+						const entry = this.deferredCompactionPrompts.shift();
+						if (entry) await this.deliverDeferredPrompt(entry);
+					}
+				} finally {
+					this.deferredCompactionDrain = undefined;
+				}
+			})();
+		}
+		return this.deferredCompactionDrain;
+	}
+
+	/**
+	 * Submits one parked prompt and resolves once it is accepted (started,
+	 * queued or handled), so the next parked prompt follows immediately and
+	 * queues into the run this one started instead of waiting behind its end.
+	 * The caller's promise settles with the prompt's own outcome.
+	 */
+	private async deliverDeferredPrompt(entry: DeferredCompactionPrompt): Promise<void> {
+		// Upstream requires a streamingBehavior while streaming. A prompt
+		// submitted while the session looked idle (compacting) names none, and
+		// after a mid-run compaction the resumed run is streaming — queue it as
+		// a follow-up instead of failing the re-dispatch.
+		const baseOptions: PromptOptions =
+			entry.options?.streamingBehavior === undefined
+				? { ...entry.options, streamingBehavior: "followUp" }
+				: { ...entry.options };
+		for (;;) {
+			await this.waitForCompactionIdle();
+			let accepted!: () => void;
+			const acceptedPromise = new Promise<void>((resolve) => {
+				accepted = resolve;
+			});
+			let retry = false;
+			const options: PromptOptions = {
+				...baseOptions,
+				preflightResult: (disposition) => {
+					entry.options?.preflightResult?.(disposition);
+					accepted();
+				},
+			};
+			this.dispatchPrompt(entry.text, options).then(
+				() => {
+					entry.resolve();
+					accepted();
+				},
+				(error: unknown) => {
+					// A compaction that started between the idle wait and the
+					// dispatch re-parked the session; wait it out and retry.
+					if (error instanceof Error && /compaction is in progress/i.test(error.message)) {
+						retry = true;
+					} else {
+						entry.reject(error);
+					}
+					accepted();
+				},
+			);
+			await acceptedPromise;
+			if (!retry) return;
+		}
 	}
 
 	/**
