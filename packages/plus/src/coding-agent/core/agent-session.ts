@@ -63,6 +63,11 @@
  * - AgentSession.exportToRoam / exportSummaryMarkdown -> roam additions (no
  *   upstream equivalent): the shareable `.roam` archive `roam import` restores,
  *   and its readable half as plain markdown (see ./session-share.ts).
+ * - AgentSession.rewind / getRewindTargets / getRewindDiffStats -> roam
+ *   additions (no upstream equivalent): Claude Code-style rewind. Rewinds the
+ *   conversation to a user message (same tree navigation as /tree, optional
+ *   branch summary) and restores files touched by edit/write tools to their
+ *   state at that message from transcript checkpoint snapshots (see ./rewind.ts).
  * - AgentSession constructor -> every tool is watched for hangs
  *   (tools/watched-tool.ts, hang-watchdog.ts): no tool has a default timeout,
  *   so a call still blocking the turn after 10 minutes is detached — the tool
@@ -82,7 +87,11 @@ import {
 } from "../../../../coding-agent/src/core/agent-session.ts";
 import { type CompactionResult, prepareCompaction } from "../../../../coding-agent/src/core/compaction/compaction.ts";
 import type { ContextUsage, InputSource, ToolDefinition } from "../../../../coding-agent/src/core/extensions/types.ts";
-import { getLatestCompactionEntry, type SessionEntry } from "../../../../coding-agent/src/core/session-manager.ts";
+import {
+	type BranchSummaryEntry,
+	getLatestCompactionEntry,
+	type SessionEntry,
+} from "../../../../coding-agent/src/core/session-manager.ts";
 import type { SlashCommandInfo } from "../../../../coding-agent/src/core/slash-commands.ts";
 import type { SourceInfo } from "../../../../coding-agent/src/core/source-info.ts";
 import { getShellConfig } from "../../../../coding-agent/src/utils/shell.ts";
@@ -94,6 +103,14 @@ import { getContextUsagePlus } from "../../context/usage.ts";
 import { BackgroundTaskRegistry } from "./background-tasks.ts";
 import { ToolHangWatchdog } from "./hang-watchdog.ts";
 import { InFlightToolTracker } from "./in-flight-tools.ts";
+import {
+	computeRewindDiffStats,
+	listRewindTargets,
+	type RewindDiffStats,
+	type RewindRestoreResult,
+	type RewindTargetInfo,
+	restoreRewindSnapshot,
+} from "./rewind.ts";
 import { writeSessionArchive, writeSessionSummary } from "./session-share.ts";
 import { createDetachableBashToolDefinition } from "./tools/detachable-bash.ts";
 import { createSkillToolDefinition, type LoadableSkill, SkillCatalog } from "./tools/skill.ts";
@@ -761,7 +778,78 @@ export class AgentSession extends UpstreamAgentSession {
 	exportSummaryMarkdown(outputPath: string): string {
 		return writeSessionSummary(this.sessionManager, outputPath);
 	}
+
+	/**
+	 * User messages on the active branch that rewind can target, with whether a
+	 * file checkpoint exists for each (Claude Code-style message picker data).
+	 */
+	getRewindTargets(): RewindTargetInfo[] {
+		return listRewindTargets(this.sessionManager.getBranch(), this.sessionManager.getEntries());
+	}
+
+	/**
+	 * Diff stats for restoring files to `targetId`'s checkpoint (what the code
+	 * restore would change on disk right now), or undefined when there is none.
+	 */
+	getRewindDiffStats(targetId: string): Promise<RewindDiffStats | undefined> {
+		return computeRewindDiffStats(this.sessionManager.getEntries(), targetId);
+	}
+
+	/**
+	 * Rewind the session to a user message: move the conversation leaf to just
+	 * before it (optionally summarizing the abandoned branch), then restore every
+	 * checkpoint-tracked file to its state at that message. Code restore can be
+	 * skipped with `restoreCode: false`; a cancelled/aborted navigation (summary
+	 * refused or aborted) restores nothing.
+	 */
+	async rewind(
+		targetId: string,
+		options: {
+			restoreConversation?: boolean;
+			restoreCode?: boolean;
+			summarize?: boolean;
+			customInstructions?: string;
+			replaceInstructions?: boolean;
+			label?: string;
+		} = {},
+	): Promise<{
+		editorText?: string;
+		cancelled: boolean;
+		aborted?: boolean;
+		summaryEntry?: BranchSummaryEntry;
+		restoreResult?: RewindRestoreResult;
+	}> {
+		const targetEntry = this.sessionManager.getEntry(targetId);
+		if (!targetEntry || targetEntry.type !== "message" || targetEntry.message.role !== "user") {
+			throw new Error(`Rewind target ${targetId} is not a user message`);
+		}
+		if (!this.sessionManager.getBranch().some((entry) => entry.id === targetId)) {
+			throw new Error("Rewind target is not on the current branch");
+		}
+		let navigation: {
+			editorText?: string;
+			cancelled: boolean;
+			aborted?: boolean;
+			summaryEntry?: BranchSummaryEntry;
+		} = {
+			cancelled: false,
+		};
+		if (options.restoreConversation !== false) {
+			navigation = await this.navigateTree(targetId, {
+				summarize: options.summarize,
+				customInstructions: options.customInstructions,
+				replaceInstructions: options.replaceInstructions,
+				label: options.label,
+			});
+			if (navigation.cancelled) return navigation;
+		}
+		if (options.restoreCode === false) return navigation;
+		const restoreResult = await restoreRewindSnapshot(() => this.sessionManager.getEntries(), targetId);
+		return { ...navigation, restoreResult };
+	}
 }
+
+export type { RewindDiffStats, RewindFileStats, RewindRestoreResult, RewindTargetInfo } from "./rewind.ts";
 
 /**
  * True when the branch holds at least one completed piece of work after its

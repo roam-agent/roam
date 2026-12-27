@@ -93,12 +93,65 @@ declare module "@earendil-works/pi-coding-agent" {
 // (Override Policy: upstream stays pristine), so the contract adds them here:
 // instance-side via interface merging, static-side via a shadowing class
 // declaration (an explicit export shadows the star re-export above).
+export interface RewindBackupRef {
+	backup: string | null;
+	mode?: number;
+}
+
+export interface RewindFileStats {
+	filePath: string;
+	insertions: number;
+	deletions: number;
+	willCreate: boolean;
+	willDelete: boolean;
+}
+
+export interface RewindDiffStats {
+	files: RewindFileStats[];
+	insertions: number;
+	deletions: number;
+}
+
+export interface RewindTargetInfo {
+	entryId: string;
+	text: string;
+	hasCheckpoint: boolean;
+}
+
+export interface RewindRestoreResult {
+	snapshotFound: boolean;
+	filesChanged: string[];
+}
+
+export interface RewindOptions {
+	restoreConversation?: boolean;
+	restoreCode?: boolean;
+	summarize?: boolean;
+	customInstructions?: string;
+	replaceInstructions?: boolean;
+	label?: string;
+}
+
+export interface RewindResult {
+	editorText?: string;
+	cancelled: boolean;
+	aborted?: boolean;
+	summaryEntry?: unknown;
+	restoreResult?: RewindRestoreResult;
+}
+
 declare module "@earendil-works/pi-coding-agent" {
 	interface AgentSession {
 		/** Slash commands invokable through prompt(): extension commands, prompt
 		 *  templates, and `skill:<name>` entries — the TUI autocomplete set minus
 		 *  interactive-mode-only builtins (roam overlay). */
 		getSlashCommands(): SlashCommandInfo[];
+		/** User messages on the active branch with whether a rewinder checkpoint exists (roam overlay). */
+		getRewindTargets(): RewindTargetInfo[];
+		/** Preview of file changes restoring the snapshot for a user message would make. */
+		getRewindDiffStats(targetId: string): Promise<RewindDiffStats | undefined>;
+		/** Rewind conversation and/or files to a user message (roam overlay). */
+		rewind(targetId: string, options?: RewindOptions): Promise<RewindResult>;
 	}
 }
 

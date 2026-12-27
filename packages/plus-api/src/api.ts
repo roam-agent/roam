@@ -104,6 +104,15 @@ import type {
 import type { PlanReviewDialogChoice } from "../../plus/src/extensions/plan/index.ts";
 export type { PlanReviewDialogChoice, PlanReviewDialogUI };
 export type {
+	RewindBackupRef,
+	RewindCheckpointData,
+	RewindDiffStats,
+	RewindFileStats,
+	RewindRestoreResult,
+	RewindSnapshot,
+	RewindTargetInfo,
+} from "../../plus/src/coding-agent/core/rewind.ts";
+export type {
 	AskQuestionAnswer,
 	AskQuestionDialogUI,
 	AskQuestionOption,
@@ -170,6 +179,7 @@ import {
 	registerMemory,
 	registerPlan,
 	registerRecap,
+	registerRewind,
 	registerSubagent,
 	registerTasks,
 	registerTextComment,
@@ -206,6 +216,7 @@ export function createPlusSdkExtensionFactories(agentDir?: string): InlineExtens
 		{ name: "roam-context-guard", factory: registerContextGuard, hidden: true },
 		{ name: "roam-diagram", factory: registerDiagram, hidden: true },
 		{ name: "roam-text-comment", factory: registerTextComment, hidden: true },
+		{ name: "roam-rewind", factory: registerRewind, hidden: true },
 		{ name: "roam-cd", factory: registerCd, hidden: true },
 		{ name: "roam-init", factory: registerInit, hidden: true },
 		{ name: "roam-web-search", factory: registerWebSearch, hidden: true },

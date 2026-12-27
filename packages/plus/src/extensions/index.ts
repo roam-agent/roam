@@ -24,6 +24,7 @@ export {
 	registerPlan,
 } from "./plan/index.ts";
 export { registerRecap } from "./recap/index.ts";
+export { registerRewind } from "./rewind/index.ts";
 export { registerSubagent } from "./subagent/index.ts";
 export { registerTasks } from "./tasks/index.ts";
 export { registerTextComment } from "./text-comment/index.ts";
