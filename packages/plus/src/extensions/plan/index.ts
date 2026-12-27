@@ -161,7 +161,31 @@ export function registerPlan(pi: ExtensionAPI): void {
 		link?.recordModeChange(mode);
 	}
 
+	/**
+	 * Reconcile plan state with the permission mode holder. The host (roam-desktop)
+	 * and /permissions / Shift+Tab switch modes by writing the holder directly;
+	 * without this, plan mode stayed latched in the prompt and tools until the
+	 * permissions gate's first tool_call sync — so a prompt sent after the user
+	 * picked bypass still carried the <plan_mode> section. Call before acting on
+	 * plan state (prompt build, input, /plan, tools, gate).
+	 */
+	function reconcileWithPermissionMode(ctx: ExtensionContext): void {
+		const mode = permissionHolder().mode;
+		const current = state();
+		if (mode === "plan") {
+			if (!current.enabled) current.enabled = true;
+			if (!current.planFilePath) current.planFilePath = planFilePathFor(sessionIdFor(ctx));
+			return;
+		}
+		if (current.enabled) {
+			current.enabled = false;
+			current.planFilePath = undefined;
+			prePlanPermissionMode = undefined;
+		}
+	}
+
 	function activate(ctx: ExtensionContext): void {
+		reconcileWithPermissionMode(ctx);
 		state().planFilePath = planFilePathFor(sessionIdFor(ctx));
 		state().enabled = true;
 		// Couple through the link: the switch lands in the same holder the
@@ -229,6 +253,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 		description:
 			"Toggle plan mode (no args), /plan <prompt> to plan a task, or /plan show | /plan edit the current plan",
 		handler: async (args, ctx) => {
+			reconcileWithPermissionMode(ctx);
 			const arg = args.trim();
 			if (arg === "") {
 				toggle(ctx);
@@ -272,6 +297,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 	// Natural-language toggle: a bare "enter plan mode" / "exit plan mode"
 	// prompt is consumed here (like /plan) instead of being sent to the model.
 	pi.on("input", async (event, ctx) => {
+		reconcileWithPermissionMode(ctx);
 		if (event.images && event.images.length > 0) return { action: "continue" };
 		const text = event.text.trim().toLowerCase();
 		if (text === "enter plan mode" || text === "exit plan mode") {
@@ -298,6 +324,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 		executionMode: "sequential",
 
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			reconcileWithPermissionMode(ctx);
 			if (state().enabled) {
 				return {
 					content: [
@@ -360,6 +387,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 		executionMode: "sequential",
 
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			reconcileWithPermissionMode(ctx);
 			const planFile = state().planFilePath;
 			if (!state().enabled || !planFile) {
 				throw new Error(
@@ -408,15 +436,19 @@ export function registerPlan(pi: ExtensionAPI): void {
 				};
 			}
 
-			// "Stay in plan mode" (or the dialog was dismissed).
+			// "Stay in plan mode" (or the dialog was dismissed). The user wants to
+			// review the plan on their own schedule: terminate the tool batch so the
+			// agent loop ends its turn and waits for the next prompt instead of
+			// refining the plan unprompted.
 			return {
 				content: [
 					{
 						type: "text",
-						text: "The user is not ready to approve. Remain in plan mode; continue researching or refining the plan file, then call ExitPlanMode again.",
+						text: "The user chose to stay in plan mode. Plan mode remains active and the plan was not approved; stop here and wait for the user's next instruction.",
 					},
 				],
 				details: undefined,
+				terminate: true,
 			};
 		},
 
@@ -432,11 +464,13 @@ export function registerPlan(pi: ExtensionAPI): void {
 
 	// Read-only gate: blocks mutating tool calls while plan mode is active.
 	pi.on("tool_call", async (event, ctx) => {
+		reconcileWithPermissionMode(ctx);
 		return gateToolCall(event, state(), ctx.cwd);
 	});
 
 	// Drive the workflow via a system-prompt section while plan mode is active.
-	pi.on("before_agent_start", async (event) => {
+	pi.on("before_agent_start", async (event, ctx) => {
+		reconcileWithPermissionMode(ctx);
 		const planFile = state().planFilePath;
 		if (!state().enabled || !planFile) return;
 		event.systemPromptOptions.sections[PLAN_MODE_SECTION_NAME] = buildPlanModeSection({

@@ -30,7 +30,7 @@ const planState = planLinkFor(sharedPermissionState).planState;
 interface Harness {
 	input: (text: string) => unknown;
 	runCommand: (name: string, args: string, overrides?: Record<string, unknown>) => Promise<void>;
-	exitPlanMode: (ctx?: { ui?: unknown } & Record<string, unknown>) => Promise<{ text: string }>;
+	exitPlanMode: (ctx?: { ui?: unknown } & Record<string, unknown>) => Promise<{ text: string; terminate?: boolean }>;
 	notifications: string[];
 	selectCalls: string[];
 	planReviewCalls: string[];
@@ -150,7 +150,7 @@ function harness(): Harness {
 			} as unknown as ExtensionToolContext);
 			const block = result.content[0];
 			assert.equal(block.type, "text");
-			return { text: block.text };
+			return { text: block.text, terminate: result.terminate };
 		},
 	};
 }
@@ -186,18 +186,20 @@ describe("ExitPlanMode with a host plan-review dialog", () => {
 		assert.ok(result.text.includes("bypass permissions"));
 	});
 
-	it("stay (and dismiss) keep plan mode active", async () => {
+	it("stay (and dismiss) keep plan mode active and end the turn", async () => {
 		const h = harness();
 		await enterPlanModeWithPlan(h);
 		h.nextPlanReview = "stay";
 		const stay = await h.exitPlanMode();
 		assert.equal(planState.enabled, true);
-		assert.ok(stay.text.includes("not ready to approve"));
+		assert.ok(stay.text.includes("stay in plan mode"));
+		assert.equal(stay.terminate, true, "the agent loop must stop and wait for a new prompt");
 
 		h.nextPlanReview = undefined;
 		const dismissed = await h.exitPlanMode();
 		assert.equal(planState.enabled, true);
-		assert.ok(dismissed.text.includes("not ready to approve"));
+		assert.ok(dismissed.text.includes("stay in plan mode"));
+		assert.equal(dismissed.terminate, true);
 	});
 
 	it("passes the plan markdown to the host dialog", async () => {
@@ -228,7 +230,8 @@ describe("ExitPlanMode without a host plan-review dialog", () => {
 		assert.equal(h.selectCalls.length, 1);
 		assert.ok(h.selectCalls[0].includes("Plan ready for review"));
 		assert.equal(planState.enabled, true);
-		assert.ok(result.text.includes("not ready to approve"));
+		assert.ok(result.text.includes("stay in plan mode"));
+		assert.equal(result.terminate, true);
 	});
 });
 
@@ -269,9 +272,10 @@ describe("ExitPlanMode in the TUI", () => {
 		const h = harness();
 		await enterPlanModeWithPlan(h);
 		h.nextCustomPick = undefined;
-		await h.exitPlanMode({ mode: "tui", ui: { ...h.ui, planReview: undefined } });
+		const dismissed = await h.exitPlanMode({ mode: "tui", ui: { ...h.ui, planReview: undefined } });
 
 		assert.equal(planState.enabled, true);
+		assert.equal(dismissed.terminate, true, "the agent loop must stop and wait for a new prompt");
 		assert.equal(h.appendedEntries.length, 1, "the plan stays in the transcript");
 	});
 });

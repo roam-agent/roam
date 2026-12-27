@@ -49,6 +49,8 @@ interface RuntimeHarness {
 	input: (text: string) => unknown;
 	/** Fire the permissions extension's `tool_call` gate for this runtime. */
 	gateToolCall: (event: ToolCallEvent) => unknown;
+	/** Fire the plan extension's `before_agent_start` and return the system-prompt sections. */
+	beforeAgentStart: () => Promise<Record<string, string>>;
 	/** Call a tool the plan extension registered (EnterPlanMode, ExitPlanMode). */
 	runTool: (name: string) => Promise<{ text: string }>;
 }
@@ -147,6 +149,13 @@ function runtimeHarness(options: { planFirst?: boolean } = {}): RuntimeHarness {
 		ui,
 		input: (text: string) => inputHandler({ type: "input", text, source: "interactive" } as InputEvent, ctx),
 		gateToolCall: (event: ToolCallEvent) => gateHandler(event, ctx),
+		beforeAgentStart: async () => {
+			const handler = planHandlers.get("before_agent_start");
+			assert.ok(handler, "before_agent_start handler must be registered");
+			const sections: Record<string, string> = {};
+			await handler({ type: "before_agent_start", systemPromptOptions: { sections } }, ctx);
+			return sections;
+		},
 		runTool: async (name) => {
 			const tool = tools.get(name);
 			assert.ok(tool, `${name} must be registered`);
@@ -161,6 +170,29 @@ function writeCall(path: string, toolCallId = "call-1"): ToolCallEvent {
 }
 
 describe("plan mode with a host-injected permission holder", () => {
+	it("drops plan mode when the host switches the holder away from plan", async () => {
+		const h = runtimeHarness();
+		await h.input("enter plan mode");
+		assert.equal(h.planState.enabled, true);
+
+		// The desktop permission picker writes the holder directly (no runtime call).
+		h.holder.mode = "bypass";
+		const sections = await h.beforeAgentStart();
+		assert.equal(h.planState.enabled, false, "plan mode must end when the host leaves the plan permission mode");
+		assert.equal(h.planState.planFilePath, undefined);
+		assert.equal(sections.plan_mode, undefined, "the next prompt must not carry the plan-mode section");
+		assert.equal(await h.gateToolCall(writeCall("/tmp/other.md")), undefined, "writes run again in bypass");
+	});
+
+	it("engages plan mode when the host switches the holder to plan", async () => {
+		const h = runtimeHarness();
+		h.holder.mode = "plan";
+		const sections = await h.beforeAgentStart();
+		assert.equal(h.planState.enabled, true);
+		assert.ok(h.planState.planFilePath);
+		assert.ok(sections.plan_mode, "the prompt must carry the plan-mode section");
+	});
+
 	it("couples plan engage/exit to the injected holder, not the module default", async () => {
 		const h = runtimeHarness();
 		await h.input("enter plan mode");
