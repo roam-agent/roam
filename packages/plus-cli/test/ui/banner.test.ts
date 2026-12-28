@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import { ENV_AGENT_DIR, VERSION } from "../../../coding-agent/src/config.ts";
 import type { Theme } from "../../../coding-agent/src/modes/interactive/theme/theme.ts";
 import { ENV_BASE_AGENT_DIR } from "../../../plus/src/coding-agent/core/profile-settings.ts";
@@ -18,6 +18,7 @@ import {
 	BannerComponent,
 	createStartupHeader,
 	discoverExtensions,
+	discoverSkills,
 	extensionDisplayName,
 	PLUS_VERSION,
 	truncatePath,
@@ -268,6 +269,102 @@ describe("startup header (before extensions load)", () => {
 		);
 		header.invalidate();
 		assert.ok(header.render(40).length > 0, "narrow terminals still get a banner");
+	});
+});
+
+describe("discoverSkills", () => {
+	/** Create `<segments>/SKILL.md` so the directory counts as a skill. */
+	const writeSkill = (root: string, ...segments: string[]): void => {
+		const dir = path.join(root, ...segments);
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: skill\n---\n");
+	};
+
+	const stubAgentDir = (agentDir: string): void => {
+		vi.stubEnv(ENV_AGENT_DIR, agentDir);
+		// The developer machine exports a base dir; without clearing it the base
+		// layer would leak real packages into the discovery roots.
+		vi.stubEnv(ENV_BASE_AGENT_DIR, undefined);
+	};
+
+	it("lists user/project skills and only enabled-package skills", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-banner-skills-"));
+		const agentDir = path.join(root, "agent");
+		const projectDir = path.join(root, "project");
+		try {
+			writeSkill(agentDir, "skills", "zz-agent-skill");
+			writeSkill(projectDir, ".pi", "skills", "zz-project-skill");
+			// Enabled npm package (declared in settings) and a stale one (on disk only).
+			writeSkill(agentDir, "npm", "node_modules", "enabled-pkg", "skills", "zz-enabled-skill");
+			writeSkill(agentDir, "npm", "node_modules", "stale-pkg", "skills", "zz-stale-skill");
+			// Excluded via a `-` settings entry even though it is installed.
+			writeSkill(agentDir, "npm", "node_modules", "gone-pkg", "skills", "zz-gone-skill");
+			// Enabled git package, installed under <agentDir>/git/<host>/<path>.
+			writeSkill(agentDir, "git", "github.com", "me", "repo", "skills", "zz-git-skill");
+			fs.writeFileSync(
+				path.join(agentDir, "settings.json"),
+				JSON.stringify({
+					packages: ["npm:enabled-pkg", "-npm:gone-pkg", "https://github.com/me/repo"],
+				}),
+			);
+			stubAgentDir(agentDir);
+			const names = discoverSkills(projectDir);
+			for (const expected of ["zz-agent-skill", "zz-project-skill", "zz-enabled-skill", "zz-git-skill"]) {
+				assert.ok(names.includes(expected), `${expected} missing from ${names.join(", ")}`);
+			}
+			assert.ok(!names.includes("zz-stale-skill"), `stale package skill leaked: ${names.join(", ")}`);
+			assert.ok(!names.includes("zz-gone-skill"), `excluded package skill leaked: ${names.join(", ")}`);
+		} finally {
+			vi.unstubAllEnvs();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("honors the object-form skills filter and autoload: false", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-banner-skills-"));
+		const agentDir = path.join(root, "agent");
+		const projectDir = path.join(root, "project");
+		try {
+			writeSkill(agentDir, "npm", "node_modules", "filtered-pkg", "skills", "zz-only-this");
+			writeSkill(agentDir, "npm", "node_modules", "filtered-pkg", "skills", "zz-other-skill");
+			writeSkill(agentDir, "npm", "node_modules", "quiet-pkg", "skills", "zz-quiet-skill");
+			fs.writeFileSync(
+				path.join(agentDir, "settings.json"),
+				JSON.stringify({
+					packages: [
+						{ source: "npm:filtered-pkg", skills: ["zz-only-*"] },
+						{ source: "npm:quiet-pkg", autoload: false },
+					],
+				}),
+			);
+			stubAgentDir(agentDir);
+			const names = discoverSkills(projectDir);
+			assert.ok(names.includes("zz-only-this"), `filtered skill missing from ${names.join(", ")}`);
+			assert.ok(!names.includes("zz-other-skill"), `skill outside the filter leaked: ${names.join(", ")}`);
+			assert.ok(!names.includes("zz-quiet-skill"), `autoload:false skill leaked: ${names.join(", ")}`);
+		} finally {
+			vi.unstubAllEnvs();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("finds packages declared in the base agent layer under a hub profile", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "roam-banner-skills-"));
+		const baseDir = path.join(root, "agent");
+		const profileDir = path.join(root, "profiles", "qwen");
+		const projectDir = path.join(root, "project");
+		try {
+			// Installed next to the base agent dir while the session runs on the profile.
+			writeSkill(baseDir, "npm", "node_modules", "base-pkg", "skills", "zz-base-skill");
+			fs.writeFileSync(path.join(baseDir, "settings.json"), JSON.stringify({ packages: ["npm:base-pkg"] }));
+			stubAgentDir(profileDir);
+			vi.stubEnv(ENV_BASE_AGENT_DIR, baseDir);
+			const names = discoverSkills(projectDir);
+			assert.ok(names.includes("zz-base-skill"), `base-layer skill missing from ${names.join(", ")}`);
+		} finally {
+			vi.unstubAllEnvs();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

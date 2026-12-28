@@ -24,7 +24,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { getAgentDir, VERSION } from "../../../../coding-agent/src/config.ts";
@@ -34,6 +34,7 @@ import type {
 	SessionStartEvent,
 } from "../../../../coding-agent/src/core/extensions/types.ts";
 import type { Theme } from "../../../../coding-agent/src/modes/interactive/theme/theme.ts";
+import { parseGitUrl } from "../../../../coding-agent/src/utils/git.ts";
 import { getBaseAgentDir } from "../../../../plus/src/coding-agent/core/profile-settings.ts";
 import type { StartupHeaderFactory } from "../../../../plus/src/coding-agent/modes/interactive/startup-header.ts";
 
@@ -143,35 +144,139 @@ function safeReaddir(dir: string): string[] {
 	}
 }
 
-/** Discover skill names from user, agent, project, and package skill directories. */
-function discoverSkills(cwd: string): string[] {
+/**
+ * Discover skill names from user, agent, project, and package skill directories.
+ * Package skills are scanned ONLY for packages enabled in the settings
+ * `packages` arrays (same layering as discoverExtensions): scanning the whole
+ * npm/node_modules tree would list skills of long-removed packages whose
+ * install dirs still linger on disk, which is exactly what the real loader
+ * (resource-loader/package-manager) does NOT load.
+ */
+export function discoverSkills(cwd: string): string[] {
 	const agentDir = getAgentDir();
 	const names = new Set<string>();
-	const collect = (dir: string): void => {
+	const collect = (dir: string, patterns?: readonly RegExp[]): void => {
 		if (!existsSync(dir)) return;
 		for (const entry of safeReaddir(dir)) {
-			if (existsSync(join(dir, entry, "SKILL.md"))) names.add(entry);
+			if (!existsSync(join(dir, entry, "SKILL.md"))) continue;
+			if (patterns && !patterns.some((re) => re.test(entry))) continue;
+			names.add(entry);
 		}
 	};
 	collect(join(agentDir, "skills"));
 	collect(join(homedir(), ".agents", "skills"));
 	collect(join(cwd, ".pi", "skills"));
-	// Package skills: node_modules/<pkg>/skills/<skill>/ and @<scope>/<pkg>/skills/<skill>/
-	const nm = join(agentDir, "npm", "node_modules");
-	if (existsSync(nm)) {
-		for (const pkg of safeReaddir(nm)) {
-			if (pkg.startsWith(".")) continue;
-			const pkgPath = join(nm, pkg);
-			if (pkg.startsWith("@")) {
-				for (const sub of safeReaddir(pkgPath)) {
-					collect(join(pkgPath, sub, "skills"));
-				}
-			} else {
-				collect(join(pkgPath, "skills"));
-			}
-		}
+	for (const { dir, patterns } of enabledPackageSkillsDirs(cwd)) {
+		collect(dir, patterns);
 	}
 	return [...names].sort();
+}
+
+interface PackageSkillDir {
+	/** `<pkgRoot>/skills` directory to scan. */
+	dir: string;
+	/** Name patterns from the object-form `skills` filter, if the package has one. */
+	patterns?: readonly RegExp[];
+}
+
+/** Package entries of a settings `packages` array: the string form
+ * ("npm:foo", git URL, local path) or the object form ({ source, skills?, autoload? }). */
+type PackageSettingsEntry = string | { source?: unknown; skills?: unknown; autoload?: unknown };
+
+function readSettingsPackages(path: string): PackageSettingsEntry[] {
+	try {
+		if (!existsSync(path)) return [];
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		return Array.isArray(raw.packages)
+			? (raw.packages.filter(
+					(x) => typeof x === "string" || (typeof x === "object" && x !== null),
+				) as PackageSettingsEntry[])
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+/** Strip an npm version/tag from a spec (`@scope/name@1.2.3` → `@scope/name`).
+ * Mirrors PackageManager.parseNpmSpec. */
+function npmPackageName(spec: string): string | undefined {
+	return spec.trim().match(/^(@?[^@]+(?:\/[^@]+)?)(?:@(.+))?$/)?.[1];
+}
+
+/** Minimal glob for the object-form `skills` filter: `*`/`?` wildcards, full match. */
+function skillPatternToRegExp(pattern: string): RegExp {
+	const escaped = pattern
+		.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+		.replace(/\*/g, ".*")
+		.replace(/\?/g, ".");
+	return new RegExp(`^${escaped}$`);
+}
+
+/**
+ * Resolve the `<pkgRoot>/skills` directories of enabled packages across the
+ * settings layers, mirroring where PackageManager installs each source type:
+ * npm specs → `<root>/npm/node_modules/<name>`, git URLs →
+ * `<root>/git/<host>/<path>`, local paths → the path itself. `root` is the
+ * agent dir for user layers and `<cwd>/.pi` for the project layer; under a hub
+ * profile both the profile dir and the base agent dir are tried, since the
+ * base layer may own the package while installs live next to the base.
+ * `-`/`!` exclusion entries drop the matching package.
+ */
+function enabledPackageSkillsDirs(cwd: string): PackageSkillDir[] {
+	const agentDir = getAgentDir();
+	const baseDir = getBaseAgentDir();
+	const userRoots = [...new Set([agentDir, ...(baseDir ? [baseDir] : [])])];
+	const layers: Array<{ file: string; roots: string[]; localBase: string }> = [
+		{ file: join(homedir(), ".pi", "settings.json"), roots: userRoots, localBase: agentDir },
+		...(baseDir ? [{ file: join(baseDir, "settings.json"), roots: userRoots, localBase: baseDir }] : []),
+		{ file: join(agentDir, "settings.json"), roots: userRoots, localBase: agentDir },
+		{
+			file: join(cwd, ".pi", "settings.json"),
+			roots: [join(cwd, ".pi")],
+			localBase: join(cwd, ".pi"),
+		},
+	];
+	const excluded = new Set<string>();
+	const candidates: Array<{ source: string; roots: string[]; localBase: string; patterns?: readonly RegExp[] }> = [];
+	for (const layer of layers) {
+		for (const entry of readSettingsPackages(layer.file)) {
+			const source = typeof entry === "string" ? entry : typeof entry.source === "string" ? entry.source : "";
+			if (!source) continue;
+			if (source.startsWith("-") || source.startsWith("!")) {
+				excluded.add(extensionDisplayName(source.slice(1)));
+				continue;
+			}
+			const raw = source.replace(/^\+/, "");
+			const skillsFilter =
+				typeof entry === "object" && Array.isArray(entry.skills)
+					? entry.skills.filter((x): x is string => typeof x === "string")
+					: undefined;
+			if (typeof entry === "object" && entry.autoload === false && skillsFilter === undefined) continue;
+			candidates.push({
+				source: raw,
+				roots: layer.roots,
+				localBase: layer.localBase,
+				patterns: skillsFilter?.map(skillPatternToRegExp),
+			});
+		}
+	}
+	const dirs: PackageSkillDir[] = [];
+	for (const { source, roots, localBase, patterns } of candidates) {
+		if (excluded.has(extensionDisplayName(source))) continue;
+		if (source.startsWith("npm:")) {
+			const name = npmPackageName(source.slice("npm:".length));
+			if (!name) continue;
+			for (const root of roots) dirs.push({ dir: join(root, "npm", "node_modules", name, "skills"), patterns });
+			continue;
+		}
+		const git = parseGitUrl(source);
+		if (git) {
+			for (const root of roots) dirs.push({ dir: join(root, "git", git.host, git.path, "skills"), patterns });
+			continue;
+		}
+		dirs.push({ dir: join(resolve(localBase, source), "skills"), patterns });
+	}
+	return dirs;
 }
 
 /** Path segments that carry no identity when naming an extension entry. */
