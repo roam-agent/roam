@@ -49,6 +49,15 @@
  *    is patched to say so instead of writing the store under a running session.
  *    Both handlers are prototype patches like the login stub above, for the same
  *    reason: they are TS-private and the dispatch is upstream's.
+ *
+ * 7. ```diff fences in chat messages render as fancy diff blocks — the
+ *    roam-fancy-diff look (bold title, path, +N −M stats, language badge,
+ *    soft row fills, word-level emphasis) — titled "diff" instead of the
+ *    edit/write tool title. getMarkdownThemeWithSettings builds the
+ *    MarkdownTheme for every Markdown component the mode constructs
+ *    (streaming and settled assistant messages, custom/user messages, the
+ *    hotkeys sheet), so wrapping its highlightCode there covers all of them
+ *    (see ./markdown-diff-fence.ts).
  */
 export * from "../../../../../coding-agent/src/modes/interactive/interactive-mode.ts";
 
@@ -56,9 +65,10 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import type { Editor } from "@earendil-works/pi-tui";
+import type { Editor, MarkdownTheme } from "@earendil-works/pi-tui";
 import { KeybindingsManager, matchesKey } from "@earendil-works/pi-tui";
 import { InteractiveMode } from "../../../../../coding-agent/src/modes/interactive/interactive-mode.ts";
+import { theme } from "../../../../../coding-agent/src/modes/interactive/theme/theme.ts";
 import { readClipboardFilePaths, readClipboardText } from "../../../../../coding-agent/src/utils/clipboard.ts";
 import {
 	extensionForImageMimeType,
@@ -66,6 +76,7 @@ import {
 } from "../../../../../coding-agent/src/utils/clipboard-image.ts";
 import { shortenHomePath } from "../../../../../coding-agent/src/utils/paths.ts";
 import { registerImageMarker, transformImagePaths } from "./image-paste-markers.ts";
+import { withDiffFenceHighlighting } from "./markdown-diff-fence.ts";
 import { getStartupHeader, type StartupHeaderFactory } from "./startup-header.ts";
 
 // Structural view of the private members the patch calls; the original method
@@ -80,6 +91,32 @@ interface HeaderSetting {
 	shouldShowStartupHeader(): boolean;
 	setExtensionHeader(factory: StartupHeaderFactory | undefined): void;
 }
+
+// Structural view of the private members the markdown-theme patch uses; the
+// method is TS-private upstream, so there is no public type to reference here.
+interface MarkdownThemed {
+	getMarkdownThemeWithSettings(): MarkdownTheme;
+}
+
+interface SessionCwdOwner {
+	sessionManager?: { getCwd?(): string };
+}
+
+const markdownThemePrototype = InteractiveMode.prototype as unknown as MarkdownThemed;
+const originalGetMarkdownThemeWithSettings = markdownThemePrototype.getMarkdownThemeWithSettings;
+
+markdownThemePrototype.getMarkdownThemeWithSettings = function getMarkdownThemeWithSettings(
+	this: unknown,
+): MarkdownTheme {
+	const markdownTheme = originalGetMarkdownThemeWithSettings.call(this);
+	let cwd = process.cwd();
+	try {
+		cwd = (this as SessionCwdOwner).sessionManager?.getCwd?.() ?? cwd;
+	} catch {
+		// no session bound; process cwd is a fine fallback for path linking
+	}
+	return { ...markdownTheme, highlightCode: withDiffFenceHighlighting(markdownTheme.highlightCode, theme, cwd) };
+};
 
 const interactiveModePrototype = InteractiveMode.prototype as unknown as {
 	handleLoginCommand(this: StatusDisplaying, providerRef?: string): Promise<void>;
