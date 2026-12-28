@@ -4,6 +4,7 @@ export { registerAskUser } from "./ask-user/index.ts";
 export { registerCd } from "./cd/index.ts";
 export { registerContextGuard } from "./context-guard/index.ts";
 export { registerDiagram } from "./diagram/index.ts";
+export { registerDiff } from "./diff/index.ts";
 export { registerUserHooks } from "./hooks/index.ts";
 export { registerInit } from "./init/index.ts";
 export { registerMcpAutocomplete } from "./mcp-autocomplete/index.ts";
