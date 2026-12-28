@@ -42,6 +42,7 @@ import { PLAN_REVIEW_CHOICES, type PlanReviewDialogChoice, PlanReviewPromptCompo
 
 export type { PlanReviewDialogChoice };
 
+import { decideArchitectSwap, readArchitectSettings } from "./architect.ts";
 import { gateToolCall } from "./gate.ts";
 import { type PlanPermissionLink, subscribePlanLink } from "./link.ts";
 import { planFilePathFor, readPlan, writePlan } from "./plan-file.ts";
@@ -146,6 +147,13 @@ export function registerPlan(pi: ExtensionAPI): void {
 	// Permission mode in effect before plan mode auto-switched it to "plan";
 	// restored on exit so the user lands back where they were.
 	let prePlanPermissionMode: PermissionMode | undefined;
+	// Architect mode (architectMode setting) bookkeeping, per runtime like the
+	// plan state: whether the sage swap engaged, the model it switched to
+	// (undefined when the session already ran the sage and only recorded), and
+	// the model active when plan mode engaged (restored on exit).
+	let architectApplied = false;
+	let architectAppliedModel: ExtensionContext["model"];
+	let architectPrePlanModel: ExtensionContext["model"];
 
 	/**
 	 * Write the runtime's permission mode from the plan side (engage, exit,
@@ -175,13 +183,73 @@ export function registerPlan(pi: ExtensionAPI): void {
 		if (mode === "plan") {
 			if (!current.enabled) current.enabled = true;
 			if (!current.planFilePath) current.planFilePath = planFilePathFor(sessionIdFor(ctx));
-			return;
-		}
-		if (current.enabled) {
+		} else if (current.enabled) {
 			current.enabled = false;
 			current.planFilePath = undefined;
 			prePlanPermissionMode = undefined;
 		}
+		syncArchitectMode(ctx);
+	}
+
+	/**
+	 * Architect mode (architectMode setting): while plan mode is active the
+	 * session model is the profile's sage (second declared model); on exit the
+	 * pre-plan model is restored. Idempotent flip-detector off every reconcile,
+	 * so every plan-mode entry path (EnterPlanMode tool, /plan, shortcut,
+	 * natural language, host permission flip) swaps before the next model
+	 * query — before_agent_start fires before the prompt is sent, in the CLI
+	 * and in SDK/desktop hosts alike. The swap is best-effort: a sage the
+	 * registry cannot serve leaves the current model in place.
+	 */
+	function syncArchitectMode(ctx: ExtensionContext): void {
+		const decision = decideArchitectSwap({
+			enabled: readArchitectSettings(ctx.cwd).enabled,
+			planActive: state().enabled,
+			scoped: Array.isArray(ctx.scopedModels) ? ctx.scopedModels : [],
+			current: ctx.model,
+			applied: architectApplied,
+			appliedModel: architectAppliedModel,
+			prePlanModel: architectPrePlanModel,
+		});
+		if (decision.type === "none") return;
+		if (decision.type === "engage") {
+			architectApplied = true;
+			architectPrePlanModel = ctx.model;
+			architectAppliedModel = decision.recordOnly ? undefined : decision.sage;
+			if (decision.recordOnly) return;
+			const model = ctx.modelRegistry.find(decision.sage.provider, decision.sage.id);
+			if (!model) {
+				ctx.ui.notify(
+					`Architect mode: planner model ${decision.sage.provider}/${decision.sage.id} is not available; staying on the current model.`,
+					"warning",
+				);
+				return;
+			}
+			pi.setModel(model).then(
+				(ok) => {
+					if (ok) {
+						ctx.ui.notify(`Architect mode: planning with ${model.id}.`, "info");
+					} else {
+						// Refused (e.g. no credentials): roll the bookkeeping back so the
+						// next reconcile can retry.
+						architectApplied = false;
+						architectPrePlanModel = undefined;
+						architectAppliedModel = undefined;
+					}
+				},
+				() => {
+					// Leave the bookkeeping; the next reconcile retries the restore side.
+				},
+			);
+			return;
+		}
+		architectApplied = false;
+		architectPrePlanModel = undefined;
+		architectAppliedModel = undefined;
+		if (decision.type === "clear") return;
+		const model = ctx.modelRegistry.find(decision.model.provider, decision.model.id);
+		if (!model) return;
+		pi.setModel(model).catch(() => {});
 	}
 
 	function activate(ctx: ExtensionContext): void {
@@ -411,6 +479,10 @@ export function registerPlan(pi: ExtensionAPI): void {
 
 			if (choice === "approve") {
 				deactivate(permissionMode);
+				// deactivate has no ctx; run the architect restore now so the
+				// model is back on the pre-plan model before implementation starts
+				// (the next reconcile would also catch it, but only on the next event).
+				syncArchitectMode(ctx);
 				pi.events.emit(PLAN_APPROVED_CHANNEL, undefined);
 				const modeNote =
 					permissionMode === "acceptEdits"

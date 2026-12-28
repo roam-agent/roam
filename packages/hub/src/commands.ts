@@ -448,6 +448,22 @@ function cmdProfileList(): void {
 	}
 }
 
+/** Role tags for the architect-mode positional model mapping (see cmdProfileView). */
+const MODEL_ROLE_TAGS = ["craftsman", "sage", "courier"];
+
+/**
+ * Role tags for the model at `index` in a profile of `total` models. Roles are
+ * positional (craftsman, sage, courier). The second model is always pure sage,
+ * so a role whose position has no model falls back to the craftsman (first
+ * model), never to the sage — matching how the runtime resolves roles (the
+ * auto-mode classifier falls back to the first model too). One model is thus
+ * "craftsman, sage, courier"; two are "craftsman, courier" and "sage".
+ */
+function modelRoleTags(index: number, total: number): string[] {
+	const owner = (roleIndex: number) => (roleIndex === 0 ? 0 : total > roleIndex ? roleIndex : 0);
+	return MODEL_ROLE_TAGS.filter((_, roleIndex) => owner(roleIndex) === index);
+}
+
 function cmdProfileView(parsed: SubcommandArgv): void {
 	const name = parsed.positionals[0];
 	if (!name) {
@@ -465,17 +481,26 @@ function cmdProfileView(parsed: SubcommandArgv): void {
 	console.log(`Provider: ${p.provider || "(default)"}`);
 	console.log(`Model:    ${p.model || "(unset)"}`);
 	if (p.models && p.models.length > 0) {
+		// Role tags follow the architect-mode positional mapping: first model
+		// = craftsman (executor), second = sage (planner), third = courier
+		// (cheap side-calls). Missing positions fall back to the craftsman, so
+		// with fewer than three models the first model carries extra tags.
 		console.log(`Models:`);
-		for (const m of p.models) {
+		console.log(`  roles: ${MODEL_ROLE_TAGS.join(" | ")} (by position)`);
+		const total = p.models.length;
+		for (const [index, m] of p.models.entries()) {
+			const tags = modelRoleTags(index, total);
+			let entry: string;
 			if (typeof m === "string") {
-				console.log(`  - ${m}`);
+				entry = m;
 			} else {
 				const extra = Object.keys(m)
 					.filter((k) => k !== "id")
 					.map((k) => `${k}=${JSON.stringify(m[k])}`)
 					.join(" ");
-				console.log(`  - ${m.id} (custom)${extra ? ` ${extra}` : ""}`);
+				entry = `${m.id} (custom)${extra ? ` ${extra}` : ""}`;
 			}
+			console.log(`  - ${entry}${tags.length > 0 ? `  [${tags.join(", ")}]` : ""}`);
 		}
 	}
 	console.log(`Thinking: ${p.thinking || "(default)"}`);

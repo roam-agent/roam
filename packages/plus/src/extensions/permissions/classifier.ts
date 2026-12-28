@@ -263,15 +263,16 @@ export async function classifyAction(
  * The rule needs no settings key because the profile already carries the
  * information: its model scope (`enabledModels`, written by the hub as the
  * profile's declared model list, default model first when the two agree) is the
- * list of models the profile owns, and a profile with more than one model has a
- * spare one — the
- * second — which is exactly the cheap side-call model this one-shot question
- * wants. A single-model profile has nothing to spare, so its only model asks.
- * With no declared scope at all (plain `pi`, or a profile that lists no
- * models) there is no list to pick from and the session model classifies.
- * The scope is the live session list, so enabling an extra model during a
- * session appends it: a one-model profile gains a dedicated classifier model
- * at the moment it has a second one.
+ * list of models the profile owns. Under the architect-mode role mapping the
+ * third model is the courier — the cheap side-call model this one-shot
+ * question wants — so it is picked first. The second model is always pure
+ * sage (the planner), so a profile without a third model falls back to its
+ * first model (the craftsman) rather than disturbing the sage; a single-model
+ * profile has nothing to spare, so its only model asks. With no declared scope
+ * at all (plain `pi`, or a profile that lists no models) there is no list to
+ * pick from and the session model classifies. The scope is the live session
+ * list, so enabling an extra model during a session appends it: a two-model
+ * profile gains a dedicated courier the moment it has a third one.
  */
 function resolveClassifierChoice(
 	options: ModelClassifierOptions,
@@ -279,8 +280,12 @@ function resolveClassifierChoice(
 ): { model: Model<any>; source: string } | undefined {
 	if (options.model) return { model: options.model, source: "the configured classifier model" };
 	const scoped = Array.isArray(ctx.scopedModels) ? ctx.scopedModels : [];
-	if (scoped.length === 1 && scoped[0]?.model) return { model: scoped[0].model, source: "the profile's only model" };
-	if (scoped.length > 1 && scoped[1]?.model) return { model: scoped[1].model, source: "the profile's second model" };
+	if (scoped.length >= 3 && scoped[2]?.model) return { model: scoped[2].model, source: "the profile's third model" };
+	if (scoped.length >= 1 && scoped[0]?.model)
+		return {
+			model: scoped[0].model,
+			source: scoped.length === 1 ? "the profile's only model" : "the profile's first model (no courier declared)",
+		};
 	if (ctx.model) return { model: ctx.model, source: "the session model" };
 	return undefined;
 }

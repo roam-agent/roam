@@ -239,14 +239,25 @@ describe("createModelClassifier", () => {
 	});
 
 	describe("classifier model selection", () => {
-		it("asks the profile's second model when it declares two", async () => {
+		it("asks the profile's third model when it declares three (the courier)", async () => {
+			const main = profileModel({ id: "main" });
+			const sage = profileModel({ id: "sage" });
+			const courier = profileModel({ id: "courier" });
+			const { ctx, calls } = registryContext([main, sage, courier]);
+			const decision = await createModelClassifier()({ toolName: "bash", description: "ls" }, ctx);
+			assert.equal(decision.status, "allow");
+			assert.equal(calls.length, 1);
+			assert.equal(calls[0]?.model, courier);
+		});
+
+		it("asks the profile's first model when it declares two (the second is pure sage)", async () => {
 			const main = profileModel({ id: "main" });
 			const side = profileModel({ id: "side" });
 			const { ctx, calls } = registryContext([main, side]);
 			const decision = await createModelClassifier()({ toolName: "bash", description: "ls" }, ctx);
 			assert.equal(decision.status, "allow");
 			assert.equal(calls.length, 1);
-			assert.equal(calls[0]?.model, side);
+			assert.equal(calls[0]?.model, main);
 		});
 
 		it("asks the profile's only model when it declares one", async () => {
@@ -267,14 +278,16 @@ describe("createModelClassifier", () => {
 
 		it("never substitutes the session model for an unusable profile pick", async () => {
 			const main = profileModel({ id: "main" });
-			// The profile's second declared model is in the scope but not in the
-			// registry (deleted from models.json, renamed, unavailable): no verdict.
+			const side = profileModel({ id: "side" });
+			// The profile's third declared model (the courier) is in the scope but
+			// not in the registry (deleted from models.json, renamed, unavailable):
+			// no verdict.
 			const ghost = profileModel({ id: "ghost" });
 			const calls: unknown[] = [];
 			const ctx = {
 				sessionManager: { getSessionId: () => "session-1" },
 				model: main,
-				scopedModels: [{ model: main }, { model: ghost }],
+				scopedModels: [{ model: main }, { model: side }, { model: ghost }],
 				modelRegistry: {
 					find: (_provider: string, id: string) => (id === "ghost" ? undefined : main),
 					hasConfiguredAuth: () => true,
@@ -286,7 +299,7 @@ describe("createModelClassifier", () => {
 			} as unknown as ExtensionContext;
 			const decision = await createModelClassifier()({ toolName: "bash", description: "ls" }, ctx);
 			assert.equal(decision.status, "unavailable");
-			assert.ok(decision.reason?.includes("the profile's second model"));
+			assert.ok(decision.reason?.includes("the profile's third model"));
 			assert.equal(calls.length, 0);
 		});
 
@@ -296,7 +309,7 @@ describe("createModelClassifier", () => {
 			const { ctx, calls } = registryContext([main, side], false);
 			const decision = await createModelClassifier()({ toolName: "bash", description: "ls" }, ctx);
 			assert.equal(decision.status, "unavailable");
-			assert.ok(decision.reason?.includes("no credentials for faux/side"));
+			assert.ok(decision.reason?.includes("no credentials for faux/main"));
 			assert.equal(calls.length, 0);
 		});
 	});

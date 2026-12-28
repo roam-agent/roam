@@ -92,6 +92,7 @@ export type {
 	DiagramSpec,
 } from "../../plus/src/extensions/diagram/types.ts";
 export * from "../../plus/src/extensions/permissions/index.ts";
+export * from "../../plus/src/extensions/plan/architect.ts";
 export * from "./mcp.ts";
 export * from "./packages.ts";
 export * from "./session-share.ts";

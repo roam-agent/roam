@@ -575,7 +575,28 @@ describe("dispatchHubCommand", () => {
 				),
 			);
 			const { stdout } = await capture(() => hub.dispatchHubCommand(["profile", "view", "work"]));
-			expect(stdout.join("\n")).toContain("- my-model (custom) contextWindow=32000");
+			expect(stdout.join("\n")).toContain("- my-model (custom) contextWindow=32000  [craftsman, sage, courier]");
+		});
+
+		it("profile view tags models with their architect-mode roles", async () => {
+			await capture(() =>
+				hub.dispatchHubCommand(["profile", "add", "work", "-m", "m1", "-m", "m2", "-m", "m3", "-p", "kimi-coding"]),
+			);
+			const { stdout } = await capture(() => hub.dispatchHubCommand(["profile", "view", "work"]));
+			const lines = stdout.filter((l) => l.startsWith("  - "));
+			expect(lines[0]).toBe("  - m1  [craftsman]");
+			expect(lines[1]).toBe("  - m2  [sage]");
+			expect(lines[2]).toBe("  - m3  [courier]");
+		});
+
+		it("profile view stacks fallback roles on the last model", async () => {
+			await capture(() =>
+				hub.dispatchHubCommand(["profile", "add", "work", "-m", "m1", "-m", "m2", "-p", "kimi-coding"]),
+			);
+			const { stdout } = await capture(() => hub.dispatchHubCommand(["profile", "view", "work"]));
+			const lines = stdout.filter((l) => l.startsWith("  - "));
+			expect(lines[0]).toBe("  - m1  [craftsman, courier]");
+			expect(lines[1]).toBe("  - m2  [sage]");
 		});
 
 		it("profile add with no checker stores unknown ids as plain strings (unchanged behavior)", async () => {
