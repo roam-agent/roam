@@ -1067,3 +1067,79 @@ export declare function getContextWindowCapTokens(): number | undefined;
 export declare function setContextWindowCapTokens(tokens: number | undefined): void;
 export declare function formatContextWindowCapTokens(tokens: number | undefined): string;
 export declare function parseContextWindowCapChoice(choice: string): number | undefined;
+
+// ---------------------------------------------------------------------------
+// architect mode — the "architectMode" layered settings key and the
+// positional craftsman/sage/courier model-role mapping for plan mode
+// (re-exported from packages/plus/src/extensions/plan/architect.ts; the
+// layered accessors live in packages/plus/src/coding-agent/core/
+// settings-layers.ts). With architect mode on, plan mode plans with the
+// profile's second model (the sage) and restores the pre-plan model on
+// exit; the third model (courier) serves cheap side-calls (the auto-mode
+// classifier). Roles without a declared model fall back to the first
+// (craftsman); the second model is always pure sage.
+// ---------------------------------------------------------------------------
+
+import type { Model } from "@earendil-works/pi-ai";
+import type { ScopedModel } from "@earendil-works/pi-coding-agent";
+
+export interface ArchitectSettings {
+	/** Master switch: swap to the sage model while plan mode is active. Default false. */
+	enabled: boolean;
+}
+
+/** Effective architectMode settings for `cwd` (project > agent dir > base agent dir > ~/.pi, then defaults). */
+export declare function readArchitectSettings(cwd: string): ArchitectSettings;
+
+export interface ArchitectRoles {
+	/** First model: the executor — the default session model. */
+	craftsman: Model<any> | undefined;
+	/** Second model: the planner, used while plan mode is active. The craftsman when no second model is declared. */
+	sage: Model<any> | undefined;
+	/** Third model: cheap side-call model (auto-mode classifier). The craftsman when no third model is declared. */
+	courier: Model<any> | undefined;
+}
+
+/** Positional role mapping from the profile's declared model scope (craftsman first). */
+export declare function resolveArchitectRoles(scoped: readonly ScopedModel[], current: Model<any> | undefined): ArchitectRoles;
+
+export interface ArchitectSwapInput {
+	/** The architectMode setting. */
+	enabled: boolean;
+	/** Whether plan mode is currently active. */
+	planActive: boolean;
+	/** The session's scoped models (the profile's declared list). */
+	scoped: readonly ScopedModel[];
+	/** The session's current model. */
+	current: Model<any> | undefined;
+	/** Whether the swap already engaged (bookkeeping). */
+	applied: boolean;
+	/** The model the swap switched to, undefined when it only recorded (bookkeeping). */
+	appliedModel: Model<any> | undefined;
+	/** The model active when plan mode engaged (bookkeeping). */
+	prePlanModel: Model<any> | undefined;
+}
+
+export type ArchitectDecision =
+	| { type: "engage"; sage: Model<any>; recordOnly: boolean }
+	| { type: "restore"; model: Model<any> }
+	| { type: "clear" }
+	| { type: "none" };
+
+/** Idempotent flip-detector for the architect swap (engage/restore/clear/none). */
+export declare function decideArchitectSwap(input: ArchitectSwapInput): ArchitectDecision;
+
+/** Read one custom layered settings key (project > agent dir > base agent dir > ~/.pi). */
+export declare function readLayeredSetting<T>(
+	cwd: string,
+	key: string,
+	validate: (value: unknown) => T | undefined,
+): T | undefined;
+
+/**
+ * Persist a general key to the base agent settings.json (never the profile
+ * layer, which would be pruned at the next materialization); a shadow copy
+ * in the profile file is dropped so the new value wins. Returns false when
+ * the main write failed.
+ */
+export declare function writeLayeredSetting(key: string, value: unknown): boolean;
