@@ -11,11 +11,74 @@ import { Text } from "@earendil-works/pi-tui";
 import * as Diff from "diff";
 import type { ExtensionAPI } from "../../../../coding-agent/src/core/extensions/types.ts";
 import { renderDiffFence } from "../../coding-agent/modes/interactive/markdown-diff-fence.ts";
-import { DIFF_DESCRIPTION, DIFF_GUIDELINES, DIFF_SNIPPET } from "./prompt.ts";
+import {
+	buildDiffRequestSection,
+	DIFF_DESCRIPTION,
+	DIFF_GUIDELINES,
+	DIFF_REDIRECT_PROMPT,
+	DIFF_SECTION_NAME,
+	DIFF_SNIPPET,
+} from "./prompt.ts";
 import { DiffParams } from "./tools.ts";
+import { containsDiffOutput, isDiffRequestPrompt, wantsRawPatch } from "./triggers.ts";
 import { DIFF_TOOL_NAME, type DiffDetails, MAX_TEXT_CHARS } from "./types.ts";
 
+const MAX_REDIRECTS_PER_RUN = 2;
+
 export function registerDiff(pi: ExtensionAPI): void {
+	// Per-run flags (closure state is per session/extension instance). Reset on
+	// every run start so a redirect or a tool call never leaks into the next turn.
+	let diffCalledThisRun = false;
+	let userWantsRawPatch = false;
+	let redirectsThisRun = 0;
+
+	pi.on("before_agent_start", (event) => {
+		diffCalledThisRun = false;
+		redirectsThisRun = 0;
+		userWantsRawPatch = event.messageType === "user" && wantsRawPatch(event.prompt);
+		if (event.messageType === "user" && isDiffRequestPrompt(event.prompt)) {
+			event.systemPromptOptions.sections[DIFF_SECTION_NAME] = buildDiffRequestSection();
+		}
+	});
+
+	pi.on("tool_execution_start", (event) => {
+		if (event.toolName === DIFF_TOOL_NAME) diffCalledThisRun = true;
+	});
+
+	// Backstop for models that ignore the prompt rules and paste hand-written
+	// diff output (fence or raw hunks) anyway: one hidden continuation asking
+	// for diff tool calls. Language-neutral; capped per run and skipped when
+	// the user asked for raw patch output.
+	pi.on("turn_end", (event) => {
+		if (
+			event.outcome !== "completed" ||
+			diffCalledThisRun ||
+			userWantsRawPatch ||
+			redirectsThisRun >= MAX_REDIRECTS_PER_RUN ||
+			event.message.role !== "assistant"
+		) {
+			return;
+		}
+		const content = event.message.content;
+		const text =
+			typeof content === "string"
+				? content
+				: content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+		if (!containsDiffOutput(text)) return;
+		redirectsThisRun++;
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "custom_message" as const,
+					customType: "diff:use-tool",
+					content: DIFF_REDIRECT_PROMPT,
+					display: false,
+				},
+			],
+			continue: true as const,
+		};
+	});
 	pi.registerTool({
 		name: DIFF_TOOL_NAME,
 		label: "Show Diff",
